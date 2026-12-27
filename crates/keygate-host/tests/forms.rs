@@ -5,9 +5,9 @@ use std::path::PathBuf;
 use std::time::Duration;
 
 use keygate_core::machine::WindowTime;
-use keygate_win::broker::{Did, Job, KeyView, KeysView, Msg, News, RemovedView, ScanView, ServerView};
-use keygate_win::forms::*;
-use keygate_win::waiting::DEAF;
+use keygate_host::broker::{Did, Job, KeyView, KeysView, Msg, News, RemovedView, ScanView, ServerView};
+use keygate_host::forms::*;
+use keygate_host::waiting::DEAF;
 use keygate_wire::ipc::Reach;
 
 const HOME: &str = r"C:\Users\me";
@@ -112,7 +112,7 @@ fn the_form_becomes_the_job_with_counting_tickets() {
     let (ticket, got) = job(f.submit(DEAF));
     assert_eq!(ticket, 1);
     let form =
-        keygate_win::broker::Form { name: "laptop".into(), time: WindowTime::Hour, end_on_lock: true, servers: vec![vec![2; 4]] };
+        keygate_host::broker::Form { name: "laptop".into(), time: WindowTime::Hour, end_on_lock: true, servers: vec![vec![2; 4]] };
     assert_eq!(got, Job::New { form, backup: None });
     // Once sent, nothing is sent twice.
     assert!(f.busy() && !f.editable() && f.submit(ms(900)).is_none());
@@ -477,4 +477,26 @@ fn a_form_whose_job_is_out_goes_at_the_brokers_word_and_what_was_done_stays_show
     f.news(ticket, done(Did::Created, 1, None), &view(), DEAF);
     f.lock(true);
     assert!(f.sheet().is_some(), "the public line is public, and was just asked for");
+}
+
+#[test]
+fn unix_home_uses_forward_slashes_and_accepts_unix_absolute_paths() {
+    let mut f = Forms::default();
+    assert!(f.open(Open::New, &view(), "/home/me", ms(0)));
+    f.set_backup(true);
+    assert_eq!(sheet(&f).path, "/home/me/Downloads/key.key");
+    f.set_name("work");
+    assert_eq!(sheet(&f).path, "/home/me/Downloads/work.key");
+    let Some(Msg::Manage { job: Job::New { backup: Some(p), .. }, .. }) = f.submit(DEAF) else { panic!() };
+    assert_eq!(p, std::path::Path::new("/home/me/Downloads/work.key"));
+
+    let mut f = Forms::default();
+    assert!(f.open(Open::Import, &view(), "/home/me", ms(0)));
+    f.set_name("k");
+    for bad in ["", "key", "Downloads/key", "/"] {
+        f.set_path(bad);
+        assert!(f.submit(DEAF).is_none(), "accepted {bad:?}");
+    }
+    f.set_path("/home/me/.ssh/id_ed25519");
+    assert!(matches!(f.submit(DEAF), Some(Msg::Manage { job: Job::Import { .. }, .. })));
 }

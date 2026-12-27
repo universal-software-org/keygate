@@ -1,6 +1,6 @@
 use ed25519_dalek::SigningKey;
 use keygate_core::machine::WindowTime;
-use keygate_win::store::*;
+use keygate_host::store::*;
 
 const SEED: [u8; 32] = [3; 32];
 const SIG: &[u8] = &[9; 256];

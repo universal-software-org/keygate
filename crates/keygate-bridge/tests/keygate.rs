@@ -3,7 +3,7 @@
 
 mod common;
 
-#[path = "../../keygate-win/tests/common/mod.rs"]
+#[path = "../../keygate-host/tests/common/mod.rs"]
 mod broker;
 
 use std::io::{PipeWriter, Read, Write};
@@ -16,9 +16,9 @@ use common::phone::Phone;
 use keygate_core::agent::failure;
 use keygate_core::machine::VaultTime;
 use keygate_core::pairing::{self, Attempt};
-use keygate_win::bridge::{Bridge, Child, Spawn, Timing};
-use keygate_win::broker::{Clock, Job, Msg};
-use keygate_win::files;
+use keygate_host::bridge::{Bridge, Child, Spawn, Timing};
+use keygate_host::broker::{Clock, Job, Msg};
+use keygate_host::files;
 use keygate_wire::phone::{ClientMessage, Outcome, PairState, Refused, Request, ServerMessage};
 use keygate_wire::qr::Qr;
 

@@ -158,9 +158,31 @@ pub fn read(path: &Path) -> Result<Record, String> {
     Record::decode(&bytes).map_err(|_| "not a Keygate key file".into())
 }
 
+fn private_dir(dir: &Path) -> io::Result<()> {
+    let mut builder = fs::DirBuilder::new();
+    builder.recursive(true);
+    #[cfg(unix)]
+    {
+        use std::os::unix::fs::DirBuilderExt;
+        builder.mode(0o700);
+    }
+    builder.create(dir)
+}
+
+fn private_options() -> OpenOptions {
+    #[cfg_attr(not(unix), allow(unused_mut))]
+    let mut opts = OpenOptions::new();
+    #[cfg(unix)]
+    {
+        use std::os::unix::fs::OpenOptionsExt;
+        opts.mode(0o600);
+    }
+    opts
+}
+
 /// Writes the whole file or leaves the old one.
 pub fn save(dir: &Path, record: &Record) -> io::Result<()> {
-    fs::create_dir_all(dir)?;
+    private_dir(dir)?;
     let path = key_path(dir, &record.public);
     replace(&path, &path.with_extension(format!("tmp{}", std::process::id())), &record.encode())
 }
@@ -194,7 +216,7 @@ pub fn load_time(dir: &Path) -> VaultTime {
 }
 
 pub fn save_time(dir: &Path, time: VaultTime) -> io::Result<()> {
-    fs::create_dir_all(dir)?;
+    private_dir(dir)?;
     let path = time_path(dir);
     replace(&path, &path.with_extension(format!("tmp{}", std::process::id())), time.hours().to_string().as_bytes())
 }
@@ -223,14 +245,14 @@ pub fn load_vault(dir: &Path) -> Result<Option<Vault>, String> {
 
 /// Writes the whole vault or leaves the old one.
 pub fn save_vault(dir: &Path, vault: &Vault) -> io::Result<()> {
-    fs::create_dir_all(dir)?;
+    private_dir(dir)?;
     let path = vault_path(dir);
     replace(&path, &path.with_extension(format!("tmp{}", std::process::id())), &vault.encode())
 }
 
 /// Notes that this pairing is over, whatever the vault file says.
 pub fn mark_removed(dir: &Path, pairing: &[u8; 16]) -> io::Result<()> {
-    let mut file = OpenOptions::new().append(true).create(true).open(removed_phones(dir))?;
+    let mut file = private_options().append(true).create(true).open(removed_phones(dir))?;
     writeln!(file, "{}", pairing_hex(pairing))?;
     file.sync_all()
 }
@@ -255,7 +277,7 @@ pub fn remove_vault(dir: &Path, pairing: &[u8; 16]) -> Result<(), String> {
 
 fn replace(path: &Path, temporary: &Path, bytes: &[u8]) -> io::Result<()> {
     let written = (|| {
-        let mut file = OpenOptions::new().write(true).create(true).truncate(true).open(temporary)?;
+        let mut file = private_options().write(true).create(true).truncate(true).open(temporary)?;
         file.write_all(bytes)?;
         file.sync_all()?;
         drop(file);
@@ -271,12 +293,12 @@ pub fn append_log(dir: &Path, time: &str, entry: &LogEntry) -> io::Result<()> {
     let field = |text: &str| clean(text).chars().take(MAX_FIELD).collect::<String>();
     let (key, server, session) = (field(&entry.key), field(&entry.server), field(&entry.session));
     let line = format!("{time}\t{key}\t{server}\t{session}\t{}\n", entry.result);
-    fs::create_dir_all(dir)?;
+    private_dir(dir)?;
     let path = dir.join("log.txt");
     if fs::metadata(&path).is_ok_and(|m| m.len() + line.len() as u64 > MAX_LOG) {
         fs::rename(&path, dir.join("log.old.txt"))?;
     }
-    OpenOptions::new().append(true).create(true).open(&path)?.write_all(line.as_bytes())
+    private_options().append(true).create(true).open(&path)?.write_all(line.as_bytes())
 }
 
 /// One line of the log, as History shows it.

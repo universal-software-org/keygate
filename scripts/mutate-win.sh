@@ -16,7 +16,7 @@ python3 -I - "$JOBS" <<'PY'
 import concurrent.futures, os, queue, shutil, subprocess, sys
 
 root, work, jobs = os.environ['ROOT'], os.environ['WORK'], int(sys.argv[1])
-SRC = 'crates/keygate-win/src/'
+SRC = 'crates/keygate-host/src/'
 V, F, C = SRC + 'vault.rs', SRC + 'files.rs', 'crates/keygate-core/src/pairing.rs'
 P, B = SRC + 'broker/phone.rs', SRC + 'broker.rs'
 W, O = SRC + 'waiting.rs', SRC + 'forms.rs'
@@ -239,8 +239,8 @@ def copy(dst):
 def place(test):
     package, _, name = test.rpartition('/')
     if not package:
-        # keygate-win's own, `bridge` among them.
-        return 'keygate-win', name
+        # keygate-host's own, `bridge` among them.
+        return 'keygate-host', name
     return 'keygate-' + package, name
 
 def cargo(tree, package, tests):

@@ -9,9 +9,9 @@ use std::time::{Duration, Instant};
 
 use common::*;
 use keygate_core::machine::WindowTime;
-use keygate_win::bridge::{Bridge, Child, Spawn, Timing};
-use keygate_win::files;
-use keygate_win::vault::{self, Entry, Vault};
+use keygate_host::bridge::{Bridge, Child, Spawn, Timing};
+use keygate_host::files;
+use keygate_host::vault::{self, Entry, Vault};
 use keygate_wire::ipc::{Ask, CERT_FILE, FromBridge, Reach, TOKEN_FILE, ToBridge};
 use keygate_wire::{WireError, read_frame};
 use zeroize::Zeroizing;
@@ -137,7 +137,7 @@ impl Test {
     }
     /// A request that is waiting, and what the bridge was told of it.
     fn waiting(&mut self, end: &mut End, sid: u8) -> (Receiver<Vec<u8>>, Ask) {
-        let proof = tag(0, sid, keygate_win::broker::Clock::wall(&self.rig.fake));
+        let proof = tag(0, sid, keygate_host::broker::Clock::wall(&self.rig.fake));
         let answer = self.rig.sign_login(1, 0, 0, sid, Some(proof));
         let ask = end.ask();
         (answer, ask)
@@ -181,7 +181,7 @@ fn a_bridge_that_is_started_again_hears_whether_something_waits_for_the_unlock()
     drop(end);
     let mut end = test.started();
     end.until(|m| (m == ToBridge::AskUnlock).then_some(()));
-    test.rig.click(keygate_win::broker::Choice::Deny);
+    test.rig.click(keygate_host::broker::Choice::Deny);
     end.until(|m| (m == ToBridge::UnlockOver).then_some(()));
     drop(end);
     let mut end = test.started();
@@ -295,7 +295,7 @@ fn a_bridge_that_does_not_read_holds_nothing_up_and_is_replaced() {
     let start = Instant::now();
     for _ in 0..2000 {
         let _answer = test.rig.sign_login(1, 0, 0, 1, None);
-        test.rig.click(keygate_win::broker::Choice::Deny);
+        test.rig.click(keygate_host::broker::Choice::Deny);
     }
     assert!(start.elapsed() < Duration::from_secs(20), "the broker waited");
     end.killed();
@@ -340,7 +340,7 @@ fn a_pairing_runs_the_bridge_and_its_end_stops_it() {
     let mut test = Test::new("bridge-pairing", false, timing());
     test.unlock();
     std::fs::write(test.dir.join(CERT_FILE), "old").unwrap();
-    test.rig.send(keygate_win::broker::Msg::StartPairing);
+    test.rig.send(keygate_host::broker::Msg::StartPairing);
     let mut end = test.started();
     let secret = end.until(|m| match m {
         ToBridge::StartPairing { secret, left_ms } => Some((secret, left_ms)),
@@ -349,7 +349,7 @@ fn a_pairing_runs_the_bridge_and_its_end_stops_it() {
     assert_eq!(secret.1, 120_000);
     end.say(FromBridge::Listening { fingerprint: [1; 32], address: "100.64.0.1:7390".into(), reach: Reach::Forwarded });
     test.until(|w| w.scans.last().is_some_and(|s| s.as_ref().is_some_and(|s| s.qr.is_some())));
-    test.rig.send(keygate_win::broker::Msg::CancelPairing);
+    test.rig.send(keygate_host::broker::Msg::CancelPairing);
     end.until(|m| (m == ToBridge::EndPairing).then_some(()));
     end.killed();
     assert!(!test.dir.join(CERT_FILE).exists());
@@ -361,9 +361,9 @@ fn a_phone_that_had_scanned_has_time_to_hear_that_it_was_refused() {
     let timing = Timing { linger: Duration::from_millis(500), ..timing() };
     let mut test = Test::new("bridge-linger", false, timing);
     test.unlock();
-    test.rig.send(keygate_win::broker::Msg::StartPairing);
+    test.rig.send(keygate_host::broker::Msg::StartPairing);
     let mut end = test.started();
-    let attempt = keygate_win::pairing::Attempt {
+    let attempt = keygate_host::pairing::Attempt {
         secret: vec![0; 32],
         fingerprint: vec![1; 32],
         address: "100.64.0.1:7390".into(),
@@ -373,7 +373,7 @@ fn a_phone_that_had_scanned_has_time_to_hear_that_it_was_refused() {
     };
     end.say(FromBridge::Pair(attempt));
     assert!(test.rig.receive(SOON));
-    test.rig.send(keygate_win::broker::Msg::CancelPairing);
+    test.rig.send(keygate_host::broker::Msg::CancelPairing);
     end.until(|m| (m == ToBridge::EndPairing).then_some(()));
     assert!(end.killed.recv_timeout(A_WHILE).is_err(), "ended at once");
     end.killed();
@@ -385,7 +385,7 @@ fn removing_the_phone_stops_the_bridge_and_deletes_its_files() {
     let mut end = test.started();
     end.reading();
     [CERT_FILE, TOKEN_FILE].iter().for_each(|f| std::fs::write(test.dir.join(f), "x").unwrap());
-    test.rig.send(keygate_win::broker::Msg::Manage { ticket: 0, job: keygate_win::broker::Job::Unpair });
+    test.rig.send(keygate_host::broker::Msg::Manage { ticket: 0, job: keygate_host::broker::Job::Unpair });
     test.rig.answer(None);
     end.until(|m| (m == ToBridge::Phone(None)).then_some(()));
     end.killed();

@@ -5,9 +5,9 @@ use std::time::Duration;
 
 use common::*;
 use keygate_core::machine::{RequestId, WindowTime};
-use keygate_win::broker::{Choice, RowView};
-use keygate_win::main_window::Page;
-use keygate_win::waiting::{DEAF, Layout, Waiting};
+use keygate_host::broker::{Choice, RowView};
+use keygate_host::main_window::Page;
+use keygate_host::waiting::{DEAF, Layout, Waiting};
 
 /// Real rows from the broker: `(key, server, with a session)`.
 fn views(kinds: &[(u8, u8, bool)]) -> Vec<RowView> {

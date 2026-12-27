@@ -13,9 +13,9 @@ use ed25519_dalek::{Signature, SigningKey, Verifier};
 use keygate_core::agent::*;
 use keygate_core::machine::{RequestId, VaultTime, WindowTime};
 use keygate_core::proof;
-use keygate_win::broker::*;
-use keygate_win::store::*;
-use keygate_win::vault::PairedPhone;
+use keygate_host::broker::*;
+use keygate_host::store::*;
+use keygate_host::vault::PairedPhone;
 use sha2::{Digest, Sha256};
 use wire::*;
 
@@ -268,7 +268,7 @@ impl Rig {
         let next = NEXT.fetch_add(1, std::sync::atomic::Ordering::SeqCst);
         let dir = temp(&format!("rig-{next}"));
         let records = vec![record(0), record(1)];
-        records.iter().for_each(|r| keygate_win::files::save(&dir, r).unwrap());
+        records.iter().for_each(|r| keygate_host::files::save(&dir, r).unwrap());
         Rig::in_folder(fake, dir, records)
     }
     /// Unlocks the vault for 20 hours, and forgets what it took.

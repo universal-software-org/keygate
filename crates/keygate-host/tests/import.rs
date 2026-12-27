@@ -1,7 +1,7 @@
 //! The keys below were made with `ssh-keygen` for this test and are used nowhere.
 use base64ct::{Base64, Encoding};
 use ed25519_dalek::SigningKey;
-use keygate_win::import::*;
+use keygate_host::import::*;
 
 const ED: &str = "-----BEGIN OPENSSH PRIVATE KEY-----
 b3BlbnNzaC1rZXktdjEAAAAABG5vbmUAAAAEbm9uZQAAAAAAAAABAAAAMwAAAAtzc2gtZW

@@ -1,6 +1,6 @@
 //! The colours of the design can be read, and the corners are smooth.
 
-use keygate_win::style::*;
+use keygate_host::style::*;
 
 fn luminance(c: Rgb) -> f64 {
     let part = |v: u8| {

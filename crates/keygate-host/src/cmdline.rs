@@ -87,13 +87,17 @@ fn tag_options(args: &[String]) -> Vec<(usize, usize, &str)> {
     found
 }
 
-/// The value of the first tag option, if it has the shape of a proof. Never log or show it.
-pub fn tag(cmdline: &str) -> Option<String> {
-    let args = split(cmdline);
+/// The value of the first tag option in an argv slice, if it has the shape of a proof. Never log or show it.
+pub fn tag_argv(args: &[String]) -> Option<String> {
     // ssh takes the first one, so no later one counts.
-    let &(_, _, value) = tag_options(&args).first()?;
+    let &(_, _, value) = tag_options(args).first()?;
     let shaped = value.starts_with(PROOF_PREFIX) && value.len() <= MAX_TAG_LEN && value.chars().all(proof_char);
     shaped.then(|| value.to_owned())
+}
+
+/// The value of the first tag option, if it has the shape of a proof. Never log or show it.
+pub fn tag(cmdline: &str) -> Option<String> {
+    tag_argv(&split(cmdline))
 }
 
 fn proof_char(c: char) -> bool {
@@ -105,9 +109,9 @@ pub fn clean(text: &str) -> String {
     display_name(&text.replace(['\r', '\n', '\t'], " "))
 }
 
-/// The command line without the tag, safe to put in the prompt.
-pub fn display(cmdline: &str) -> String {
-    let mut args = split(cmdline);
+/// An argv slice without the tag, safe to put in the prompt.
+pub fn display_argv(argv: &[String]) -> String {
+    let mut args = argv.to_vec();
     let options: Vec<(usize, usize)> = tag_options(&args).iter().map(|&(at, used, _)| (at, used)).collect();
     for (at, used) in options.into_iter().rev() {
         args.drain(at..(at + used).min(args.len()));
@@ -123,6 +127,11 @@ pub fn display(cmdline: &str) -> String {
         out.push_str(part.trim_start_matches(proof_char));
     }
     shorten(out)
+}
+
+/// The command line without the tag, safe to put in the prompt.
+pub fn display(cmdline: &str) -> String {
+    display_argv(&split(cmdline))
 }
 
 /// Keeps both ends: the server is near the start and the remote command at the end.

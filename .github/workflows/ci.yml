@@ -33,8 +33,8 @@ jobs:
         run: |
           cargo test --locked -p keygate-core -p keygate-wire -p keygate-ssh -p keygate-bridge -p keygate-app -- --skip the_rules_hold_after_every_step
           KEYGATE_CASES=200 cargo test --locked -p keygate-core --test rules
-      - name: Run keygate-win host tests
-        run: cargo test --locked -p keygate-win --tests
+      - name: Run keygate-host tests
+        run: cargo test --locked -p keygate-host --tests
       - name: Cross-check Windows binaries
         run: cargo check --locked --target x86_64-pc-windows-gnu -p keygate-win -p keygate-bridge --bins --examples
 

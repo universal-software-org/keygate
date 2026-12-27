@@ -9,8 +9,8 @@ use std::time::Duration;
 use common::wire::{PUBLICKEY, bind, blob, sign_msg, signing_key, userauth};
 use common::*;
 use keygate_core::agent::{KeyId, failure, frame, identities, success};
-use keygate_win::broker::*;
-use keygate_win::client::*;
+use keygate_host::broker::*;
+use keygate_host::client::*;
 
 #[derive(Clone, Default)]
 struct Pipe {

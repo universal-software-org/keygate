@@ -30,11 +30,22 @@ impl Protect for Plain {
     }
 }
 
-/// Writes the whole file or leaves the old one. A failure costs a new pairing or token later, nothing more.
+/// Writes the whole file or leaves the old one (0600 on Unix). A failure costs a new pairing or token later, nothing more.
 pub fn save(dir: &Path, name: &str, protect: &dyn Protect, plain: &[u8]) -> bool {
+    use std::io::Write;
     let Some(sealed) = protect.seal(plain) else { return false };
     let part = dir.join(format!("{name}.tmp{}", std::process::id()));
-    std::fs::write(&part, sealed).and_then(|()| std::fs::rename(&part, dir.join(name))).is_ok()
+    let mut opts = std::fs::OpenOptions::new();
+    opts.write(true).create(true).truncate(true);
+    #[cfg(unix)]
+    {
+        use std::os::unix::fs::OpenOptionsExt;
+        opts.mode(0o600);
+    }
+    opts.open(&part)
+        .and_then(|mut f| f.write_all(&sealed))
+        .and_then(|()| std::fs::rename(&part, dir.join(name)))
+        .is_ok()
 }
 
 pub fn load(dir: &Path, name: &str, protect: &dyn Protect) -> Option<Zeroizing<Vec<u8>>> {
@@ -45,4 +56,21 @@ pub fn load(dir: &Path, name: &str, protect: &dyn Protect) -> Option<Zeroizing<V
 
 pub fn delete(dir: &Path, name: &str) {
     let _ = std::fs::remove_file(dir.join(name));
+}
+
+#[cfg(all(test, unix))]
+mod tests {
+    use std::os::unix::fs::PermissionsExt;
+
+    use super::*;
+
+    #[test]
+    fn saved_files_are_owner_only_on_unix() {
+        let dir = std::env::temp_dir().join(format!("keygate-bridge-perms-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&dir);
+        std::fs::create_dir_all(&dir).unwrap();
+        assert!(save(&dir, "secret", &Plain, b"hello"));
+        assert_eq!(std::fs::metadata(dir.join("secret")).unwrap().permissions().mode() & 0o777, 0o600);
+        let _ = std::fs::remove_dir_all(&dir);
+    }
 }

@@ -219,11 +219,18 @@ fn public_of(seed: &[u8; 32]) -> [u8; 32] {
     SigningKey::from_bytes(seed).verifying_key().to_bytes()
 }
 
-/// Writes the unprotected copy, only as a new file.
+/// Writes the unprotected copy, only as a new file (0600 on Unix).
 fn write_backup(path: &Path, seed: &[u8; 32], name: &str) -> Result<(), String> {
     let text = openssh_from_seed(seed, name).ok_or("Could not write the backup.")?;
     let why = |e: std::io::Error| format!("Could not write the backup: {e}");
-    let mut file = std::fs::OpenOptions::new().write(true).create_new(true).open(path).map_err(why)?;
+    let mut opts = std::fs::OpenOptions::new();
+    opts.write(true).create_new(true);
+    #[cfg(unix)]
+    {
+        use std::os::unix::fs::OpenOptionsExt;
+        opts.mode(0o600);
+    }
+    let mut file = opts.open(path).map_err(why)?;
     let written = file.write_all(text.as_bytes()).and_then(|()| file.sync_all());
     drop(file);
     written.map_err(|e| {

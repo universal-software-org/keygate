@@ -5,8 +5,8 @@ use std::time::Duration;
 
 use common::*;
 use keygate_core::agent::failure;
-use keygate_win::broker::*;
-use keygate_win::store::hello_message;
+use keygate_host::broker::*;
+use keygate_host::store::hello_message;
 
 const HOUR: Duration = Duration::from_secs(3600);
 

@@ -2,9 +2,9 @@
 use std::fs;
 use std::path::PathBuf;
 
-use keygate_win::broker::LogEntry;
-use keygate_win::files::*;
-use keygate_win::text::{parse_utc, utc};
+use keygate_host::broker::LogEntry;
+use keygate_host::files::*;
+use keygate_host::text::{parse_utc, utc};
 
 const NOW: u64 = 1_800_000_000;
 const DAY: u64 = 86_400;

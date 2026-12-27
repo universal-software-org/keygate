@@ -8,10 +8,10 @@ use std::time::Duration;
 use base64ct::{Base64, Encoding};
 use common::*;
 use keygate_core::machine::WindowTime;
-use keygate_win::broker::{Hello, HelloDone, HelloError, HelloRequest, LogEntry};
-use keygate_win::cli::{Changes, ImportArgs};
-use keygate_win::commands::*;
-use keygate_win::files::*;
+use keygate_host::broker::{Hello, HelloDone, HelloError, HelloRequest, LogEntry};
+use keygate_host::cli::{Changes, ImportArgs};
+use keygate_host::commands::*;
+use keygate_host::files::*;
 
 /// The keys below were made with `ssh-keygen` for this test and are used nowhere.
 const ED: &str = "-----BEGIN OPENSSH PRIVATE KEY-----
@@ -117,14 +117,14 @@ impl Setup {
     fn import(&self, args: &ImportArgs) -> Result<String, String> {
         self.run(|o| import(o, String::from(ED).into(), args))
     }
-    fn only_record(&self) -> keygate_win::store::Record {
+    fn only_record(&self) -> keygate_host::store::Record {
         let (mut records, bad) = load(&self.dir).unwrap();
         assert!(bad.is_empty() && records.len() == 1, "{bad:?} {}", records.len());
         records.remove(0)
     }
     fn unlocks(&self) -> bool {
         let r = self.only_record();
-        r.unlock(&hello_signature(&keygate_win::store::hello_message(&r.challenge))).is_ok()
+        r.unlock(&hello_signature(&keygate_host::store::hello_message(&r.challenge))).is_ok()
     }
 }
 

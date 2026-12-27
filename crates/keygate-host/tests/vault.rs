@@ -4,9 +4,9 @@ mod common;
 
 use common::*;
 use keygate_core::machine::VaultTime;
-use keygate_win::files;
-use keygate_win::pairing::{self, Attempt};
-use keygate_win::vault::*;
+use keygate_host::files;
+use keygate_host::pairing::{self, Attempt};
+use keygate_host::vault::*;
 use zeroize::Zeroizing;
 
 fn keys() -> Vec<(Entry, Zeroizing<[u8; 32]>)> {
@@ -159,6 +159,18 @@ fn an_unreadable_removed_phones_file_refuses_to_load_the_vault() {
     assert!(files::load_vault(&dir).is_err());
 }
 
+#[cfg(unix)]
+#[test]
+fn vault_and_store_files_are_private_on_unix() {
+    use std::os::unix::fs::PermissionsExt;
+    let dir = temp("vault-unix-perms").join("sub");
+    files::save_vault(&dir, &sealed()).unwrap();
+    files::save_time(&dir, VaultTime::Hours4).unwrap();
+    assert_eq!(std::fs::metadata(&dir).unwrap().permissions().mode() & 0o777, 0o700);
+    assert_eq!(std::fs::metadata(files::vault_path(&dir)).unwrap().permissions().mode() & 0o777, 0o600);
+    assert_eq!(std::fs::metadata(dir.join("unlock-hours.txt")).unwrap().permissions().mode() & 0o777, 0o600);
+}
+
 #[test]
 fn a_vault_without_keys_is_fine() {
     let vault = Vault::seal(Some(paired_phone()), [7; 32], &[], &signature(&[7; 32])).unwrap();
@@ -182,7 +194,7 @@ fn every_changed_byte_is_refused() {
 fn a_wrong_signature_opens_nothing() {
     assert_eq!(sealed().open(&[0; 32]), Err(VaultError::Decrypt));
     // Nor does the signature that would open a key file with the same challenge: the messages differ.
-    let other = hello_signature(&keygate_win::store::hello_message(&[7; 32]));
+    let other = hello_signature(&keygate_host::store::hello_message(&[7; 32]));
     assert_eq!(sealed().open(&other), Err(VaultError::Decrypt));
 }
 

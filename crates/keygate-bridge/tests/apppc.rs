@@ -6,7 +6,7 @@
 
 #![allow(dead_code)]
 
-#[path = "../../keygate-win/tests/common/mod.rs"]
+#[path = "../../keygate-host/tests/common/mod.rs"]
 mod broker;
 mod common;
 
@@ -19,10 +19,10 @@ use std::time::{Duration, Instant, SystemTime, UNIX_EPOCH};
 use broker::wire::*;
 use broker::{Fake, hello_signature, messages, tag, user_key};
 use keygate_core::machine::{VaultTime, WindowTime};
-use keygate_win::bridge::{Bridge, Child, Spawn, Timing};
-use keygate_win::broker::*;
-use keygate_win::store::*;
-use keygate_win::vault::PairedPhone;
+use keygate_host::bridge::{Bridge, Child, Spawn, Timing};
+use keygate_host::broker::*;
+use keygate_host::store::*;
+use keygate_host::vault::PairedPhone;
 use keygate_wire::qr::Qr;
 
 /// Real time: the phone judges a session proof by its own clock.
@@ -283,7 +283,7 @@ fn serve_the_app() {
     let dir = std::path::PathBuf::from(folder);
     std::fs::create_dir_all(&dir).unwrap();
     let records = vec![named_record(0, "github", "github.com"), named_record(1, "tower", "tower")];
-    records.iter().for_each(|r| keygate_win::files::save(&dir, r).unwrap());
+    records.iter().for_each(|r| keygate_host::files::save(&dir, r).unwrap());
 
     let (sender, receiver) = channel();
     let fake = Fake::default();

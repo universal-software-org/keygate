@@ -204,7 +204,11 @@ impl Forms {
             scan: ScanView { qr: None, reach: None },
             ended: false,
             open: open.clone(),
-            downloads: format!("{}\\Downloads", home.trim_end_matches('\\')),
+            downloads: if home.starts_with('/') {
+                format!("{}/Downloads", home.trim_end_matches('/'))
+            } else {
+                format!("{}\\Downloads", home.trim_end_matches('\\'))
+            },
             path_edited: false,
             job: None,
             hello: false,
@@ -437,7 +441,8 @@ impl Sheet {
     /// Keeps the backup's path in step with the name.
     fn suggest(&mut self) {
         if self.kind == Kind::New && self.backup && !self.path_edited {
-            self.path = format!("{}\\{}.key", self.downloads, file_name(&self.name));
+            let sep = if self.downloads.starts_with('/') { '/' } else { '\\' };
+            self.path = format!("{}{sep}{}.key", self.downloads, file_name(&self.name));
         }
     }
 
@@ -450,9 +455,10 @@ impl Sheet {
     fn job_of(&self) -> Result<Option<Job>, &'static str> {
         let path = |empty| {
             let path = clean_path(&self.path);
+            let unix = self.downloads.starts_with('/');
             match () {
                 () if path.is_empty() => Err(empty),
-                () if !complete(path) => Err("Give the full path of the file."),
+                () if !complete(path, unix) => Err("Give the full path of the file."),
                 () => Ok(PathBuf::from(path)),
             }
         };
@@ -503,8 +509,11 @@ pub fn clean_path(text: &str) -> &str {
     text.strip_prefix('"').and_then(|t| t.strip_suffix('"')).map_or(text, str::trim)
 }
 
-/// With a drive or a server: anything else would be looked for from the program's own folder.
-fn complete(path: &str) -> bool {
+/// Full path: `/…` on Unix, or drive/UNC on Windows, so nothing is resolved relative to the program's folder.
+fn complete(path: &str, unix: bool) -> bool {
+    if unix {
+        return path.starts_with('/') && path.len() > 1;
+    }
     let bytes = path.as_bytes();
     let slash = |b: &u8| matches!(b, b'\\' | b'/');
     let drive = bytes.len() > 2 && bytes[0].is_ascii_alphabetic() && bytes[1] == b':' && slash(&bytes[2]);

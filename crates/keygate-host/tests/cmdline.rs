@@ -1,4 +1,4 @@
-use keygate_win::cmdline::{display, tag};
+use keygate_host::cmdline::{display, display_argv, tag, tag_argv};
 
 const T: &str = "kg1.QUJD_-.ZGVm";
 
@@ -79,4 +79,11 @@ fn long_lines_keep_both_ends() {
     assert!(shown.starts_with("ssh.exe host"));
     assert!(shown.ends_with("the-end"));
     assert!(shown.contains(" […] "));
+}
+
+#[test]
+fn argv_variants_extract_and_hide_proofs_directly() {
+    let args = ["ssh", "-o", &format!("Tag={T}"), "git@github.com", "git-upload-pack 'a b'"].map(String::from);
+    assert_eq!(tag_argv(&args).as_deref(), Some(T));
+    assert_eq!(display_argv(&args), "ssh git@github.com \"git-upload-pack 'a b'\"");
 }

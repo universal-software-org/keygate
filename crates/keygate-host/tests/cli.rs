@@ -1,5 +1,5 @@
 use keygate_core::machine::WindowTime;
-use keygate_win::cli::*;
+use keygate_host::cli::*;
 
 fn p(line: &str) -> Result<Command, String> {
     parse(&line.split_whitespace().map(String::from).collect::<Vec<_>>())

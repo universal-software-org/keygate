@@ -39,7 +39,7 @@ features = [
 [dev-dependencies]
 keygate-bridge = { version = "0.1", path = ".", features = ["test-net"] }
 # The real broker and its fakes, for the tests of the whole way from a request to the phone.
-keygate-win = { version = "0.1", path = "../keygate-win" }
+keygate-host = { version = "0.1", path = "../keygate-host" }
 base64ct = { version = "1.6", features = ["alloc"] }
 ed25519-dalek = { version = "2.2", default-features = false, features = ["std"] }
 zeroize = "1.8"

@@ -697,7 +697,7 @@ dependencies = [
  "getrandom 0.3.4",
  "keygate-bridge",
  "keygate-core",
- "keygate-win",
+ "keygate-host",
  "keygate-wire",
  "p256",
  "rcgen",
@@ -722,6 +722,23 @@ dependencies = [
 ]
 
 [[package]]
+name = "keygate-host"
+version = "0.1.0"
+dependencies = [
+ "aes-gcm",
+ "base64ct",
+ "ed25519-dalek",
+ "getrandom 0.3.4",
+ "hkdf",
+ "keygate-core",
+ "keygate-wire",
+ "p256",
+ "sha2 0.10.9",
+ "ssh-key",
+ "zeroize",
+]
+
+[[package]]
 name = "keygate-ssh"
 version = "0.1.0"
 dependencies = [
@@ -736,17 +753,15 @@ dependencies = [
 name = "keygate-win"
 version = "0.1.0"
 dependencies = [
- "aes-gcm",
  "base64ct",
  "ed25519-dalek",
  "getrandom 0.3.4",
- "hkdf",
  "keygate-core",
+ "keygate-host",
  "keygate-wire",
  "p256",
  "qrcodegen",
  "sha2 0.10.9",
- "ssh-key",
  "windows",
  "windows-future",
  "zeroize",

@@ -9,10 +9,10 @@ use common::wire::{blob, signing_key};
 use common::*;
 use keygate_core::agent::{KeyId, failure, identities};
 use keygate_core::machine::WindowTime;
-use keygate_win::broker::*;
-use keygate_win::files::{self, KEEP_REMOVED};
-use keygate_win::import::{openssh_from_seed, seed_from_openssh};
-use keygate_win::store::hello_message;
+use keygate_host::broker::*;
+use keygate_host::files::{self, KEEP_REMOVED};
+use keygate_host::import::{openssh_from_seed, seed_from_openssh};
+use keygate_host::store::hello_message;
 
 /// Keys 0 and 1 in a folder of their own.
 struct Keys {

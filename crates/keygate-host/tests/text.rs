@@ -4,10 +4,10 @@ mod common;
 use std::time::Duration;
 
 use common::*;
-use keygate_win::broker::ScanView;
-use keygate_win::broker::*;
-use keygate_win::files::Past;
-use keygate_win::text::*;
+use keygate_host::broker::ScanView;
+use keygate_host::broker::*;
+use keygate_host::files::Past;
+use keygate_host::text::*;
 use keygate_wire::ipc::Reach;
 
 fn view() -> RowView {

@@ -1,5 +1,5 @@
 use base64ct::{Base64, Encoding};
-use keygate_win::hosts::*;
+use keygate_host::hosts::*;
 
 fn blob(n: u8) -> Vec<u8> {
     let mut b = vec![0, 0, 0, 11];
