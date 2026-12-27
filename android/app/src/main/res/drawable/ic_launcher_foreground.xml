@@ -1,0 +1,7 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!-- The arch with its keyhole, inside the 66 dp that every launcher shows. Also the monochrome layer. -->
+<vector xmlns:android="http://schemas.android.com/apk/res/android" android:width="108dp" android:height="108dp"
+    android:viewportWidth="108" android:viewportHeight="108">
+    <path android:fillColor="#FFFFFFFF" android:fillType="evenOdd"
+        android:pathData="M34,76V50a20,20 0,0 1,40 0v26zM54,43a7,7 0,0 0,-3.7 12.900L48.500,67h11L57.700,55.900A7,7 0,0 0,54 43z" />
+</vector>

@@ -1,0 +1,149 @@
+package org.universalsoftware.keygate.device
+
+import android.content.Context
+import android.content.pm.PackageManager
+import android.security.keystore.KeyGenParameterSpec
+import android.security.keystore.KeyInfo
+import android.security.keystore.KeyPermanentlyInvalidatedException
+import android.security.keystore.KeyProperties
+import org.universalsoftware.keygate.BuildConfig
+import org.universalsoftware.keygate.model.Keys
+import org.universalsoftware.keygate.model.KeysRefused
+import org.universalsoftware.keygate.model.PublicKeys
+import java.security.GeneralSecurityException
+import java.security.KeyFactory
+import java.security.KeyPair
+import java.security.KeyPairGenerator
+import java.security.KeyStore
+import java.security.PrivateKey
+import java.security.ProviderException
+import java.security.Signature
+import java.security.spec.ECGenParameterSpec
+
+/**
+ * The phone's two keys, both P-256 in the Android Keystore and not exportable. The approval key needs a fingerprint for
+ * every signature and lives in StrongBox, or else the trusted environment. The connection key needs none, so that a push
+ * can be followed up while the phone is locked.
+ */
+class DeviceKeys(private val context: Context) : Keys {
+    private val store: KeyStore = KeyStore.getInstance(PROVIDER).apply { load(null) }
+
+    override fun create(): PublicKeys {
+        delete()
+        val strongBox = context.packageManager.hasSystemFeature(PackageManager.FEATURE_STRONGBOX_KEYSTORE)
+        val approval = try {
+            approvalKey(strongBox)
+        } catch (e: ProviderException) {
+            // StrongBoxUnavailableException is one of these.
+            if (!strongBox) throw KeysRefused(NO_KEY)
+            approvalKey(false)
+        } catch (e: GeneralSecurityException) {
+            throw KeysRefused(NO_KEY)
+        } catch (e: IllegalStateException) {
+            throw KeysRefused(NO_KEY)
+        }
+        val note = judge(approval.private)
+        val connection = generate(spec(CONNECTION).build())
+        return PublicKeys(point(approval), point(connection), note)
+    }
+
+    private fun spec(alias: String) = KeyGenParameterSpec.Builder(alias, KeyProperties.PURPOSE_SIGN)
+        .setAlgorithmParameterSpec(ECGenParameterSpec("secp256r1"))
+        .setDigests(KeyProperties.DIGEST_SHA256)
+
+    private fun approvalKey(strongBox: Boolean): KeyPair = generate(
+        spec(APPROVAL)
+            .setUserAuthenticationRequired(true)
+            .setUserAuthenticationParameters(0, KeyProperties.AUTH_BIOMETRIC_STRONG)
+            .setInvalidatedByBiometricEnrollment(true)
+            .setUnlockedDeviceRequired(true)
+            .setIsStrongBoxBacked(strongBox)
+            .build(),
+    )
+
+    private fun generate(spec: KeyGenParameterSpec): KeyPair {
+        val generator = KeyPairGenerator.getInstance(KeyProperties.KEY_ALGORITHM_EC, PROVIDER)
+        generator.initialize(spec)
+        return generator.generateKeyPair()
+    }
+
+    /** Refuses a key that is not in secure hardware; a debug build takes it and says so. */
+    private fun judge(key: PrivateKey): String? {
+        val info = info(key)
+        return try {
+            Level.judge(info.securityLevel, info.isUserAuthenticationRequirementEnforcedBySecureHardware, BuildConfig.DEBUG)
+        } catch (e: KeysRefused) {
+            delete()
+            throw e
+        }
+    }
+
+    private fun info(key: PrivateKey): KeyInfo =
+        KeyFactory.getInstance(key.algorithm, PROVIDER).getKeySpec(key, KeyInfo::class.java)
+
+    /**
+     * What Android itself says about the two keys, for the debug build's check on a device (`KeyCheck`): the JVM tests
+     * have no Keystore.
+     */
+    fun properties(): Map<String, Any> {
+        val approval = store.getKey(APPROVAL, null) as PrivateKey
+        val connection = store.getKey(CONNECTION, null) as PrivateKey
+        val asked = info(approval)
+        val free = info(connection)
+        return mapOf(
+            "approval.userAuthentication" to asked.isUserAuthenticationRequired,
+            "approval.strongBiometricOnly" to (asked.userAuthenticationType == KeyProperties.AUTH_BIOMETRIC_STRONG),
+            "approval.everySignature" to (asked.userAuthenticationValidityDurationSeconds == 0),
+            "approval.endsWithNewFinger" to asked.isInvalidatedByBiometricEnrollment,
+            "approval.notExportable" to (approval.encoded == null),
+            "connection.noAuthentication" to !free.isUserAuthenticationRequired,
+            "connection.notExportable" to (connection.encoded == null),
+        )
+    }
+
+    /** The uncompressed point, which ends the X.509 form of a P-256 key. */
+    private fun point(pair: KeyPair): ByteArray {
+        val encoded = pair.public.encoded
+        check(encoded.size == SPKI_P256 && encoded[encoded.size - POINT] == 4.toByte())
+        return encoded.copyOfRange(encoded.size - POINT, encoded.size)
+    }
+
+    /** A signature object for the approval key, to be unlocked by the fingerprint. */
+    fun approvalSignature(): Signature {
+        val key = store.getKey(APPROVAL, null) as PrivateKey? ?: throw KeyPermanentlyInvalidatedException()
+        return Signature.getInstance(ALGORITHM).apply { initSign(key) }
+    }
+
+    override fun usable(): Boolean = try {
+        approvalSignature()
+        true
+    } catch (e: KeyPermanentlyInvalidatedException) {
+        false
+    } catch (e: GeneralSecurityException) {
+        // A locked phone cannot say; the key is judged when it is used.
+        store.containsAlias(APPROVAL)
+    }
+
+    fun connectionSign(bytes: ByteArray): ByteArray {
+        val key = store.getKey(CONNECTION, null) as PrivateKey? ?: throw GeneralSecurityException("no key")
+        return Signature.getInstance(ALGORITHM).run {
+            initSign(key)
+            update(bytes)
+            sign()
+        }
+    }
+
+    override fun delete() {
+        for (alias in listOf(APPROVAL, CONNECTION)) if (store.containsAlias(alias)) store.deleteEntry(alias)
+    }
+
+    private companion object {
+        const val PROVIDER = "AndroidKeyStore"
+        const val APPROVAL = "approval"
+        const val CONNECTION = "connection"
+        const val ALGORITHM = "SHA256withECDSA"
+        const val SPKI_P256 = 91
+        const val POINT = 65
+        const val NO_KEY = "The approval key could not be made. Add a fingerprint and a screen lock in Android settings."
+    }
+}

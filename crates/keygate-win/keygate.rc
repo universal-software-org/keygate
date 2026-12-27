@@ -1,0 +1,26 @@
+1 ICON "icon/keygate.ico"
+// The tray: locked on a light taskbar, then unlocked and locked on a dark one.
+2 ICON "icon/locked-light.ico"
+3 ICON "icon/unlocked-dark.ico"
+4 ICON "icon/locked-dark.ico"
+1 VERSIONINFO
+FILEVERSION 0,1,0,0
+PRODUCTVERSION 0,1,0,0
+FILEOS 0x40004
+FILETYPE 1
+BEGIN
+  BLOCK "StringFileInfo"
+  BEGIN
+    BLOCK "040904B0"
+    BEGIN
+      VALUE "FileDescription", "Keygate"
+      VALUE "FileVersion", "0.1.0"
+      VALUE "ProductName", "Keygate"
+      VALUE "ProductVersion", "0.1.0"
+    END
+  END
+  BLOCK "VarFileInfo"
+  BEGIN
+    VALUE "Translation", 0x409, 1200
+  END
+END

@@ -1,0 +1,18 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!-- The colours of the design. `edge`: the border of a button or card that only its border shows, at 3:1 or more.
+     ContrastTest measures every pair that the screens use. -->
+<resources>
+    <color name="bg">#F7F8F9</color>
+    <color name="card">#FFFFFF</color>
+    <color name="ink">#191B1E</color>
+    <color name="dim">#5A6068</color>
+    <color name="line">#DADDE1</color>
+    <color name="edge">#7B8189</color>
+    <color name="soft">#ECEEF1</color>
+    <color name="warn">#A3200F</color>
+    <color name="warnbg">#FDEBE7</color>
+    <color name="ac">#1D5BC4</color>
+    <color name="on">#FFFFFF</color>
+    <color name="acs">#E3ECFB</color>
+    <color name="icon_background">#1D5BC4</color>
+</resources>

@@ -1,0 +1,15 @@
+[package]
+name = "keygate-core"
+version = "0.1.0"
+edition = "2024"
+license = "MIT"
+publish = false
+
+[dependencies]
+base64ct = { version = "1.6", features = ["alloc"] }
+ed25519-dalek = { version = "2.2", default-features = false, features = ["std", "zeroize"] }
+p256 = { version = "0.14", default-features = false, features = ["ecdsa"] }
+sha2 = { version = "0.11", default-features = false }
+
+[dev-dependencies]
+proptest = { version = "1.6", default-features = false, features = ["std"] }

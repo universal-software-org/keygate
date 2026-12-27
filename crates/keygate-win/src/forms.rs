@@ -1,0 +1,526 @@
+//! The forms for adding, changing and removing keys, with no Win32 in them: the fields, what each click and each
+//! [`News`] does, and which of it counts. Every `now` is on the [`crate::broker::Clock::now`] scale.
+
+use std::path::PathBuf;
+use std::time::Duration;
+
+use keygate_core::machine::WindowTime;
+
+use crate::broker::{Did, Form, Job, KeysView, MAX_KEY_NAME, Msg, News, ScanView, ServerView};
+use crate::waiting::DEAF;
+
+const ENDED: &str = "The pairing ended. Start it again with \"Pair a phone\".";
+
+/// How long a copy button says so.
+pub const COPIED: Duration = Duration::from_secs(2);
+
+/// What the user asked for.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub enum Open {
+    New,
+    Import,
+    Edit([u8; 32]),
+    Remove([u8; 32]),
+    /// The file of the removed key.
+    Restore(String),
+    /// The QR code for a phone to scan.
+    Scan,
+    /// A phone that waits to be paired.
+    Pair {
+        offer: u64,
+        name: String,
+        code: String,
+    },
+    /// Removing the paired phone.
+    Unpair {
+        name: String,
+    },
+}
+
+/// The page the form shows.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Kind {
+    New,
+    Import,
+    Edit,
+    Remove,
+    Restore,
+    Scan,
+    Pair,
+    Unpair,
+    Result,
+}
+
+/// The line of text above the buttons.
+#[derive(Clone, Debug, Default, PartialEq, Eq)]
+pub enum Note {
+    #[default]
+    None,
+    Waiting,
+    Error(String),
+    Deleted,
+}
+
+/// A server that can be ticked.
+#[derive(Clone, Debug)]
+pub struct Tick {
+    pub server: ServerView,
+    pub ticked: bool,
+}
+
+/// What the result page is about.
+#[derive(Clone, Debug)]
+pub struct Outcome {
+    pub did: Did,
+    pub key: [u8; 32],
+    pub public_line: String,
+    /// The unprotected copy: the backup, or the file it was imported from.
+    pub file: Option<PathBuf>,
+    pub deleted: bool,
+}
+
+#[derive(Debug)]
+pub struct Sheet {
+    pub kind: Kind,
+    /// Typed, or for Remove and Restore that of the key.
+    pub name: String,
+    pub servers: Vec<Tick>,
+    /// The time its approval button offers.
+    pub time: WindowTime,
+    pub end_on_lock: bool,
+    pub backup: bool,
+    /// The backup file, or the file to import.
+    pub path: String,
+    pub note: Note,
+    pub outcome: Option<Outcome>,
+    /// The pairing code, to compare with the phone's.
+    pub code: String,
+    /// What the QR code's page shows.
+    pub scan: ScanView,
+    /// The pairing is not waiting any more.
+    ended: bool,
+    open: Open,
+    /// Where a backup goes unless another place is typed.
+    downloads: String,
+    path_edited: bool,
+    /// The ticket of the job that is out.
+    job: Option<u64>,
+    /// Hello was asked for it.
+    hello: bool,
+    picking: bool,
+    appeared: Duration,
+}
+
+impl Sheet {
+    /// A pairing that ended has nothing left to say to the next one.
+    fn over(&self) -> bool {
+        self.ended && self.job.is_none()
+    }
+}
+
+/// What the window has to do about Cancel, Esc or the X.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Cancel {
+    /// Tell the broker to stop job number this, and wait for its news.
+    Send(u64),
+    /// The form is gone, and this pairing was not confirmed.
+    Refuse(u64),
+    /// The form is gone, and with it the QR code.
+    StopPairing,
+    /// The form is gone.
+    Closed,
+    Nothing,
+}
+
+/// At most one form, and the numbering of jobs, which goes on when a form closes.
+#[derive(Debug, Default)]
+pub struct Forms {
+    sheet: Option<Sheet>,
+    /// The vault is locked: no form about a key or about pairing.
+    locked: bool,
+    tickets: u64,
+}
+
+impl Forms {
+    pub fn sheet(&self) -> Option<&Sheet> {
+        self.sheet.as_ref()
+    }
+
+    /// Whether "Pair a phone" starts a new pairing.
+    pub fn room_to_pair(&self) -> bool {
+        self.sheet.as_ref().is_none_or(Sheet::over)
+    }
+
+    /// A job is out.
+    pub fn busy(&self) -> bool {
+        self.sheet.as_ref().is_some_and(|s| s.job.is_some())
+    }
+
+    /// The vault locked or was unlocked. While it is locked no key can be looked at or changed; removing the phone and
+    /// the result of what was just done stay. A form whose job is out stays until the next word, which is here again.
+    pub fn lock(&mut self, locked: bool) {
+        self.locked = locked;
+        if locked && self.sheet.as_ref().is_some_and(|s| s.job.is_none() && !s.stays_locked()) {
+            self.sheet = None;
+        }
+    }
+
+    /// Hello is asked for a job, so its prompt has to be left in front.
+    pub fn hello(&self) -> bool {
+        self.sheet.as_ref().is_some_and(|s| s.hello)
+    }
+
+    /// The inputs and the buttons other than Cancel count.
+    pub fn editable(&self) -> bool {
+        self.sheet.as_ref().is_some_and(|s| s.job.is_none() && !s.picking)
+    }
+
+    fn edit(&mut self) -> Option<&mut Sheet> {
+        self.sheet.as_mut().filter(|s| s.job.is_none() && !s.picking)
+    }
+
+    /// False: a form is open already, the key is not there, or the vault is locked. `home` is the user's profile folder.
+    pub fn open(&mut self, open: Open, view: &KeysView, home: &str, now: Duration) -> bool {
+        // The phone's keys follow its QR code.
+        let makes_room = |s: &Sheet| match open {
+            Open::Scan => s.over(),
+            Open::Pair { .. } => s.over() || s.kind == Kind::Scan,
+            _ => false,
+        };
+        if self.sheet.as_ref().is_some_and(|s| !makes_room(s)) || self.locked && !matches!(open, Open::Unpair { .. }) {
+            return false;
+        }
+        let mut sheet = Sheet {
+            kind: Kind::New,
+            name: String::new(),
+            servers: view.servers.iter().map(|s| Tick { server: s.clone(), ticked: false }).collect(),
+            time: WindowTime::Hour,
+            end_on_lock: false,
+            backup: false,
+            path: String::new(),
+            note: Note::None,
+            outcome: None,
+            code: String::new(),
+            scan: ScanView { qr: None, reach: None },
+            ended: false,
+            open: open.clone(),
+            downloads: format!("{}\\Downloads", home.trim_end_matches('\\')),
+            path_edited: false,
+            job: None,
+            hello: false,
+            picking: false,
+            appeared: now,
+        };
+        match open {
+            Open::New => {}
+            Open::Scan => sheet.kind = Kind::Scan,
+            Open::Pair { name, code, .. } => {
+                sheet.kind = Kind::Pair;
+                (sheet.name, sheet.code) = (name, code);
+            }
+            Open::Unpair { name } => {
+                sheet.kind = Kind::Unpair;
+                sheet.name = name;
+            }
+            Open::Import => sheet.kind = Kind::Import,
+            Open::Edit(key) => {
+                let Some(key) = view.keys.iter().find(|k| k.key == key) else { return false };
+                sheet.kind = Kind::Edit;
+                sheet.name.clone_from(&key.name);
+                sheet.time = key.time;
+                sheet.end_on_lock = key.end_on_lock;
+                // By host key: known_hosts may have another name for the same server.
+                for tick in &mut sheet.servers {
+                    tick.ticked = key.servers.iter().any(|s| s.key == tick.server.key);
+                }
+                let known = |s: &&ServerView| view.servers.iter().any(|v| v.key == s.key);
+                let own = key.servers.iter().filter(|s| !known(s));
+                sheet.servers.extend(own.map(|s| Tick { server: s.clone(), ticked: true }));
+            }
+            Open::Remove(key) => {
+                let Some(key) = view.keys.iter().find(|k| k.key == key) else { return false };
+                sheet.kind = Kind::Remove;
+                sheet.name.clone_from(&key.name);
+            }
+            Open::Restore(file) => {
+                let Some(removed) = view.removed.iter().find(|r| r.file == file) else { return false };
+                sheet.kind = Kind::Restore;
+                sheet.name.clone_from(&removed.name);
+            }
+        }
+        self.sheet = Some(sheet);
+        true
+    }
+
+    pub fn set_name(&mut self, name: &str) {
+        if let Some(s) = self.edit() {
+            s.name = name.into();
+            s.suggest();
+        }
+    }
+
+    pub fn set_path(&mut self, path: &str) {
+        if let Some(s) = self.edit()
+            && s.path != path
+        {
+            s.path = path.into();
+            s.path_edited = true;
+        }
+    }
+
+    pub fn tick(&mut self, at: usize, ticked: bool) {
+        if let Some(tick) = self.edit().and_then(|s| s.servers.get_mut(at)) {
+            tick.ticked = ticked;
+        }
+    }
+
+    pub fn set_time(&mut self, time: WindowTime) {
+        if let Some(s) = self.edit() {
+            s.time = time;
+        }
+    }
+
+    pub fn set_lock(&mut self, on: bool) {
+        if let Some(s) = self.edit() {
+            s.end_on_lock = on;
+        }
+    }
+
+    pub fn set_backup(&mut self, on: bool) {
+        if let Some(s) = self.edit() {
+            s.backup = on;
+            s.suggest();
+        }
+    }
+
+    /// The page's action button.
+    pub fn submit(&mut self, now: Duration) -> Option<Msg> {
+        let ticket = self.tickets + 1;
+        let sheet = self.edit().filter(|s| now >= s.appeared + DEAF)?;
+        let job = match sheet.job_of() {
+            Ok(job) => job?,
+            Err(why) => {
+                sheet.note = Note::Error(why.into());
+                return None;
+            }
+        };
+        sheet.job = Some(ticket);
+        sheet.note = Note::None;
+        self.tickets = ticket;
+        Some(Msg::Manage { ticket, job })
+    }
+
+    /// "Delete the file" on the result page.
+    pub fn delete_file(&mut self, now: Duration) -> Option<Msg> {
+        let ticket = self.tickets + 1;
+        let sheet = self.edit().filter(|s| now >= s.appeared + DEAF)?;
+        let outcome = sheet.outcome.as_ref().filter(|o| !o.deleted)?;
+        let (key, file) = (outcome.key, outcome.file.clone()?);
+        sheet.job = Some(ticket);
+        sheet.note = Note::None;
+        self.tickets = ticket;
+        Some(Msg::DeleteFile { ticket, key, file })
+    }
+
+    /// Cancel, Esc and the X. While a job is out the form stays, as the job may still have made a key.
+    pub fn cancel(&mut self) -> Cancel {
+        match &self.sheet {
+            None => Cancel::Nothing,
+            Some(Sheet { job: Some(ticket), .. }) => Cancel::Send(*ticket),
+            Some(Sheet { kind: Kind::Scan, .. }) => {
+                self.sheet = None;
+                Cancel::StopPairing
+            }
+            Some(Sheet { open: Open::Pair { offer, .. }, .. }) => {
+                let offer = *offer;
+                self.sheet = None;
+                Cancel::Refuse(offer)
+            }
+            Some(_) => {
+                self.sheet = None;
+                Cancel::Closed
+            }
+        }
+    }
+
+    /// The pairing that the form shows is not waiting any more.
+    pub fn offer_gone(&mut self) {
+        if let Some(s) = self.sheet.as_mut().filter(|s| s.kind == Kind::Pair && s.job.is_none()) {
+            s.ended = true;
+            s.note = Note::Error(ENDED.into());
+        }
+    }
+
+    /// What the bridge says goes into the QR code; `None`: the code does not count any more.
+    pub fn scan(&mut self, view: Option<ScanView>) {
+        let Some(s) = self.sheet.as_mut().filter(|s| s.kind == Kind::Scan) else { return };
+        match view {
+            Some(view) => (s.scan, s.ended, s.note) = (view, false, Note::None),
+            None => {
+                (s.scan, s.ended) = (ScanView { qr: None, reach: None }, true);
+                s.note = Note::Error(ENDED.into());
+            }
+        }
+    }
+
+    /// The system's file dialog was asked for. True: open it.
+    pub fn browse(&mut self) -> bool {
+        match self.edit().filter(|s| s.kind == Kind::Import) {
+            Some(s) => {
+                s.picking = true;
+                true
+            }
+            None => false,
+        }
+    }
+
+    /// The dialog could not be opened.
+    pub fn browse_failed(&mut self, why: String) {
+        if let Some(s) = &mut self.sheet {
+            (s.picking, s.note) = (false, Note::Error(why));
+        }
+    }
+
+    /// The dialog ended; `None` if it was cancelled.
+    pub fn picked(&mut self, path: Option<String>) {
+        if let Some(s) = self.sheet.as_mut().filter(|s| s.picking) {
+            s.picking = false;
+            if let Some(path) = path {
+                (s.path, s.path_edited) = (path, true);
+            }
+        }
+    }
+
+    /// False: not about the job of this form.
+    pub fn news(&mut self, ticket: u64, news: News, view: &KeysView, now: Duration) -> bool {
+        let Some(sheet) = self.sheet.as_mut().filter(|s| s.job == Some(ticket)) else { return false };
+        match news {
+            News::Waiting => {
+                sheet.hello = true;
+                sheet.note = Note::Waiting;
+                return true;
+            }
+            News::Failed(why) | News::Warning(why) => sheet.note = Note::Error(why),
+            News::Done { did: Did::FileDeleted, .. } => {
+                sheet.note = Note::Deleted;
+                if let Some(outcome) = &mut sheet.outcome {
+                    outcome.deleted = true;
+                }
+            }
+            News::Done { did: did @ (Did::Created | Did::Imported), key, file } => {
+                let line = view.keys.iter().find(|k| k.key == key).map(|k| k.public_line.clone()).unwrap_or_default();
+                sheet.outcome = Some(Outcome { did, key, public_line: line, file, deleted: false });
+                (sheet.kind, sheet.note, sheet.appeared) = (Kind::Result, Note::None, now);
+            }
+            News::Done { .. } | News::Ok => {
+                self.sheet = None;
+                return true;
+            }
+        }
+        (sheet.job, sheet.hello) = (None, false);
+        self.lock(self.locked);
+        true
+    }
+}
+
+impl Sheet {
+    /// The pages that a locked vault leaves open.
+    fn stays_locked(&self) -> bool {
+        matches!(self.kind, Kind::Unpair | Kind::Result)
+    }
+
+    /// What the form was opened for.
+    pub fn opened_for(&self) -> &Open {
+        &self.open
+    }
+
+    /// Keeps the backup's path in step with the name.
+    fn suggest(&mut self) {
+        if self.kind == Kind::New && self.backup && !self.path_edited {
+            self.path = format!("{}\\{}.key", self.downloads, file_name(&self.name));
+        }
+    }
+
+    fn form(&self) -> Form {
+        let servers = self.servers.iter().filter(|t| t.ticked).map(|t| t.server.key.clone()).collect();
+        Form { name: self.name.clone(), time: self.time, end_on_lock: self.end_on_lock, servers }
+    }
+
+    /// `Ok(None)`: the page has no job. `Err`: what the broker cannot tell; the rest it checks itself.
+    fn job_of(&self) -> Result<Option<Job>, &'static str> {
+        let path = |empty| {
+            let path = clean_path(&self.path);
+            match () {
+                () if path.is_empty() => Err(empty),
+                () if !complete(path) => Err("Give the full path of the file."),
+                () => Ok(PathBuf::from(path)),
+            }
+        };
+        Ok(Some(match (self.kind, &self.open) {
+            (Kind::New, _) => {
+                let backup = self.backup.then(|| path("Choose where to save the backup.")).transpose()?;
+                Job::New { form: self.form(), backup }
+            }
+            (Kind::Import, _) => Job::Import { form: self.form(), file: path("Choose the key file.")? },
+            (Kind::Edit, Open::Edit(key)) => Job::Edit { key: *key, form: self.form() },
+            (Kind::Remove, Open::Remove(key)) => Job::Remove { key: *key },
+            (Kind::Restore, Open::Restore(file)) => Job::Restore { file: file.clone() },
+            (Kind::Pair, Open::Pair { offer, .. }) => Job::Pair { offer: *offer },
+            (Kind::Unpair, Open::Unpair { .. }) => Job::Unpair,
+            _ => return Ok(None),
+        }))
+    }
+}
+
+/// A key's name as the name of a file, without an extension.
+pub fn file_name(name: &str) -> String {
+    let safe: String = name
+        .chars()
+        .map(|c| if c.is_control() || r#"<>:"/\|?*"#.contains(c) { '-' } else { c })
+        .skip_while(|c| *c == ' ')
+        .take(MAX_KEY_NAME)
+        .collect();
+    // Windows drops dots and spaces at the end.
+    let safe = safe.trim_end_matches(['.', ' ']);
+    if safe.chars().all(|c| c == '.') {
+        return "key".into();
+    }
+    // These name devices, also with an extension.
+    let stem = safe.split('.').next().unwrap_or_default().trim_end().to_ascii_uppercase();
+    let numbered = ["COM", "LPT"].iter().any(|p| {
+        let mut rest = stem.strip_prefix(p).unwrap_or_default().chars();
+        matches!((rest.next(), rest.next()), (Some('1'..='9' | '¹' | '²' | '³'), None))
+    });
+    match numbered || ["CON", "PRN", "AUX", "NUL"].contains(&stem.as_str()) {
+        true => format!("_{safe}"),
+        false => safe.into(),
+    }
+}
+
+/// A typed or pasted path: Explorer's "Copy as path" puts it in quotes.
+pub fn clean_path(text: &str) -> &str {
+    let text = text.trim();
+    text.strip_prefix('"').and_then(|t| t.strip_suffix('"')).map_or(text, str::trim)
+}
+
+/// With a drive or a server: anything else would be looked for from the program's own folder.
+fn complete(path: &str) -> bool {
+    let bytes = path.as_bytes();
+    let slash = |b: &u8| matches!(b, b'\\' | b'/');
+    let drive = bytes.len() > 2 && bytes[0].is_ascii_alphabetic() && bytes[1] == b':' && slash(&bytes[2]);
+    drive || (bytes.len() > 2 && slash(&bytes[0]) && slash(&bytes[1]))
+}
+
+/// Which key's copy button was last used.
+#[derive(Clone, Copy, Debug, Default)]
+pub struct Copied(Option<([u8; 32], Duration)>);
+
+impl Copied {
+    pub fn set(&mut self, key: [u8; 32], now: Duration) {
+        self.0 = Some((key, now + COPIED));
+    }
+
+    pub fn shows(&self, key: [u8; 32], now: Duration) -> bool {
+        self.0.is_some_and(|(k, until)| k == key && now < until)
+    }
+}

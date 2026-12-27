@@ -1,0 +1,122 @@
+# Keygate
+
+A small Windows SSH agent with Windows Hello (TPM) key wrapping, per-session approval prompts, and optional phone approval over Tailscale.
+
+## What It Does
+
+- **TPM-backed Ed25519 keys:** Each SSH key is encrypted with AES-256-GCM under a key derived from a deterministic Windows Hello signature. Key policies (pinned server host keys, default window duration, screen-lock behavior) are authenticated as GCM associated data.
+- **One vault, explicit approvals:** Unlocking the vault with Windows Hello (1, 4, 8, or 20 hours) enables signing, but **never signs by itself**. Every login still requires approval on the PC (with Windows Hello) or on a paired Android phone (with StrongBox/TEE biometric signing), or an active time-bounded window.
+- **Per-session windows (WSL):** `keygate-ssh` wraps Windows `ssh.exe`, `scp.exe`, and `sftp.exe` in WSL and attaches a single-use Ed25519 session proof (`-o Tag=…`) from an in-memory, non-dumpable session helper verified via `SO_PEERCRED`/`SO_PEERPIDFD`. A window is scoped to one `(session, key, pinned server)` tuple and never extends on use.
+- **SSH logins only:** Verifies `session-bind@openssh.com` host-key signatures and refuses forwarded agent connections and non-login signing requests.
+- **Optional Android companion app:** Connects to `keygate-bridge.exe` over Tailscale (`tailscale serve --bg --tcp=7390 tcp://127.0.0.1:7390`) with pinned TLS 1.3. Both the PC and the phone independently verify the SSH login, server host key, and session proof.
+- **Formally verified approval rules:** The core approval state machine (`keygate-core`, `#![forbid(unsafe_code)]`) is specified and exhaustively model-checked in Quint/TLC (`formal/SPEC.md`, `formal/keygate.qnt`).
+
+## Architecture
+
+| Component | Path | Role |
+|---|---|---|
+| `keygate-core` | `crates/keygate-core` | Pure protocol parser, approval verification, and state machine (`#![forbid(unsafe_code)]`) |
+| `keygate-wire` | `crates/keygate-wire` | IPC framing (`keygate` ↔ `keygate-bridge`) and JSON framing (`bridge` ↔ phone) |
+| `keygate-win` | `crates/keygate-win` | Windows agent (`keygate.exe` / `keygate-agent.exe`), named pipe server, Win32 prompt/UI, vault & key store |
+| `keygate-bridge` | `crates/keygate-bridge` | Delivery-only TLS 1.3 + optional FCM push bridge (`keygate-bridge.exe`), isolated in a job object |
+| `keygate-ssh` | `crates/keygate-ssh` | WSL wrapper and per-session proof helper |
+| `keygate-app` & `android/` | `crates/keygate-app`, `android/` | Android companion app (Kotlin UI + Rust JNI verification core) |
+
+Detailed specs: `formal/SPEC.md`, `docs/VAULT.md`, `docs/APPROVAL.md`, `docs/PROOF.md`, `docs/BRIDGE.md`, `docs/APP.md`.
+
+## Requirements
+
+- **Windows 10/11** with Windows Hello (TPM 2.0 + fingerprint or PIN) and OpenSSH for Windows (`C:\Program Files\OpenSSH` or `C:\Windows\System32\OpenSSH`). The Windows `ssh-agent` service must be disabled.
+- **WSL2** (optional, for per-session proofs via `keygate-ssh`).
+- **Android 13+ (API 33+)** with StrongBox or TEE hardware keystore and **Tailscale** (optional, for phone approvals).
+
+## Building from Source
+
+### Rust (Windows binaries & WSL wrapper)
+```bash
+# WSL wrapper (Linux)
+cargo build --release --locked -p keygate-ssh
+
+# Windows binaries (cross-compiled from WSL/Linux with mingw-w64)
+bash scripts/build-dist.sh
+```
+
+### Android APK
+```bash
+# Without push notifications (no Firebase project required)
+bash android/build.sh
+
+# With FCM push notifications (using your own Firebase project)
+bash android/build.sh --google-services /path/to/google-services.json
+```
+
+> **Note on push notifications:** Public release APKs are built **without** `google-services.json` because FCM requires the phone app and `keygate-bridge.exe` (`push-service-account.json`) to share the same Firebase project. The app works without push by opening/refreshing manually; to enable wake-up pushes, build the APK with your own Firebase project.
+
+> **Note on unsigned Windows binaries:** Prebuilt Windows binaries are currently unsigned and may trigger Windows SmartScreen or Defender heuristics. Verify `SHA256SUMS.txt` or build from source.
+
+## Install & Update
+
+### Windows
+1. Disable the built-in Windows `ssh-agent` service (and any other SSH agent using `\\.\pipe\openssh-ssh-agent`).
+2. Download and run **`keygate-setup.exe`** from the [latest GitHub Release](https://github.com/ke-d/keygate/releases/latest).
+   - Installs `keygate.exe`, `keygate-agent.exe`, and `keygate-bridge.exe` to `C:\Program Files\keygate`, adds Start Menu + Startup shortcuts, registers in Windows **Installed Apps**, and starts Keygate.
+   - **To update:** run the new `keygate-setup.exe` (stops the old agent, replaces binaries, and preserves keys, vault, and history in `%LOCALAPPDATA%\keygate`).
+   - *(CLI alternative)* PowerShell installer/updater with SHA-256 verification:
+     ```powershell
+     irm https://raw.githubusercontent.com/ke-d/keygate/main/scripts/install.ps1 | iex
+     ```
+
+### Android (optional, for phone approval)
+1. On Windows, expose the bridge to your tailnet (not Funnel):
+   ```powershell
+   tailscale serve --bg --tcp=7390 tcp://127.0.0.1:7390
+   ```
+2. **Install & auto-update with [Obtainium](https://github.com/ImranR98/Obtainium):**
+   - Open Obtainium → **Add App** → enter `https://github.com/ke-d/keygate` → **Add** → **Install**.
+   - Obtainium tracks GitHub Releases and installs `keygate.apk` updates in place (no re-pairing needed).
+   - *(Or download `keygate.apk` directly from Releases and install with `adb install -r keygate.apk`.)*
+3. In Keygate on the PC, unlock the vault, click **Pair a phone**, scan the QR code in the app, and compare the 12-character code before confirming.
+
+### WSL (optional, for per-session proofs)
+Downloads `keygate-ssh`, verifies `SHA256SUMS.txt`, installs to `~/.local/lib/keygate/keygate-ssh`, and symlinks `~/.local/bin/{ssh.exe,scp.exe,sftp.exe}`:
+
+```bash
+# Install or update to the latest GitHub Release
+curl -fsSL https://raw.githubusercontent.com/ke-d/keygate/main/scripts/install-wsl.sh | bash
+
+# Or run locally (supports --version v0.1.0, --from-dir DIR, --uninstall)
+bash scripts/install-wsl.sh
+```
+
+Override the OpenSSH directory with `KEYGATE_SSH_DIR` if your `ssh.exe` is not in `C:\Program Files\OpenSSH` or `C:\Windows\System32\OpenSSH`.
+
+## Verification & Tests
+
+```bash
+# Spec lock & proof-bypass check
+python3 scripts/check-spec-lock.py --lock-file formal/spec.lock --expect formal/SPEC.md --expect formal/keygate.qnt
+
+# Dependency & license check
+cargo deny check
+
+# Rust unit, integration, and property tests
+cargo test --workspace --exclude keygate-win
+cargo test -p keygate-win --tests
+
+# Full Quint/TLC formal verification (requires Java 21+ and Node)
+bash scripts/verify-formal.sh
+```
+
+## Threat Model & Non-Goals
+
+Keygate is designed to stop unauthorized SSH logins by other processes, forwarded servers, or unapproved agent sessions, and to harden its own memory/threads against same-user tampering. It **does not** stop:
+
+- Malware running inside an already-approved session during an open window (or escalating to root in WSL).
+- Windows Hello prompt phishing by another process of the same user (only approve Hello prompts that appear immediately after clicking in Keygate).
+- Stealing a single-use session proof before its first use (it works once; the real command falls back to a prompt).
+- An administrator or kernel-level attacker on the host.
+- Actions taken after an SSH login succeeds (one approval covers that login).
+
+## License
+
+MIT — see [LICENSE](LICENSE).

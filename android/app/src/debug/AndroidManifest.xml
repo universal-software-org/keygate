@@ -1,0 +1,19 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!-- Only in debug builds: a way for adb to hand in what a camera or Google would. Only the shell holds DUMP. -->
+<manifest xmlns:android="http://schemas.android.com/apk/res/android">
+    <application>
+        <activity
+            android:name=".DebugActivity"
+            android:exported="true"
+            android:permission="android.permission.DUMP"
+            android:theme="@android:style/Theme.NoDisplay" />
+        <receiver
+            android:name=".KeyCheck"
+            android:exported="true"
+            android:permission="android.permission.DUMP" />
+        <receiver
+            android:name=".DebugPush"
+            android:exported="true"
+            android:permission="android.permission.DUMP" />
+    </application>
+</manifest>

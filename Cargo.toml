@@ -1,0 +1,30 @@
+[workspace]
+resolver = "2"
+members = ["crates/keygate-core", "crates/keygate-wire", "crates/keygate-win", "crates/keygate-bridge", "crates/keygate-ssh", "crates/keygate-app"]
+
+[workspace.package]
+license = "MIT"
+repository = "https://github.com/ke-d/keygate"
+
+# Signature checks are very slow unoptimised, and the property tests make many.
+[profile.dev.package."*"]
+opt-level = 2
+
+# A panic must never unwind past a place that holds a key.
+[profile.dev]
+panic = "abort"
+
+# The rule checks run thousands of sequences.
+[profile.test]
+opt-level = 1
+
+[profile.release]
+panic = "abort"
+lto = true
+codegen-units = 1
+strip = true
+
+# The app's Rust library: a panic must be caught at the Java border, so it may not abort.
+[profile.app]
+inherits = "release"
+panic = "unwind"

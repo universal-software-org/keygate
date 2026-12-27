@@ -1,0 +1,16 @@
+_apalache-out/
+.work/
+target/
+dist/
+
+# The Android app: build output, and what must never be committed.
+android/.gradle/
+android/.kotlin/
+android/build/
+android/app/build/
+android/out/
+android/local.properties
+google-services.json
+*.keystore
+*.jks
+*.p12

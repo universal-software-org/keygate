@@ -1,0 +1,55 @@
+use keygate_core::machine::WindowTime;
+use keygate_win::cli::*;
+
+fn p(line: &str) -> Result<Command, String> {
+    parse(&line.split_whitespace().map(String::from).collect::<Vec<_>>())
+}
+
+#[test]
+fn run_serves_the_test_pipe_unless_told_otherwise() {
+    assert_eq!(p("run"), Ok(Command::Run { pipe: "keygate-test".into() }));
+    assert_eq!(p("run --pipe openssh-ssh-agent"), Ok(Command::Run { pipe: "openssh-ssh-agent".into() }));
+    for bad in ["run --pipe", r"run --pipe \\.\pipe\x", "run --pipe a/b", "run openssh-ssh-agent", "run --pipes x", "", "serve"] {
+        assert!(p(bad).is_err(), "{bad}");
+    }
+}
+
+#[test]
+fn import_and_policy() {
+    assert_eq!(
+        p("import --comment me --time 20h --host tower --host [faye]:22 --end-on-lock"),
+        Ok(Command::Import(ImportArgs {
+            comment: "me".into(),
+            time: WindowTime::Hours20,
+            hosts: vec!["tower".into(), "[faye]:22".into()],
+            end_on_lock: true,
+            replace: false,
+        }))
+    );
+    assert_eq!(
+        p("policy me --time 15m --no-hosts --end-on-lock no"),
+        Ok(Command::Policy {
+            key: "me".into(),
+            changes: Changes { time: Some(WindowTime::Minutes15), hosts: Some(vec![]), end_on_lock: Some(false), comment: None },
+        })
+    );
+    for bad in [
+        "import --time 1h",
+        "import --comment me --time 21h",
+        "import --comment me key-file",
+        "policy me",
+        "policy --time 1h",
+        "policy me --host a --no-hosts",
+        "list all",
+    ] {
+        assert!(p(bad).is_err(), "{bad}");
+    }
+    assert_eq!(p("list"), Ok(Command::List));
+    assert_eq!(p("selftest-hello"), Ok(Command::SelftestHello));
+}
+
+#[test]
+fn the_file_picker_takes_nothing() {
+    assert_eq!(p("pick-key-file"), Ok(Command::PickKeyFile));
+    assert!(p("pick-key-file x").is_err());
+}

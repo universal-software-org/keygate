@@ -1,0 +1,7 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!-- The icon inside the app: the arch in the accent, its keyhole in the colour that goes on it. -->
+<vector xmlns:android="http://schemas.android.com/apk/res/android" android:width="32dp" android:height="32dp"
+    android:viewportWidth="32" android:viewportHeight="32">
+    <path android:fillColor="@color/ac" android:pathData="M4,29V14a12,12 0,0 1,24 0v15z" />
+    <path android:fillColor="@color/on" android:pathData="M16,10a4,4 0,0 0,-2 7.500L13,24h6l-1,-6.500A4,4 0,0 0,16 10z" />
+</vector>

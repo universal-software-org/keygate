@@ -1,0 +1,143 @@
+//! The command line of keygate.exe.
+
+use keygate_core::machine::WindowTime;
+
+pub const DEFAULT_PIPE: &str = "keygate-test";
+
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct ImportArgs {
+    pub comment: String,
+    pub time: WindowTime,
+    pub hosts: Vec<String>,
+    pub end_on_lock: bool,
+    pub replace: bool,
+}
+
+/// What `policy` changes; `None` leaves it.
+#[derive(Clone, Debug, Default, PartialEq, Eq)]
+pub struct Changes {
+    pub comment: Option<String>,
+    pub time: Option<WindowTime>,
+    pub hosts: Option<Vec<String>>,
+    pub end_on_lock: Option<bool>,
+}
+
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub enum Command {
+    /// `pipe` is the name after `\\.\pipe\`.
+    Run {
+        pipe: String,
+    },
+    Import(ImportArgs),
+    List,
+    Policy {
+        key: String,
+        changes: Changes,
+    },
+    SelftestHello,
+    /// The system's file dialog, in a process of its own, for the import form.
+    PickKeyFile,
+}
+
+pub const USAGE: &str = "\
+keygate run [--pipe NAME]        serve the pipe (default keygate-test; the real one is openssh-ssh-agent)
+keygate import --comment TEXT [--time TIME] [--host NAME]... [--end-on-lock] [--replace] < private-key
+keygate list
+keygate policy KEY [--comment TEXT] [--time TIME] [--host NAME]... [--no-hosts] [--end-on-lock yes|no]
+                                 KEY is a comment or a SHA256: fingerprint; TIME, for the approval
+                                 button, is 15m, 1h (default), 4h, 8h or 20h
+keygate selftest-hello           checks Windows Hello with a throwaway credential (you must be there)
+keygate pick-key-file            (internal) shows the open dialog and prints the chosen path";
+
+pub fn parse(args: &[String]) -> Result<Command, String> {
+    let mut args = args.iter().map(String::as_str);
+    match args.next() {
+        Some("run") => {
+            let mut pipe = DEFAULT_PIPE;
+            while let Some(arg) = args.next() {
+                match arg {
+                    "--pipe" => pipe = value(arg, args.next())?,
+                    _ => return Err(unknown(arg)),
+                }
+            }
+            let plain = !pipe.is_empty() && pipe.len() <= 100 && !pipe.contains(['\\', '/']) && !pipe.starts_with('-');
+            if !plain {
+                return Err("--pipe takes a name, without \\\\.\\pipe\\".into());
+            }
+            Ok(Command::Run { pipe: pipe.into() })
+        }
+        Some("import") => {
+            let mut comment = None;
+            let mut import =
+                ImportArgs { comment: String::new(), time: WindowTime::Hour, hosts: vec![], end_on_lock: false, replace: false };
+            while let Some(arg) = args.next() {
+                match arg {
+                    "--comment" => comment = Some(value(arg, args.next())?.into()),
+                    "--time" => import.time = parse_time(value(arg, args.next())?)?,
+                    "--host" => import.hosts.push(value(arg, args.next())?.into()),
+                    "--end-on-lock" => import.end_on_lock = true,
+                    "--replace" => import.replace = true,
+                    _ => return Err(unknown(arg)),
+                }
+            }
+            import.comment = comment.ok_or("import needs --comment")?;
+            Ok(Command::Import(import))
+        }
+        Some("policy") => {
+            let key = args.next().filter(|k| !k.starts_with("--")).ok_or("policy needs a key")?.to_owned();
+            let mut changes = Changes::default();
+            let (mut hosts, mut no_hosts) = (vec![], false);
+            while let Some(arg) = args.next() {
+                match arg {
+                    "--comment" => changes.comment = Some(value(arg, args.next())?.into()),
+                    "--time" => changes.time = Some(parse_time(value(arg, args.next())?)?),
+                    "--host" => hosts.push(value(arg, args.next())?.to_owned()),
+                    "--no-hosts" => no_hosts = true,
+                    "--end-on-lock" => {
+                        changes.end_on_lock = Some(match value(arg, args.next())? {
+                            "yes" => true,
+                            "no" => false,
+                            other => return Err(format!("--end-on-lock takes yes or no, not {other}")),
+                        });
+                    }
+                    _ => return Err(unknown(arg)),
+                }
+            }
+            if no_hosts && !hosts.is_empty() {
+                return Err("--host and --no-hosts exclude each other".into());
+            }
+            changes.hosts = (no_hosts || !hosts.is_empty()).then_some(hosts);
+            if changes == Changes::default() {
+                return Err("policy needs something to change".into());
+            }
+            Ok(Command::Policy { key, changes })
+        }
+        Some(name @ ("list" | "selftest-hello" | "pick-key-file")) => match args.next() {
+            Some(arg) => Err(unknown(arg)),
+            None if name == "list" => Ok(Command::List),
+            None if name == "selftest-hello" => Ok(Command::SelftestHello),
+            None => Ok(Command::PickKeyFile),
+        },
+        Some(other) => Err(unknown(other)),
+        None => Err("no command".into()),
+    }
+}
+
+fn unknown(arg: &str) -> String {
+    format!("unknown argument: {arg}")
+}
+
+fn value<'a>(option: &str, next: Option<&'a str>) -> Result<&'a str, String> {
+    next.ok_or_else(|| format!("{option} needs a value"))
+}
+
+fn parse_time(text: &str) -> Result<WindowTime, String> {
+    match text {
+        "15m" => Ok(WindowTime::Minutes15),
+        "1h" => Ok(WindowTime::Hour),
+        "4h" => Ok(WindowTime::Hours4),
+        "8h" => Ok(WindowTime::Hours8),
+        "20h" => Ok(WindowTime::Hours20),
+        other => Err(format!("--time takes 15m, 1h, 4h, 8h or 20h, not {other}")),
+    }
+}

@@ -1,0 +1,61 @@
+name: CI
+
+on:
+  push:
+    branches: [main]
+  pull_request:
+
+permissions:
+  contents: read
+
+jobs:
+  spec-and-deny:
+    name: Spec lock & cargo-deny
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - name: Verify formal spec lock and proof-bypass guardrails
+        run: python3 scripts/check-spec-lock.py --lock-file formal/spec.lock --expect formal/SPEC.md --expect formal/keygate.qnt
+      - uses: EmbarkStudios/cargo-deny-action@v2
+
+  rust:
+    name: Rust tests & Windows cross-check
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - name: Install mingw-w64
+        run: sudo apt-get update && sudo apt-get install -y --no-install-recommends gcc-mingw-w64-x86-64
+      - uses: dtolnay/rust-toolchain@stable
+        with:
+          targets: x86_64-pc-windows-gnu
+      - uses: Swatinem/rust-cache@v2
+      - name: Run core, wire, ssh, bridge, and app tests
+        run: |
+          cargo test --locked -p keygate-core -p keygate-wire -p keygate-ssh -p keygate-bridge -p keygate-app -- --skip the_rules_hold_after_every_step
+          KEYGATE_CASES=200 cargo test --locked -p keygate-core --test rules
+      - name: Run keygate-win host tests
+        run: cargo test --locked -p keygate-win --tests
+      - name: Cross-check Windows binaries
+        run: cargo check --locked --target x86_64-pc-windows-gnu -p keygate-win -p keygate-bridge --bins --examples
+
+  android:
+    name: Android unit tests & lint
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: dtolnay/rust-toolchain@stable
+      - uses: actions/setup-java@v4
+        with:
+          distribution: temurin
+          java-version: "21"
+      - uses: Swatinem/rust-cache@v2
+      - name: Verify Gradle wrapper checksum
+        run: echo "621008afc4f5d59357fcf06ffa644dd5aade5e091bdc363742710445f73cdaf8  android/gradle/wrapper/gradle-wrapper.jar" | sha256sum --check
+      - name: Build host JNI library for JVM tests
+        run: |
+          cargo build --locked --profile app -p keygate-app --target-dir android/build/cargo
+          mkdir -p android/build/rust/host
+          cp android/build/cargo/app/libkeygate_app.so android/build/rust/host/
+      - name: Run Android unit tests and lint
+        working-directory: android
+        run: ./gradlew --no-daemon --console=plain testDebugUnitTest lintDebug

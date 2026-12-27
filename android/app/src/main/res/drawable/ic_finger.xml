@@ -1,0 +1,7 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!-- A fingerprint, on the buttons that ask for one. Tinted as the button's text. -->
+<vector xmlns:android="http://schemas.android.com/apk/res/android" android:width="20dp" android:height="20dp"
+    android:viewportWidth="24" android:viewportHeight="24">
+    <path android:strokeColor="#FFFFFFFF" android:strokeWidth="1.8" android:strokeLineCap="round"
+        android:pathData="M5,9a8,8 0,0 1,14 0M4,14c0,-6 3,-8.5 8,-8.5s8,3 8,8.5M8,19c-1,-2 -1,-4 -1,-5a5,5 0,0 1,10 0c0,2 0,3 -0.5,5M12,14c0,3 0,4.5 1,7" />
+</vector>

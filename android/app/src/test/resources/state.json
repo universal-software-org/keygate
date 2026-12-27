@@ -1,0 +1,52 @@
+{
+  "changes": [],
+  "list": "[{\"public\":\"Q6cucUQBdi32a2jCbfvfJoKq7J8kdOykYT5CSg+6/Tw=\",\"name\":\"key 0\",\"servers\":[{\"name\":\"server0\",\"key\":\"AAAAC3NzaC1lZDI1NTE5AAAAICCCi/XFvcrLaEhjM2wgL7VZnaSL5VlmFXQhcHBb7Kn3\"}]},{\"public\":\"Zr5+Myx6RTMyvZ0Kf32wVfXF7xoGraZtmLOftoEMRzo=\",\"name\":\"key 1\",\"servers\":[{\"name\":\"server1\",\"key\":\"AAAAC3NzaC1lZDI1NTE5AAAAINVCB9oZSXfc9Grb/sK8LnW1LVqKQhhP7f3AACTw4+ja\"}]}]",
+  "missing": 1,
+  "refused": {
+    "key": "key 1",
+    "locked": true,
+    "seconds_ago": 12
+  },
+  "requests": [
+    {
+      "choices": [
+        0,
+        900,
+        3600,
+        14400,
+        28800,
+        72000
+      ],
+      "command": "ssh.exe git@github.com git-upload-pack",
+      "fingerprint": "SHA256:Sy7Qz9Ql8tk5vYkt3wypNP4pnGftzz06aeXKZcuFbxw",
+      "handle": 11,
+      "id": "AQEBAQEBAQEBAQEBAQEBAQ==",
+      "key": "key 0",
+      "seconds_left": 100,
+      "server": "server0",
+      "session": "claude T3 1c552e3d [acdb0e29]",
+      "window": 3600
+    },
+    {
+      "choices": [
+        0
+      ],
+      "command": "ssh.exe git@github.com git-upload-pack",
+      "fingerprint": "SHA256:QnXw4nM5acF3T9GgXfr2BN5Yo1gfQSINuMPNt7BTuAA",
+      "handle": 12,
+      "id": "AgICAgICAgICAgICAgICAg==",
+      "key": "key 0",
+      "seconds_left": 100,
+      "server": null,
+      "session": "claude T3 1c552e3d [acdb0e29]",
+      "window": null
+    },
+    {
+      "id": "AwMDAwMDAwMDAwMDAwMDAw==",
+      "invalid": "It is for a key that is not on this phone's list.",
+      "seconds_left": 60
+    }
+  ],
+  "unlock_seconds": 90,
+  "unlocked_seconds": 500
+}
