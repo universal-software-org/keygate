@@ -135,7 +135,7 @@ impl Bridge {
     pub fn open_pairing(&mut self) -> Qr {
         self.send(ToBridge::StartPairing { secret: SECRET, left_ms: 120_000 });
         let FromBridge::Listening { fingerprint, address, .. } = self.receive() else { panic!("not listening") };
-        Qr { address: address.parse().unwrap(), fingerprint, secret: SECRET }
+        Qr { endpoints: keygate_wire::qr::parse_endpoints(&address).unwrap(), fingerprint, secret: SECRET }
     }
 
     /// Pairs a test phone, with keygate's confirmation played here.

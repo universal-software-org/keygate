@@ -140,7 +140,7 @@ impl World {
         let attempt = Attempt {
             secret: qr.secret.to_vec(),
             fingerprint: qr.fingerprint.to_vec(),
-            address: qr.address.to_string(),
+            address: keygate_wire::qr::format_endpoints(&qr.endpoints),
             approval: common::phone::point(phone.approval),
             connection: common::phone::point(phone.connection),
             name: "Pixel".into(),

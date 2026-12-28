@@ -212,7 +212,7 @@ class Model(
 
     private fun paired(waiting: Pairing0, id: ByteArray) {
         val invite = waiting.invite
-        store.pairing = Pairing(id, invite.address, invite.port, invite.fingerprint, waiting.approval)
+        store.pairing = Pairing(id, invite.address, invite.port, invite.fingerprint, waiting.approval, endpoints = invite.endpoints)
         pairing = null
         snapshot = null
         gone = false

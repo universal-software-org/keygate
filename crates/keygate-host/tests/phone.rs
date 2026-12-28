@@ -1432,7 +1432,11 @@ fn a_pairing_gives_the_bridge_a_new_secret_and_shows_the_qr_code_once_it_listens
     assert_eq!(rig.world(|w| w.secrets.len()), 1);
 
     rig.send(listening(Reach::NotForwarded));
-    let qr = Qr { address: "100.64.0.1:4000".parse().unwrap(), fingerprint: [2; 32], secret };
+    let qr = Qr {
+        endpoints: vec![keygate_wire::qr::Endpoint::parse("100.64.0.1:4000").unwrap()],
+        fingerprint: [2; 32],
+        secret,
+    };
     assert_eq!(scan(&rig), Some(ScanView { qr: Some(qr.text()), reach: Some(Reach::NotForwarded) }));
     for reach in [Reach::NoTailscale, Reach::PortTaken] {
         rig.send(listening(reach));

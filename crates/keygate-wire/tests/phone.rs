@@ -124,7 +124,11 @@ fn the_signed_bytes_are_as_documented() {
 
 #[test]
 fn the_qr_text_is_as_documented_and_nothing_else_is_read() {
-    let qr = Qr { address: "100.64.0.1:7390".parse().unwrap(), fingerprint: [0xfb; 32], secret: [1; 32] };
+    let qr = Qr {
+        endpoints: vec![keygate_wire::qr::Endpoint::parse("100.64.0.1:7390").unwrap()],
+        fingerprint: [0xfb; 32],
+        secret: [1; 32],
+    };
     let text =
         "keygate-pair-1|100.64.0.1:7390|-_v7-_v7-_v7-_v7-_v7-_v7-_v7-_v7-_v7-_v7-_s|AQEBAQEBAQEBAQEBAQEBAQEBAQEBAQEBAQEBAQEBAQE";
     assert_eq!(qr.text(), text);
@@ -132,7 +136,7 @@ fn the_qr_text_is_as_documented_and_nothing_else_is_read() {
     for length in 0..text.len() {
         assert_eq!(Qr::parse(&text[..length]), None, "{length}");
     }
-    for bad in [text.replace("pair-1", "pair-2"), format!("{text}|"), format!("{text}A"), text.replace("100.64.0.1", "host")] {
+    for bad in [text.replace("pair-1", "pair-9"), format!("{text}|"), format!("{text}A"), text.replace("100.64.0.1", "host")] {
         assert_eq!(Qr::parse(&bad), None, "{bad}");
     }
 }

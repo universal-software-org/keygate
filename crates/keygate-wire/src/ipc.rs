@@ -26,7 +26,7 @@ pub const MAX_SERVERS: usize = 16;
 pub const MAX_NAME: usize = 256;
 const MAX_HOST_KEY: usize = 1024;
 const MAX_PATH: usize = 4096;
-const MAX_ADDRESS: usize = 64;
+const MAX_ADDRESS: usize = 512;
 /// A DER signature of P-256 is at most 72 bytes.
 const MAX_SIGNATURE: usize = 80;
 const MAX_POINT: usize = 65;

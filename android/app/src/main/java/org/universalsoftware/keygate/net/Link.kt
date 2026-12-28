@@ -1,8 +1,10 @@
 package org.universalsoftware.keygate.net
 
+import org.json.JSONArray
 import org.json.JSONObject
 import org.universalsoftware.keygate.Core
 import org.universalsoftware.keygate.model.Clock
+import org.universalsoftware.keygate.model.Endpoint
 import org.universalsoftware.keygate.model.Invite
 import org.universalsoftware.keygate.model.Outcome
 import org.universalsoftware.keygate.model.Pairing
@@ -10,14 +12,18 @@ import org.universalsoftware.keygate.model.Pc
 import org.universalsoftware.keygate.model.PcException
 import org.universalsoftware.keygate.model.Snapshot
 import org.universalsoftware.keygate.model.Trouble
-import org.universalsoftware.keygate.model.strings
 import org.universalsoftware.keygate.model.stringOrNull
+import org.universalsoftware.keygate.model.strings
 import java.io.IOException
 import java.util.Base64
-import org.json.JSONArray
+import java.util.concurrent.CountDownLatch
+import java.util.concurrent.TimeUnit
+import java.util.concurrent.atomic.AtomicBoolean
+import java.util.concurrent.atomic.AtomicReference
+import kotlin.concurrent.thread
 
 /** How long a connection may take to be made, and in all. */
-data class Timeouts(val connectMs: Int = 5000, val totalMs: Int = 20000)
+data class Timeouts(val connectMs: Int = 5000, val totalMs: Int = 20000, val staggerMs: Long = 250)
 
 /**
  * The conversation with the bridge. Rust builds and reads every message; this only moves frames and has the connection key
@@ -38,19 +44,87 @@ class Link(
         }
     }
 
-    private fun <T> connect(address: String, port: Int, fingerprint: ByteArray, talk: (Talk) -> T): T {
+    private fun openOne(endpoint: Endpoint, fingerprint: ByteArray): Talk {
         try {
-            Bridge.open(address, port, fingerprint, timeouts.connectMs, timeouts.totalMs).use { bridge ->
+            val bridge = Bridge.open(endpoint.host, endpoint.port, fingerprint, timeouts.connectMs, timeouts.totalMs)
+            try {
                 val hello = reply(bridge.read())
                 if (hello.getString("type") != "hello") throw PcException(Trouble.UNREADABLE)
-                return talk(Talk(bridge, decode(hello.getString("challenge"))))
+                return Talk(bridge, decode(hello.getString("challenge")))
+            } catch (e: Exception) {
+                bridge.close()
+                throw e
             }
+        } catch (e: PcException) {
+            throw e
         } catch (e: IOException) {
             val wrong = generateSequence<Throwable>(e) { it.cause }.any { it is WrongCertificate }
             throw PcException(if (wrong) Trouble.WRONG_CERTIFICATE else Trouble.UNREACHABLE, e)
         } catch (e: IllegalArgumentException) {
             throw PcException(Trouble.UNREADABLE, e)
         }
+    }
+
+    /**
+     * Connects to the first reachable endpoint whose certificate matches `fingerprint`.
+     * Multiple endpoints are raced with RFC 8305 staggering (connections only; `talk` runs once on the single winner).
+     * A wrong-certificate host fails over to remaining endpoints and raises `WRONG_CERTIFICATE` only if none succeed.
+     */
+    private fun <T> connectAny(endpoints: List<Endpoint>, fingerprint: ByteArray, talk: (Talk) -> T): T {
+        val list = endpoints.ifEmpty { throw PcException(Trouble.UNREACHABLE) }
+        val winner = if (list.size == 1) {
+            openOne(list[0], fingerprint)
+        } else {
+            race(list, fingerprint)
+        }
+        return winner.bridge.use {
+            try {
+                talk(winner)
+            } catch (e: PcException) {
+                throw e
+            } catch (e: IOException) {
+                throw PcException(Trouble.UNREACHABLE, e)
+            } catch (e: IllegalArgumentException) {
+                throw PcException(Trouble.UNREADABLE, e)
+            }
+        }
+    }
+
+    private fun race(endpoints: List<Endpoint>, fingerprint: ByteArray): Talk {
+        val won = AtomicBoolean(false)
+        val winner = AtomicReference<Talk?>(null)
+        val firstError = AtomicReference<PcException?>(null)
+        val wrongCert = AtomicReference<PcException?>(null)
+        val done = CountDownLatch(1)
+        val remaining = CountDownLatch(endpoints.size)
+
+        endpoints.forEachIndexed { index, endpoint ->
+            thread(isDaemon = true, name = "connect-$index") {
+                try {
+                    if (index > 0 && done.await(index * timeouts.staggerMs, TimeUnit.MILLISECONDS)) {
+                        return@thread
+                    }
+                    if (won.get()) return@thread
+                    val talk = openOne(endpoint, fingerprint)
+                    if (won.compareAndSet(false, true)) {
+                        winner.set(talk)
+                        done.countDown()
+                    } else {
+                        talk.bridge.close()
+                    }
+                } catch (e: PcException) {
+                    if (e.trouble == Trouble.WRONG_CERTIFICATE) wrongCert.compareAndSet(null, e)
+                    else firstError.compareAndSet(null, e)
+                } finally {
+                    remaining.countDown()
+                    if (remaining.count == 0L) done.countDown()
+                }
+            }
+        }
+
+        done.await(timeouts.totalMs.toLong(), TimeUnit.MILLISECONDS)
+        winner.get()?.let { return it }
+        throw wrongCert.get() ?: firstError.get() ?: PcException(Trouble.UNREACHABLE)
     }
 
     private fun reply(payload: ByteArray): JSONObject {
@@ -66,7 +140,7 @@ class Link(
     }
 
     private fun <T> authenticated(pairing: Pairing, talk: (Talk) -> T): T =
-        connect(pairing.address, pairing.port, pairing.fingerprint) { it ->
+        connectAny(pairing.endpoints, pairing.fingerprint) { it ->
             val signed = Core.connectBytes(it.challenge, pairing.id, pairing.fingerprint)
             expect(it.ask(Core.auth(connectionSign(signed))), "ok")
             talk(it)
@@ -74,18 +148,31 @@ class Link(
 
     override fun invite(qr: String): Invite {
         val json = JSONObject(Core.qr(qr))
-        return Invite(qr, json.getString("address"), json.getInt("port"), decode(json.getString("fingerprint")))
+        val address = json.getString("address")
+        val port = json.getInt("port")
+        val eps = parseEndpoints(json.optJSONArray("endpoints")).ifEmpty { listOf(Endpoint(address, port)) }
+        return Invite(qr, address, port, decode(json.getString("fingerprint")), eps)
+    }
+
+    private fun parseEndpoints(arr: JSONArray?): List<Endpoint> {
+        if (arr == null) return emptyList()
+        return (0 until arr.length()).mapNotNull { i ->
+            val obj = arr.optJSONObject(i) ?: return@mapNotNull null
+            val host = obj.optString("host", "")
+            val port = obj.optInt("port", 0)
+            if (host.isNotEmpty() && port in 1..65535) Endpoint(host, port) else null
+        }
     }
 
     override fun pair(invite: Invite, approval: ByteArray, connection: ByteArray, name: String): String {
         val message = Core.pairMessage(invite.qr, approval, connection, name)
         val code = Core.pairingCode(invite.qr, approval, connection, name)
-        connect(invite.address, invite.port, invite.fingerprint) { expect(it.ask(message), "pairing") }
+        connectAny(invite.endpoints, invite.fingerprint) { expect(it.ask(message), "pairing") }
         return code
     }
 
     override fun pairStatus(invite: Invite): ByteArray? =
-        connect(invite.address, invite.port, invite.fingerprint) {
+        connectAny(invite.endpoints, invite.fingerprint) {
             val signed = Core.pairStatusBytes(it.challenge, invite.fingerprint)
             val answer = expect(it.ask(Core.pairStatus(connectionSign(signed))), "pairing")
             when (answer.getString("state")) {

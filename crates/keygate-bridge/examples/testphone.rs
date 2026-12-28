@@ -46,7 +46,7 @@ fn pair(dir: &Path, text: &str) -> Result<(), String> {
     let attempt = Attempt {
         secret: qr.secret.to_vec(),
         fingerprint: qr.fingerprint.to_vec(),
-        address: qr.address.to_string(),
+        address: keygate_wire::qr::format_endpoints(&qr.endpoints),
         approval: point(phone.approval),
         connection: point(phone.connection),
         name: "TestPhone".into(),

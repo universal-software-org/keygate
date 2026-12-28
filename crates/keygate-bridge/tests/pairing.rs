@@ -32,7 +32,7 @@ fn the_secret_pairs_once_and_only_while_the_pairing_is_open() {
     assert_eq!(phone.pair(&SECRET, "Pixel"), Some(PairState::Waiting));
     let FromBridge::Pair(attempt) = bridge.receive() else { panic!() };
     assert_eq!((attempt.secret, attempt.fingerprint), (SECRET.to_vec(), qr.fingerprint.to_vec()));
-    assert_eq!((attempt.address, attempt.name.as_str()), (qr.address.to_string(), "Pixel"));
+    assert_eq!((attempt.address, attempt.name.as_str()), (keygate_wire::qr::format_endpoints(&qr.endpoints), "Pixel"));
     assert_eq!((attempt.approval, attempt.connection), (common::phone::point(5), common::phone::point(6)));
     // Once.
     assert_eq!(Phone { connection: 8, ..phone.clone() }.pair(&SECRET, "Other"), None);
@@ -44,7 +44,11 @@ fn a_secret_after_its_time_or_after_the_end_pairs_nothing() {
     let mut bridge = Bridge::start(temp("late"), config(0));
     bridge.send(ToBridge::StartPairing { secret: SECRET, left_ms: 200 });
     let FromBridge::Listening { fingerprint, address, .. } = bridge.receive() else { panic!() };
-    let phone = Phone::new(&keygate_wire::qr::Qr { address: address.parse().unwrap(), fingerprint, secret: SECRET });
+    let phone = Phone::new(&keygate_wire::qr::Qr {
+        endpoints: keygate_wire::qr::parse_endpoints(&address).unwrap(),
+        fingerprint,
+        secret: SECRET,
+    });
     thread::sleep(Duration::from_millis(300));
     assert_eq!(phone.pair(&SECRET, "Pixel"), None);
 
@@ -140,4 +144,27 @@ fn a_taken_port_is_reported() {
     assert!(matches!(bridge.receive(), FromBridge::Listening { reach: Reach::PortTaken, .. }));
     drop(other);
     assert!(matches!(bridge.receive(), FromBridge::Listening { reach: Reach::Forwarded, .. }));
+}
+
+#[test]
+fn configured_endpoints_work_without_tailscale() {
+    let tailnet = Tailnet::default();
+    *tailnet.address.lock().unwrap() = None;
+    let mut cfg = config(0);
+    cfg.network = Box::new(tailnet);
+    let dir = temp("endpoints-file");
+    std::fs::write(
+        dir.join("endpoints.txt"),
+        "# WireGuard + DNS + IPv6\n10.20.0.1:7390\nPC.Example.Net:8443\n[fd00::1]:7390\n",
+    )
+    .unwrap();
+    let mut bridge = Bridge::start(dir, cfg);
+    bridge.send(ToBridge::StartPairing { secret: SECRET, left_ms: 120_000 });
+    match bridge.receive() {
+        FromBridge::Listening { address, reach, .. } => {
+            assert_eq!(address, "10.20.0.1:7390,pc.example.net:8443,[fd00::1]:7390");
+            assert_eq!(reach, Reach::Forwarded);
+        }
+        other => panic!("{other:?}"),
+    }
 }

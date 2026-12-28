@@ -134,7 +134,8 @@ pub struct Phone {
 
 impl Phone {
     pub fn new(qr: &Qr) -> Phone {
-        Phone { address: qr.address.into(), fingerprint: qr.fingerprint, pairing: [0; 16], approval: 5, connection: 6 }
+        let addr: SocketAddr = qr.endpoints[0].format().parse().unwrap();
+        Phone { address: addr, fingerprint: qr.fingerprint, pairing: [0; 16], approval: 5, connection: 6 }
     }
 
     pub fn connect(&self) -> Option<Session> {

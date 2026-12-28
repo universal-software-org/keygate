@@ -71,7 +71,7 @@ object Texts {
 
     fun trouble(trouble: Trouble): String = when (trouble) {
         Trouble.UNREACHABLE ->
-            "PC not reachable. Is Tailscale on here and on the PC, and the PC awake? " +
+            "PC not reachable. Is your network or VPN (such as Tailscale) on here and on the PC, and the PC awake? " +
                 "The pairing may also have been removed on the PC."
         Trouble.WRONG_CERTIFICATE ->
             "This is not the PC you paired with, so nothing was sent. If you paired the PC again, unpair here and " +

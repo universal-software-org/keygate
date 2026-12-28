@@ -1,16 +1,118 @@
 //! The text of the QR code that pairs a phone.
+//!
+//! Single IPv4 endpoints emit `keygate-pair-1` for backward compatibility with older APKs.
+//! IPv6, DNS hostnames, or multiple endpoints (up to `MAX_ENDPOINTS`) emit `keygate-pair-2`.
 
-use std::net::SocketAddrV4;
+use std::net::{Ipv4Addr, Ipv6Addr, SocketAddrV4, SocketAddrV6};
 
 use base64ct::{Base64UrlUnpadded, Encoding};
 
-/// Names the format and its version.
-const PREFIX: &str = "keygate-pair-1";
+const PREFIX_V1: &str = "keygate-pair-1";
+const PREFIX_V2: &str = "keygate-pair-2";
+
+pub const MAX_ENDPOINTS: usize = 4;
+pub const MAX_HOST: usize = 253;
+
+#[derive(Clone, Debug, PartialEq, Eq, Hash)]
+pub struct Endpoint {
+    pub host: String,
+    pub port: u16,
+}
+
+impl Endpoint {
+    pub fn parse(raw: &str) -> Option<Self> {
+        let s = raw.trim();
+        if s.is_empty() || s.bytes().any(|b| b <= 0x20 || b == b',' || b == b'|' || b >= 0x7f) {
+            return None;
+        }
+        // IPv4:port
+        if let Ok(v4) = s.parse::<SocketAddrV4>() {
+            if v4.port() == 0 {
+                return None;
+            }
+            return Some(Endpoint { host: v4.ip().to_string(), port: v4.port() });
+        }
+        // [IPv6]:port (no scope_id)
+        if s.starts_with('[') {
+            if s.contains('%') {
+                return None;
+            }
+            let v6 = s.parse::<SocketAddrV6>().ok()?;
+            if v6.port() == 0 || v6.scope_id() != 0 {
+                return None;
+            }
+            return Some(Endpoint { host: v6.ip().to_string(), port: v6.port() });
+        }
+        // hostname:port
+        let (host_raw, port_raw) = s.rsplit_once(':')?;
+        let port: u16 = port_raw.parse().ok()?;
+        if port == 0 || host_raw.is_empty() || host_raw.len() > MAX_HOST {
+            return None;
+        }
+        let host = host_raw.to_ascii_lowercase();
+        if !valid_hostname(&host) {
+            return None;
+        }
+        Some(Endpoint { host, port })
+    }
+
+    pub fn format(&self) -> String {
+        if self.host.parse::<Ipv6Addr>().is_ok() {
+            format!("[{}]:{}", self.host, self.port)
+        } else {
+            format!("{}:{}", self.host, self.port)
+        }
+    }
+
+    pub fn as_v4(&self) -> Option<SocketAddrV4> {
+        let ip = self.host.parse::<Ipv4Addr>().ok()?;
+        Some(SocketAddrV4::new(ip, self.port))
+    }
+}
+
+fn valid_hostname(host: &str) -> bool {
+    if host.starts_with('.') || host.ends_with('.') || host.contains("..") {
+        return false;
+    }
+    let mut all_digits_or_dots = true;
+    for label in host.split('.') {
+        if label.is_empty() || label.len() > 63 || label.starts_with('-') || label.ends_with('-') {
+            return false;
+        }
+        if !label.bytes().all(|b| b.is_ascii_lowercase() || b.is_ascii_digit() || b == b'-') {
+            return false;
+        }
+        if !label.bytes().all(|b| b.is_ascii_digit()) {
+            all_digits_or_dots = false;
+        }
+    }
+    // Reject malformed all-numeric strings that aren't valid IPv4 (already handled above).
+    !all_digits_or_dots
+}
+
+/// Parses 1..=MAX_ENDPOINTS comma-separated endpoints, deduplicated in order.
+pub fn parse_endpoints(text: &str) -> Option<Vec<Endpoint>> {
+    let mut out = Vec::new();
+    for part in text.split(',') {
+        let ep = Endpoint::parse(part)?;
+        if !out.contains(&ep) {
+            if out.len() >= MAX_ENDPOINTS {
+                return None;
+            }
+            out.push(ep);
+        }
+    }
+    (!out.is_empty()).then_some(out)
+}
+
+pub fn format_endpoints(endpoints: &[Endpoint]) -> String {
+    endpoints.iter().map(Endpoint::format).collect::<Vec<_>>().join(",")
+}
 
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct Qr {
-    /// The PC's Tailscale address and the port.
-    pub address: SocketAddrV4,
+    /// 1..=MAX_ENDPOINTS endpoints the phone may try (IPv4, IPv6, or hostname + port).
+    pub endpoints: Vec<Endpoint>,
     /// SHA-256 of the bridge's certificate, which the phone pins.
     pub fingerprint: [u8; 32],
     /// Valid once, for two minutes.
@@ -20,15 +122,31 @@ pub struct Qr {
 impl Qr {
     pub fn text(&self) -> String {
         let encode = Base64UrlUnpadded::encode_string;
-        format!("{PREFIX}|{}|{}|{}", self.address, encode(&self.fingerprint), encode(&self.secret))
+        let is_v1 = self.endpoints.len() == 1 && self.endpoints[0].as_v4().is_some();
+        let prefix = if is_v1 { PREFIX_V1 } else { PREFIX_V2 };
+        let addr = format_endpoints(&self.endpoints);
+        format!("{prefix}|{addr}|{}|{}", encode(&self.fingerprint), encode(&self.secret))
     }
 
     pub fn parse(text: &str) -> Option<Qr> {
         let mut parts = text.split('|');
         let mut part = || parts.next();
-        let (prefix, address, fingerprint, secret) = (part()?, part()?, part()?, part()?);
+        let (prefix, addr_str, fingerprint, secret) = (part()?, part()?, part()?, part()?);
+        if part().is_some() {
+            return None;
+        }
+        let endpoints = match prefix {
+            PREFIX_V1 => {
+                let v4: SocketAddrV4 = addr_str.parse().ok()?;
+                if v4.port() == 0 {
+                    return None;
+                }
+                vec![Endpoint { host: v4.ip().to_string(), port: v4.port() }]
+            }
+            PREFIX_V2 => parse_endpoints(addr_str)?,
+            _ => return None,
+        };
         let bytes = |text: &str| <[u8; 32]>::try_from(Base64UrlUnpadded::decode_vec(text).ok()?).ok();
-        let qr = Qr { address: address.parse().ok()?, fingerprint: bytes(fingerprint)?, secret: bytes(secret)? };
-        (prefix == PREFIX && part().is_none()).then_some(qr)
+        Some(Qr { endpoints, fingerprint: bytes(fingerprint)?, secret: bytes(secret)? })
     }
 }

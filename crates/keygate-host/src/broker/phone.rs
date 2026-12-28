@@ -7,12 +7,11 @@
 use std::collections::VecDeque;
 use std::io::Read;
 
-use std::net::SocketAddrV4;
 
 use keygate_core::approval;
 use keygate_core::machine::VaultTime;
 use keygate_wire::ipc::Reach;
-use keygate_wire::qr::Qr;
+use keygate_wire::qr::{Qr, format_endpoints, parse_endpoints};
 
 use super::keys::Step;
 use super::*;
@@ -316,9 +315,9 @@ impl<H: Hello, D: Desktop, C: Clock> Broker<H, D, C> {
     fn listening(&mut self, fingerprint: [u8; 32], address: &str, reach: Reach) {
         let Some(scan) = &mut self.scan else { return };
         let usable = matches!(reach, Reach::Forwarded | Reach::NotForwarded);
-        let parsed = address.parse::<SocketAddrV4>().ok().filter(|_| usable);
-        scan.shown = parsed.map(|a| (fingerprint, a.to_string()));
-        let qr = parsed.map(|address| Qr { address, fingerprint, secret: scan.secret }.text());
+        let parsed = if usable { parse_endpoints(address) } else { None };
+        scan.shown = parsed.as_ref().map(|eps| (fingerprint, format_endpoints(eps)));
+        let qr = parsed.map(|endpoints| Qr { endpoints, fingerprint, secret: scan.secret }.text());
         self.desktop.scan(Some(ScanView { qr, reach: Some(reach) }));
     }
 

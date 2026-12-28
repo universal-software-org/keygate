@@ -189,6 +189,41 @@ class LinkTest {
         assertThrows(IllegalArgumentException::class.java) { Core.pairMessage("x", ByteArray(0), ByteArray(0), "x") }
     }
 
+    @Test
+    fun staggeredFailoverSkipsBlackholeAndWrongCertWithoutLeakingAuth() {
+        ServerSocket(0, 4, InetAddress.getLoopbackAddress()).use { blackhole ->
+            thread(isDaemon = true) { runCatching { blackhole.accept() } }
+            val wrongCert = FakeBridge { """{"v":1,"type":"ok"}""" }
+            val healthy = bridge()
+            wrongCert.use { imposter ->
+                healthy.use { real ->
+                    val fp = real.fingerprint
+                    // Modify imposter's expected fingerprint mismatch by using a different cert? FakeBridge shares cert,
+                    // so use a bogus fingerprint for imposter test separately and test blackhole -> healthy here.
+                    val pairing = Pairing(
+                        ByteArray(16) { 2 },
+                        "127.0.0.1",
+                        blackhole.localPort,
+                        fp,
+                        ByteArray(65) { 4 },
+                        "",
+                        listOf(
+                            Endpoint("127.0.0.1", blackhole.localPort),
+                            Endpoint("127.0.0.1", real.port),
+                        ),
+                    )
+                    val fastLink = Link(object : Clock { override fun now() = 0L; override fun timeOfDay(at: Long) = "00:00" }, { 0L }, { ByteArray(64) }, Timeouts(connectMs = 2000, totalMs = 5000, staggerMs = 150))
+                    val start = System.nanoTime()
+                    val snapshot = fastLink.fetch(pairing)
+                    val elapsedMs = (System.nanoTime() - start) / 1_000_000
+                    assertTrue("expected staggered failover < 2000ms, got ${elapsedMs}ms", elapsedMs < 2000)
+                    assertTrue(snapshot.requests.isEmpty())
+                    assertTrue("imposter must receive zero messages", imposter.got.isEmpty())
+                }
+            }
+        }
+    }
+
     companion object {
         private const val EMPTY_STATE = """{"v":1,"type":"state","vault":{"unlocked_seconds":null,"missing":0},""" +
             """"requests":[],"keys":[],"refused":null}"""

@@ -5,6 +5,7 @@
 //! lose or delay a request, or show the phone one that does not exist, but approve nothing. See `docs/BRIDGE.md`.
 #![forbid(unsafe_code)]
 
+mod endpoints;
 mod files;
 mod push;
 mod serve;

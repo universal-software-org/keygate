@@ -3,26 +3,33 @@
 use keygate_core::pairing::{self, Attempt};
 use keygate_wire::ipc::MAX_NAME;
 use keygate_wire::phone::{ClientMessage, encode};
-use keygate_wire::qr::Qr;
+use keygate_wire::qr::{Endpoint, Qr};
 
 use crate::Refusal;
 
 const NOT_A_CODE: Refusal = "This is not a Keygate pairing code.";
-const MAX_QR: usize = 300;
+const MAX_QR: usize = 512;
 
 /// What the QR code says.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct Invite {
     pub address: String,
     pub port: u16,
+    pub endpoints: Vec<Endpoint>,
     pub fingerprint: [u8; 32],
     pub secret: [u8; 32],
 }
 
 pub fn parse(text: &str) -> Result<Invite, Refusal> {
     let qr = read(text)?.0;
-    let (address, port) = (qr.address.ip().to_string(), qr.address.port());
-    Ok(Invite { address, port, fingerprint: qr.fingerprint, secret: qr.secret })
+    let first = &qr.endpoints[0];
+    Ok(Invite {
+        address: first.host.clone(),
+        port: first.port,
+        endpoints: qr.endpoints,
+        fingerprint: qr.fingerprint,
+        secret: qr.secret,
+    })
 }
 
 /// The parsed code, and the address as written in it, which goes into the pairing code.

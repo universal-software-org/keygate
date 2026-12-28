@@ -30,10 +30,20 @@ fn the_documented_qr_code_is_read() {
 
 #[test]
 fn another_text_is_not_a_pairing_code() {
-    for text in ["", "https://example.org", &QR.replace("pair-1", "pair-2"), &format!("{QR}|x"), &QR[..QR.len() - 1]] {
+    for text in ["", "https://example.org", &QR.replace("pair-1", "pair-9"), &format!("{QR}|x"), &QR[..QR.len() - 1]] {
         assert!(pairing::parse(text).is_err(), "{text}");
     }
     assert!(pairing::parse(&"k".repeat(100_000)).is_err());
+}
+
+#[test]
+fn multi_endpoint_v2_qr_is_parsed() {
+    let v2 = QR.replace("pair-1|100.64.0.1:7390", "pair-2|10.20.0.1:7390,pc.example.net:8443,[fd00::1]:7390");
+    let invite = pairing::parse(&v2).unwrap();
+    assert_eq!((invite.address.as_str(), invite.port), ("10.20.0.1", 7390));
+    assert_eq!(invite.endpoints.len(), 3);
+    assert_eq!(invite.endpoints[1].host, "pc.example.net");
+    assert_eq!(invite.endpoints[2].host, "fd00::1");
 }
 
 #[test]

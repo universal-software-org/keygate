@@ -2,7 +2,7 @@
 
 use std::collections::{BTreeMap, VecDeque};
 use std::io::Write;
-use std::path::PathBuf;
+use std::path::{Path, PathBuf};
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::mpsc::SyncSender;
 use std::sync::{Arc, Condvar, Mutex, MutexGuard};
@@ -18,6 +18,9 @@ use crate::Limits;
 use crate::files::{self, CERTIFICATE, PUSH_TOKEN, Protect};
 use crate::push::{self, Job};
 use crate::serve::Connections;
+use keygate_wire::qr::format_endpoints;
+
+use crate::endpoints;
 use crate::tailscale::Network;
 
 /// Requests and their ends that are remembered at most. keygate has 16 rows.
@@ -419,7 +422,7 @@ pub fn watch(shared: &Shared, mut network: Box<dyn Network>) {
         match fingerprint.filter(|_| pairing) {
             None => told = None,
             Some(fingerprint) => {
-                let listening = listening(network.as_mut(), port, fingerprint);
+                let listening = listening(&shared.dir, network.as_mut(), port, fingerprint);
                 if told.as_ref() != Some(&listening) {
                     if let FromBridge::Listening { address, .. } = &listening {
                         shared.state().address.clone_from(address);
@@ -434,11 +437,17 @@ pub fn watch(shared: &Shared, mut network: Box<dyn Network>) {
     }
 }
 
-fn listening(network: &mut dyn Network, port: Option<u16>, fingerprint: [u8; 32]) -> FromBridge {
-    let (address, reach) = match (port, port.and_then(|_| network.address())) {
-        (None, _) => (String::new(), Reach::PortTaken),
-        (Some(_), None) => (String::new(), Reach::NoTailscale),
-        (Some(port), Some(ip)) => {
+fn listening(dir: &Path, network: &mut dyn Network, port: Option<u16>, fingerprint: [u8; 32]) -> FromBridge {
+    if port.is_none() {
+        return FromBridge::Listening { fingerprint, address: String::new(), reach: Reach::PortTaken };
+    }
+    if let Some(configured) = endpoints::load(dir) {
+        return FromBridge::Listening { fingerprint, address: format_endpoints(&configured), reach: Reach::Forwarded };
+    }
+    let port = port.unwrap();
+    let (address, reach) = match network.address() {
+        None => (String::new(), Reach::NoTailscale),
+        Some(ip) => {
             let forwarded = network.forwards(port, port);
             (format!("{ip}:{port}"), if forwarded { Reach::Forwarded } else { Reach::NotForwarded })
         }

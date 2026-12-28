@@ -6,8 +6,10 @@ import java.io.Closeable
 import java.io.DataInputStream
 import java.io.IOException
 import java.io.InputStream
+import java.net.InetAddress
 import java.net.InetSocketAddress
 import java.net.Socket
+import java.net.SocketTimeoutException
 import java.security.MessageDigest
 import java.security.cert.CertificateException
 import java.security.cert.X509Certificate
@@ -82,11 +84,28 @@ class Bridge private constructor(private val socket: SSLSocket, private val alar
             Thread(task, "deadline").apply { isDaemon = true }
         }
 
+        private val dnsPool = Executors.newCachedThreadPool { task ->
+            Thread(task, "dns").apply { isDaemon = true }
+        }
+
+        private fun resolveBounded(host: String, timeoutMs: Int): InetAddress {
+            val future = dnsPool.submit<InetAddress> { InetAddress.getByName(host) }
+            return try {
+                future.get(timeoutMs.toLong(), TimeUnit.MILLISECONDS)
+            } catch (e: java.util.concurrent.TimeoutException) {
+                future.cancel(true)
+                throw SocketTimeoutException("DNS lookup timed out")
+            } catch (e: java.util.concurrent.ExecutionException) {
+                throw (e.cause as? IOException) ?: IOException("DNS lookup failed", e.cause)
+            }
+        }
+
         fun open(address: String, port: Int, fingerprint: ByteArray, connectMs: Int, totalMs: Int): Bridge {
             val plain = Socket()
             val alarm = timer.schedule({ plain.close() }, totalMs.toLong(), TimeUnit.MILLISECONDS)
             try {
-                plain.connect(InetSocketAddress(address, port), connectMs)
+                val resolved = resolveBounded(address, connectMs)
+                plain.connect(InetSocketAddress(resolved, port), connectMs)
                 plain.soTimeout = totalMs
                 val context = SSLContext.getInstance("TLSv1.3")
                 context.init(null, arrayOf(Pinned(fingerprint)), null)

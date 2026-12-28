@@ -15,7 +15,9 @@ fn bytes(b: &[u8]) -> String {
 
 pub fn invite(invite: &Invite) -> Value {
     json!({
-        "address": invite.address, "port": invite.port,
+        "address": invite.address,
+        "port": invite.port,
+        "endpoints": invite.endpoints.iter().map(|e| json!({"host": e.host, "port": e.port})).collect::<Vec<_>>(),
         "fingerprint": bytes(&invite.fingerprint),
     })
 }

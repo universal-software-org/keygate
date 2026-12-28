@@ -4,6 +4,8 @@ import org.json.JSONArray
 import org.json.JSONObject
 import java.util.Base64
 
+data class Endpoint(val host: String, val port: Int)
+
 /** What the app keeps of its pairing. `list`: keygate's keys and servers as the user confirmed them, empty before. */
 data class Pairing(
     val id: ByteArray,
@@ -12,10 +14,17 @@ data class Pairing(
     val fingerprint: ByteArray,
     val approval: ByteArray,
     val list: String = "",
+    val endpoints: List<Endpoint> = listOf(Endpoint(address, port)),
 )
 
 /** What the QR code says. */
-data class Invite(val qr: String, val address: String, val port: Int, val fingerprint: ByteArray)
+data class Invite(
+    val qr: String,
+    val address: String,
+    val port: Int,
+    val fingerprint: ByteArray,
+    val endpoints: List<Endpoint> = listOf(Endpoint(address, port)),
+)
 
 /** A waiting request as Rust judged it. `invalid`: why it may not be approved; the fields after it are then empty. */
 data class Request(

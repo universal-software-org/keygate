@@ -71,10 +71,13 @@ bash android/build.sh --google-services /path/to/google-services.json
      ```
 
 ### Android (optional, for phone approval)
-1. On Windows, expose the bridge to your tailnet (not Funnel):
-   ```powershell
-   tailscale serve --bg --tcp=7390 tcp://127.0.0.1:7390
-   ```
+1. Expose the loopback bridge (`127.0.0.1:7390`) over your private network or VPN (never public Funnel):
+   - **With Tailscale (automatic):**
+     ```powershell
+     tailscale serve --bg --tcp=7390 tcp://127.0.0.1:7390
+     ```
+   - **Without Tailscale (WireGuard, ZeroTier, SSH tunnel, or any TCP pass-through forwarder):**
+     Create `endpoints.txt` in Keygate's data directory (`%LOCALAPPDATA%\keygate` on Windows, `~/.local/share/keygate` on Linux, `~/Library/Application Support/Keygate` on macOS) with 1–4 endpoints (`IPv4:port`, `[IPv6]:port`, or `hostname:port`), one per line. The bridge stays on `127.0.0.1:7390` and advertises those endpoints without requiring Tailscale.
 2. **Install & auto-update with [Obtainium](https://github.com/ImranR98/Obtainium):**
    - Open Obtainium → **Add App** → enter `https://github.com/ke-d/keygate` → **Add** → **Install**.
    - Obtainium tracks GitHub Releases and installs `keygate.apk` updates in place (no re-pairing needed).
