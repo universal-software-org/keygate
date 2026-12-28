@@ -209,6 +209,10 @@ fn main() -> ExitCode {
     }
     let args: Vec<String> = std::env::args().skip(1).collect();
     let cmd = match cli::parse(&args) {
+        Ok(Command::Version) => {
+            println!("{}", keygate_host::version::cli_line("keygate-linux"));
+            return ExitCode::SUCCESS;
+        }
         Ok(c) => c,
         Err(e) => {
             eprintln!("{e}\n\n{}", cli::USAGE);
@@ -260,7 +264,13 @@ fn main() -> ExitCode {
             let hello = setup::hello(&places);
             setup::create_credential(&hello).map(|()| "FIDO2 credential ready".into())
         }
-        Command::PickKeyFile => Err("pick-key-file is Windows-only".into()),
+        Command::PickKeyFile
+        | Command::CheckUpdate
+        | Command::Update
+        | Command::OpenUrl(_)
+        | Command::OpenNotices
+        | Command::LaunchUpdate { .. } => Err("this command is Windows-only".into()),
+        Command::Version => unreachable!("handled above"),
     };
 
     match result {

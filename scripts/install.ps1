@@ -6,23 +6,26 @@ Does not add antivirus exclusions or touch existing keys, vault, or history.
 
 .EXAMPLE
 .\install.ps1
+.\install.ps1 -Channel nightly
 .\install.ps1 -Version v0.1.0
 .\install.ps1 -FromDir .\release-assets
 .\install.ps1 -Uninstall
 #>
 [CmdletBinding()]
 param(
+    [ValidateSet("stable", "nightly")]
+    [string]$Channel = "stable",
     [string]$Version = "latest",
     [string]$Repo = "universal-software-org/keygate",
     [string]$FromDir = "",
-    [string]$InstallDir = "$env:ProgramFiles\keygate",
     [switch]$NoStart,
     [switch]$Uninstall
 )
 
 $ErrorActionPreference = "Stop"
+$InstallDir = "$env:ProgramFiles\keygate"
 $InstallerName = "keygate-setup.exe"
-$ProgramsLink = Join-Path ([Environment]::GetFolderPath("Programs")) "Keygate.lnk"
+$ProgramsLink = Join-Path ([Environment]::GetFolderPath("CommonPrograms")) "Keygate.lnk"
 
 function Get-Sha256Hex([byte[]]$Bytes) {
     $hash = [Security.Cryptography.SHA256]::Create().ComputeHash($Bytes)
@@ -60,12 +63,14 @@ try {
         $sumFile = Join-Path $src "SHA256SUMS.txt"
         $checksums = if (Test-Path $sumFile) { Parse-Checksums (Get-Content -Raw $sumFile) } else { $null }
     } else {
-        $base = if ($Version -eq "latest") {
-            "https://github.com/$Repo/releases/latest/download"
-        } else {
+        $base = if ($Version -ne "latest") {
             "https://github.com/$Repo/releases/download/$Version"
+        } elseif ($Channel -eq "nightly") {
+            "https://github.com/$Repo/releases/download/nightly"
+        } else {
+            "https://github.com/$Repo/releases/latest/download"
         }
-        Write-Host "Downloading Keygate ($Version) from $Repo ..."
+        Write-Host "Downloading Keygate ($Channel/$Version) from $Repo ..."
         $sumsPath = Join-Path $staging "SHA256SUMS.txt"
         Invoke-WebRequest -UseBasicParsing -Uri "$base/SHA256SUMS.txt" -OutFile $sumsPath
         $checksums = Parse-Checksums (Get-Content -Raw $sumsPath)
@@ -80,14 +85,8 @@ try {
         throw "SHA-256 mismatch for $InstallerName (expected $($checksums[$InstallerName]), got $actual)"
     }
 
-    # NSIS requires /D=<path> as the last argument with no quotes around the path.
-    $installArgs = if ($InstallDir -ne "$env:ProgramFiles\keygate") {
-        "/S /D=$InstallDir"
-    } else {
-        "/S"
-    }
     Write-Host "Installing Keygate to $InstallDir ..."
-    $p = Start-Process -Wait -PassThru -Verb RunAs -FilePath $installerPath -ArgumentList $installArgs
+    $p = Start-Process -Wait -PassThru -Verb RunAs -FilePath $installerPath -ArgumentList "/S"
     if ($p.ExitCode -ne 0) {
         throw "Installer failed (exit code $($p.ExitCode))."
     }

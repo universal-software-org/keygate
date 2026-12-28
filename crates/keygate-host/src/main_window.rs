@@ -14,6 +14,7 @@ pub enum Page {
     History,
     Keys,
     Phone,
+    About,
 }
 
 #[derive(Debug, Default)]
@@ -36,11 +37,11 @@ impl Main {
         self.page
     }
 
-    /// The menu, top to bottom. Locked, there is one page and no menu.
+    /// The menu, top to bottom. Locked, there is Locked (and About via tray/footer, with no left menu).
     pub fn pages(&self) -> &'static [Page] {
         match self.locked {
-            true => &[Page::Locked],
-            false => &[Page::Allowed, Page::History, Page::Keys, Page::Phone],
+            true => &[Page::Locked, Page::About],
+            false => &[Page::Allowed, Page::History, Page::Keys, Page::Phone, Page::About],
         }
     }
 
@@ -77,7 +78,7 @@ impl Main {
     pub(crate) fn set_locked(&mut self, locked: bool, now: Duration) {
         self.locked = locked;
         self.moved = Some(now);
-        if !self.pages().contains(&self.page) {
+        if locked || !self.pages().contains(&self.page) {
             self.page = if locked { Page::Locked } else { Page::Allowed };
         }
     }

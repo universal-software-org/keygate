@@ -56,6 +56,7 @@ sealed interface Screen {
         val seen: Boolean = false,
     ) : Screen
     data class Remove(val message: String?) : Screen
+    data object About : Screen
 }
 
 private class Pairing0(val invite: Invite, val approval: ByteArray, val until: Long) {
@@ -321,8 +322,8 @@ class Model(
     private fun arrived(now: Snapshot?) {
         val wanted = tapped
         tapped = false
-        // A tap goes on from a request that has ended to the one that waits now.
-        if (wanted && now != null && open?.closed == true) home()
+        // A tap goes on from a request that has ended, or from the passive About screen, to the one that waits now.
+        if (wanted && now != null && (open?.closed == true || screen is Screen.About)) home()
         val reading = open
         when {
             reading != null -> if (now != null) follow(reading, now)
@@ -495,6 +496,7 @@ class Model(
             }
             is Screen.Scan, is Screen.Compare -> cancelPairing()
             is Screen.Keys, is Screen.Remove -> home()
+            is Screen.About -> if (store.pairing != null) home() else show(Screen.Welcome(null))
             else -> {}
         }
     }
@@ -546,6 +548,12 @@ class Model(
         if (screen !is Screen.Home) return
         guard.changed()
         show(Screen.Remove(null))
+    }
+
+    fun openAbout() {
+        if (screen !is Screen.Welcome && screen !is Screen.Home) return
+        guard.changed()
+        show(Screen.About)
     }
 
     fun remove() {

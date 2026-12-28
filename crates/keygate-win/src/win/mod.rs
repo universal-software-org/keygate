@@ -15,6 +15,7 @@ mod prompt;
 mod sys;
 mod times;
 mod ui;
+mod update;
 mod window;
 
 #[cfg(feature = "fake-hello")]
@@ -238,6 +239,7 @@ fn serve(name: &str, places: Places) -> Result<(), String> {
     pipe::start(name, answer, sender)?;
     // Only now: it is certain that no other keygate is writing the log.
     window.trim_log();
+    update::cleanup_old_updates(&dir);
     eprintln!("keygate: serving {count} key(s) on \\\\.\\pipe\\{name}");
     window.run();
     MAIN_WINDOW.store(0, Ordering::SeqCst);
@@ -248,6 +250,45 @@ fn serve(name: &str, places: Places) -> Result<(), String> {
 fn command(command: Command) -> Result<(), String> {
     if command == Command::SelftestHello {
         return setup::selftest();
+    }
+    if command == Command::Version {
+        println!("{}", keygate_win::version::cli_line("keygate"));
+        return Ok(());
+    }
+    if command == Command::CheckUpdate {
+        let places = setup::places()?;
+        let state = keygate_win::update::UpdateState::load(&places.dir);
+        match update::check_update(state.channel)? {
+            keygate_win::update::UpdateDecision::Available(m) => {
+                println!("Update available: {} -> {} ({})", keygate_win::version::current(), m.version, m.release_url);
+            }
+            keygate_win::update::UpdateDecision::UpToDate { current, .. } => {
+                println!("Keygate {current} is up to date.");
+            }
+            keygate_win::update::UpdateDecision::WaitingForStable { current, latest_stable } => {
+                println!("Keygate {current} is ahead of latest Stable ({latest_stable}); waiting for Stable to catch up.");
+            }
+        }
+        return Ok(());
+    }
+    if command == Command::Update {
+        let places = setup::places()?;
+        let state = keygate_win::update::UpdateState::load(&places.dir);
+        match update::check_update(state.channel)? {
+            keygate_win::update::UpdateDecision::Available(m) => {
+                eprintln!("Downloading Keygate {} ...", m.version);
+                let staged = update::download_update(&places.dir, &m)?;
+                eprintln!("Verified SHA-256. Starting installer (UAC prompt will appear; vault will lock) ...");
+                update::run_launch_update_helper(&staged, &m.sha256)?;
+            }
+            keygate_win::update::UpdateDecision::UpToDate { current, .. } => {
+                println!("Keygate {current} is already up to date.");
+            }
+            keygate_win::update::UpdateDecision::WaitingForStable { current, latest_stable } => {
+                println!("Keygate {current} is ahead of latest Stable ({latest_stable}); waiting for Stable to catch up.");
+            }
+        }
+        return Ok(());
     }
     let places = setup::places()?;
     let known_hosts = std::fs::read_to_string(&places.known_hosts).unwrap_or_default();
@@ -267,7 +308,14 @@ fn command(command: Command) -> Result<(), String> {
         Command::Import(args) => commands::import(&outside, read_key()?, &args)?,
         Command::List => commands::list(&places.dir)?,
         Command::Policy { key, changes } => commands::policy(&outside, &key, &changes)?,
-        Command::SelftestHello | Command::PickKeyFile => unreachable!("handled above"),
+        Command::SelftestHello
+        | Command::PickKeyFile
+        | Command::Version
+        | Command::CheckUpdate
+        | Command::Update
+        | Command::OpenUrl(_)
+        | Command::OpenNotices
+        | Command::LaunchUpdate { .. } => unreachable!("handled above"),
     };
     println!("{}", said.trim_end());
     Ok(())
@@ -276,10 +324,14 @@ fn command(command: Command) -> Result<(), String> {
 /// `windowed`: there is no console, so an error is shown in a box.
 pub fn main(windowed: bool) -> std::process::ExitCode {
     let args: Vec<String> = std::env::args_os().skip(1).map(|a| a.to_string_lossy().into_owned()).collect();
-    // Before anything else: this process only shows a dialog, into which other programs' shell extensions load. It reads
-    // no key and opens no pipe.
-    if cli::parse(&args) == Ok(Command::PickKeyFile) {
-        return pick::run();
+    // Before anything else: these helpers only invoke Windows shell dialogs/ShellExecute, into which other programs'
+    // shell extensions can load. They read no key and open no pipe.
+    match cli::parse(&args) {
+        Ok(Command::PickKeyFile) => return pick::run(),
+        Ok(Command::OpenUrl(url)) => return update::run_open_url(&url),
+        Ok(Command::OpenNotices) => return update::run_open_notices(),
+        Ok(Command::LaunchUpdate { file, sha256 }) => return update::run_launch_update(&file, &sha256),
+        _ => {}
     }
     let hardening_failed = harden::apply();
     for failed in &hardening_failed {

@@ -57,10 +57,11 @@ Detailed specs and docs: [formal/SPEC.md](formal/SPEC.md), [docs/VAULT.md](docs/
    - **To update:** run the new `keygate-setup.exe` (stops the old agent, replaces binaries, and preserves keys, vault, and history in `%LOCALAPPDATA%\keygate`).
    - *(CLI alternative)* PowerShell installer/updater with SHA-256 verification:
      ```powershell
-     irm https://raw.githubusercontent.com/universal-software-org/keygate/main/scripts/install.ps1 | iex
+     irm https://github.com/universal-software-org/keygate/releases/latest/download/install.ps1 | iex
      ```
+   - **Updating Windows:** Official release builds check for signed `update.txt` manifests once daily (opt-out in **About → Auto-check**). You can also check or update from the **About** page, via `keygate check-update` / `keygate update`, or by re-running `install.ps1`. WinGet manifests can be generated for submission with `scripts/generate-winget.py`.
 
-> **Note on unsigned Windows binaries:** Prebuilt Windows binaries are currently unsigned and may trigger Windows SmartScreen or Defender heuristics. Verify `SHA256SUMS.txt` (or GitHub build provenance attestations) or build from source.
+> **Note on unsigned Windows binaries:** Prebuilt Windows binaries are currently unsigned and may trigger Windows SmartScreen or Defender heuristics. In-app updates verify an Ed25519 signature and SHA-256 hash before starting `keygate-setup.exe`, but UAC will still display "Unknown publisher". You can also verify `SHA256SUMS.txt` (or GitHub build provenance attestations) or build from source.
 
 ### Android (optional, for phone approval with Windows)
 > Phone pairing is currently supported by the Windows agent.
@@ -107,10 +108,10 @@ Detailed specs and docs: [formal/SPEC.md](formal/SPEC.md), [docs/VAULT.md](docs/
 Downloads `keygate-ssh`, verifies `SHA256SUMS.txt`, installs to `~/.local/lib/keygate/keygate-ssh`, and symlinks `~/.local/bin/{ssh.exe,scp.exe,sftp.exe}`:
 
 ```bash
-# Install or update to the latest GitHub Release
-curl -fsSL https://raw.githubusercontent.com/universal-software-org/keygate/main/scripts/install-wsl.sh | bash
+# Install or update to the latest GitHub Release (skips download if already up to date)
+curl -fsSL https://github.com/universal-software-org/keygate/releases/latest/download/install-wsl.sh | bash
 
-# Or run locally (supports --version v0.1.0, --from-dir DIR, --uninstall)
+# Or run locally (supports --channel stable|nightly, --version v0.1.0, --from-dir DIR, --uninstall)
 bash scripts/install-wsl.sh
 ```
 

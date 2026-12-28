@@ -53,3 +53,35 @@ fn the_file_picker_takes_nothing() {
     assert_eq!(p("pick-key-file"), Ok(Command::PickKeyFile));
     assert!(p("pick-key-file x").is_err());
 }
+
+#[test]
+fn version_and_update_commands() {
+    assert_eq!(p("--version"), Ok(Command::Version));
+    assert_eq!(p("-V"), Ok(Command::Version));
+    assert!(p("--version extra").is_err());
+    assert!(p("-V extra").is_err());
+
+    assert_eq!(p("check-update"), Ok(Command::CheckUpdate));
+    assert!(p("check-update extra").is_err());
+
+    assert_eq!(p("update"), Ok(Command::Update));
+    assert!(p("update extra").is_err());
+
+    assert_eq!(p("open-url https://github.com/universal-software-org/keygate"), Ok(Command::OpenUrl("https://github.com/universal-software-org/keygate".into())));
+    assert!(p("open-url").is_err());
+    assert!(p("open-url http://example.com").is_err());
+    assert!(p("open-url https://evil.example/foo").is_err());
+    assert!(p("open-url https://github.com/universal-software-org/keygate/../../other/repo").is_err());
+    assert!(p("open-url https://github.com/universal-software-org/keygate/%2e%2e/other").is_err());
+
+    assert_eq!(p("open-notices"), Ok(Command::OpenNotices));
+    assert!(p("open-notices extra").is_err());
+
+    let hex = "0".repeat(64);
+    assert_eq!(
+        p(&format!("launch-update --file C:\\tmp\\setup.exe --sha256 {hex}")),
+        Ok(Command::LaunchUpdate { file: "C:\\tmp\\setup.exe".into(), sha256: hex })
+    );
+    assert!(p("launch-update --file a").is_err());
+    assert!(p("launch-update --file a --sha256 nothex").is_err());
+}

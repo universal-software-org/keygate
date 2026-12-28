@@ -1,6 +1,6 @@
 # Privacy Policy — Keygate
 
-*Last updated: December 27, 2026*
+*Last updated: December 28, 2026*
 
 Keygate (`org.universalsoftware.keygate`) is an open-source companion app for approving SSH logins on your own computer over your private network (such as Tailscale or WireGuard).
 
@@ -21,6 +21,13 @@ To wake your phone when an SSH login waits on your computer, `keygate-bridge` se
 - **Opting out or self-hosting:**
   - Create a file named `push-relay.txt` containing `off` in Keygate's data directory on your computer to disable push pings completely (you can still open the app to approve requests manually).
   - Put your own relay URL in `push-relay.txt`, or place your own `push-service-account.json` in Keygate's data directory to send directly to Google FCM without using the Keygate relay.
+
+## Automatic Update Checks (Windows, Opt-Out)
+
+Official Windows release builds of Keygate check for newer versions once every 24 hours (starting 60 seconds after launch) by having `keygate-bridge.exe` fetch a signed `update.txt` manifest over HTTPS from GitHub Releases (`https://github.com/universal-software-org/keygate/releases/latest/download/update.txt`). `keygate-agent.exe` itself makes zero network requests.
+
+- **What is sent:** A standard HTTPS GET request with a generic `User-Agent: keygate-updater` header (no installed version, device ID, or SSH metadata). GitHub receives your IP address and the request timestamp.
+- **Opting out:** Open **About** in Keygate and toggle **Auto-check: Off** (or set `auto_check=false` in `%LOCALAPPDATA%\keygate\update-state.txt`). Development builds never check automatically.
 
 ## Data Deletion
 

@@ -30,6 +30,8 @@ interface Actions {
     fun askRemove()
     fun remove()
     fun allowNotifications()
+    fun openAbout()
+    fun openUrl(url: String)
 }
 
 /** Each screen puts its text into `body`, which scrolls, and its buttons into `foot`, which stays at the bottom. */
@@ -216,5 +218,29 @@ object Screens {
         screen.message?.let { body.status(it) }
         foot.button("Unpair", Tone.MAIN) { act.remove() }
         foot.button("Stay paired") { act.back() }
+    }
+
+    fun about(body: Column, foot: Column, version: String, act: Actions) {
+        body.title("About Keygate")
+        body.dim("Version $version · MIT License · Universal Software", sp = 15f)
+        body.text(
+            "Open-source companion app for approving SSH logins on your own computer over your private network.",
+            top = 12,
+            sp = 15f,
+        )
+        body.heading("Links")
+        body.button("Privacy Policy", Tone.PLAIN) {
+            act.openUrl("https://github.com/universal-software-org/keygate/blob/main/PRIVACY.md")
+        }
+        body.button("GitHub Repository", Tone.PLAIN) {
+            act.openUrl("https://github.com/universal-software-org/keygate")
+        }
+        body.button("Security Policy", Tone.PLAIN) {
+            act.openUrl("https://github.com/universal-software-org/keygate/blob/main/SECURITY.md")
+        }
+        body.button("Third-Party Notices", Tone.PLAIN) {
+            act.openUrl("https://github.com/universal-software-org/keygate/blob/main/THIRD-PARTY-NOTICES.txt")
+        }
+        foot.button("Back") { act.back() }
     }
 }

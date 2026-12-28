@@ -20,6 +20,8 @@ use keygate_win::files::LogKeeper;
 use keygate_win::forms::{Copied, Forms, Kind, Open};
 use keygate_win::main_window::Page;
 use keygate_win::text;
+use keygate_win::update::{Manifest, UpdateDecision, UpdateState};
+use keygate_win::version;
 use keygate_win::waiting::Waiting;
 use windows::Win32::Foundation::{HWND, LPARAM, LRESULT, POINT, WPARAM};
 use windows::Win32::System::LibraryLoader::GetModuleHandleW;
@@ -49,10 +51,15 @@ const ID_QUIT: usize = 202;
 const ID_TRAY_UNLOCK: usize = 203;
 const ID_TRAY_LOCK: usize = 204;
 const ID_TRAY_PAIR: usize = 206;
+const ID_TRAY_ABOUT: usize = 207;
 /// The tray's message for a click on a notification.
 const NIN_BALLOONUSERCLICK: u32 = WM_USER + 5;
 /// How often it is checked whether the log is due for trimming.
 const TRIM_CHECK: Duration = Duration::from_secs(3600);
+/// Startup delay before the first automatic update check.
+const UPDATE_START_DELAY_MS: u32 = 60_000;
+const TIMER_TRIM: usize = 1;
+const TIMER_UPDATE_START: usize = 2;
 /// Window messages for the session and power notifications.
 const WTS_CONSOLE_CONNECT: usize = 1;
 const WTS_CONSOLE_DISCONNECT: usize = 2;
@@ -80,7 +87,23 @@ enum UiCommand {
     Notify(Notice),
     /// The file dialog number this ended.
     Picked(u64, Option<String>),
+    UpdateChecked {
+        manual: bool,
+        result: Result<UpdateDecision, String>,
+    },
+    UpdateDownloaded {
+        result: Result<(), String>,
+    },
     Finished,
+}
+
+#[derive(Clone, Debug)]
+pub struct UpdateUi {
+    pub prefs: UpdateState,
+    pub checking: bool,
+    pub downloading: bool,
+    pub status: Option<String>,
+    pub available: Option<Manifest>,
 }
 
 type Queue = Arc<Mutex<VecDeque<UiCommand>>>;
@@ -112,6 +135,9 @@ pub struct State {
     pub vault_busy: bool,
     /// A click on the last notification opens the window.
     balloon_opens: bool,
+    /// A click on the last notification opens the About page.
+    balloon_about: bool,
+    pub update: UpdateUi,
     /// The way for other threads back to this one.
     link: Option<Link>,
     taskbar_created: u32,
@@ -277,6 +303,7 @@ impl MainWindow {
             // Locked until the broker says otherwise.
             let mut waiting = Waiting::default();
             waiting.set_locked(true, SystemClock.now());
+            let prefs = UpdateState::load(&dir);
             STATE.with(|s| {
                 *s.borrow_mut() = Some(State {
                     broker,
@@ -296,13 +323,16 @@ impl MainWindow {
                     vault: None,
                     vault_busy: false,
                     balloon_opens: false,
+                    balloon_about: false,
+                    update: UpdateUi { prefs, checking: false, downloading: false, status: None, available: None },
                     link: Some(Link { queue: queue.clone(), window: window.0 as isize, log: log.clone() }),
                     taskbar_created,
                 });
             });
             WTSRegisterSessionNotification(window, NOTIFY_FOR_THIS_SESSION)?;
             RegisterSuspendResumeNotification(window.into(), DEVICE_NOTIFY_WINDOW_HANDLE)?;
-            SetTimer(Some(window), 1, TRIM_CHECK.as_millis() as u32, None);
+            SetTimer(Some(window), TIMER_TRIM, TRIM_CHECK.as_millis() as u32, None);
+            SetTimer(Some(window), TIMER_UPDATE_START, UPDATE_START_DELAY_MS, None);
             add_icon(window);
             // So that the first start is known before the window is opened.
             tell(Msg::Refresh);
@@ -399,7 +429,10 @@ fn update_icon(window: HWND) {
 
 /// `opens`: a click on it opens keygate's window, and nothing else.
 fn notify(window: HWND, title: &str, body: &str, opens: bool) {
-    state(|s| s.balloon_opens = opens);
+    state(|s| {
+        s.balloon_opens = opens;
+        s.balloon_about = false;
+    });
     let mut data = icon_data(window);
     data.uFlags = NIF_INFO;
     data.dwInfoFlags = NIIF_INFO;
@@ -445,6 +478,7 @@ fn menu(window: HWND) {
             }
             let _ = AppendMenuW(menu, MF_SEPARATOR, 0, PCWSTR::null());
         }
+        let _ = AppendMenuW(menu, MF_STRING, ID_TRAY_ABOUT, w!("About Keygate"));
         let _ = AppendMenuW(menu, MF_STRING, ID_QUIT, w!("Quit"));
         let mut at = POINT::default();
         let _ = GetCursorPos(&mut at);
@@ -577,6 +611,65 @@ fn run_commands(window: HWND) {
                 }
             }
             Some(UiCommand::Picked(number, path)) => form::picked(number, path),
+            Some(UiCommand::UpdateChecked { manual, result }) => {
+                let now_unix = SystemClock.wall();
+                let mut show_balloon: Option<String> = None;
+                state(|s| {
+                    s.update.checking = false;
+                    match result {
+                        Ok(decision) => {
+                            s.update.prefs.last_check_unix = now_unix;
+                            match decision {
+                                UpdateDecision::Available(m) => {
+                                    let ver = m.version.to_string();
+                                    s.update.status = Some(format!("Keygate {ver} is available."));
+                                    s.update.available = Some(m);
+                                    let no_waiting = s.waiting.rows().is_empty();
+                                    if !manual && no_waiting && s.update.prefs.notified_version.as_deref() != Some(&ver) {
+                                        s.update.prefs.notified_version = Some(ver.clone());
+                                        show_balloon = Some(ver);
+                                    }
+                                }
+                                UpdateDecision::UpToDate { current, .. } => {
+                                    s.update.available = None;
+                                    s.update.status = Some(format!("Keygate {current} is up to date."));
+                                }
+                                UpdateDecision::WaitingForStable { current, latest_stable } => {
+                                    s.update.available = None;
+                                    s.update.status = Some(format!(
+                                        "Keygate {current} is ahead of Stable {latest_stable}; waiting for Stable to catch up."
+                                    ));
+                                }
+                            }
+                            let _ = s.update.prefs.save(&s.dir);
+                        }
+                        Err(e) => {
+                            if manual {
+                                s.update.status = Some(format!("Update check failed: {e}"));
+                            }
+                        }
+                    }
+                });
+                if let Some(ver) = show_balloon {
+                    notify(window, "Keygate update available", &format!("Keygate {ver} is ready. Click to open About."), true);
+                    state(|s| s.balloon_about = true);
+                }
+                window::sync(Show::Keep);
+            }
+            Some(UiCommand::UpdateDownloaded { result }) => {
+                state(|s| {
+                    s.update.downloading = false;
+                    match result {
+                        Ok(()) => {
+                            s.update.status = Some("Installer started…".into());
+                        }
+                        Err(e) => {
+                            s.update.status = Some(format!("Update failed: {e}"));
+                        }
+                    }
+                });
+                window::sync(Show::Keep);
+            }
             Some(UiCommand::Finished) => {
                 form::stop_picker();
                 let view = state(|s| s.view.take()).flatten();
@@ -621,6 +714,77 @@ fn open() {
     }
 }
 
+/// Opens the main window directly on the About page.
+pub fn open_about() {
+    let now = SystemClock.now();
+    let show = state(|s| {
+        let hidden = !s.waiting.main.visible();
+        s.waiting.main.open(now);
+        s.waiting.main.select(Page::About, now);
+        if hidden || !s.waiting.blocked() { Show::Open } else { Show::Keep }
+    });
+    window::sync(show.unwrap_or(Show::Keep));
+}
+
+pub fn toggle_auto_check() {
+    state(|s| {
+        s.update.prefs.auto_check = !s.update.prefs.auto_check;
+        let _ = s.update.prefs.save(&s.dir);
+    });
+    window::sync(Show::Keep);
+}
+
+pub fn start_update_check(manual: bool) {
+    let Some((link, channel)) = state(|s| {
+        if s.update.checking || s.update.downloading {
+            return None;
+        }
+        s.update.checking = true;
+        if manual {
+            s.update.status = Some("Checking for updates…".into());
+        }
+        Some((s.link.clone()?, s.update.prefs.channel))
+    })
+    .flatten() else {
+        return;
+    };
+    window::sync(Show::Keep);
+    std::thread::spawn(move || {
+        let result = super::update::check_update(channel);
+        link.post(UiCommand::UpdateChecked { manual, result });
+    });
+}
+
+pub fn start_update_download() {
+    let Some((link, dir, manifest)) = state(|s| {
+        if s.update.checking || s.update.downloading || !s.waiting.rows().is_empty() || s.waiting.blocked() || s.vault_busy || s.forms.hello() {
+            return None;
+        }
+        let manifest = s.update.available.clone()?;
+        s.update.downloading = true;
+        s.update.status = Some(format!("Downloading Keygate {}…", manifest.version));
+        Some((s.link.clone()?, s.dir.clone(), manifest))
+    })
+    .flatten() else {
+        return;
+    };
+    window::sync(Show::Keep);
+    std::thread::spawn(move || {
+        let sha256 = manifest.sha256.clone();
+        let result = super::update::download_update(&dir, &manifest)
+            .and_then(|staged| super::update::run_launch_update_helper(&staged, &sha256));
+        link.post(UiCommand::UpdateDownloaded { result });
+    });
+}
+
+fn maybe_auto_check() {
+    let now_unix = SystemClock.wall();
+    let due = state(|s| s.update.prefs.is_due(now_unix, version::is_official_build())).unwrap_or(false);
+    if due {
+        start_update_check(false);
+    }
+}
+
 pub fn link() -> Option<Link> {
     state(|s| s.link.clone()).flatten()
 }
@@ -632,12 +796,14 @@ unsafe extern "system" fn main_procedure(window: HWND, message: u32, wparam: WPA
         WM_TRAY => match lparam.0 as u32 {
             WM_LBUTTONUP => open(),
             WM_RBUTTONUP => menu(window),
+            NIN_BALLOONUSERCLICK if state(|s| s.balloon_about) == Some(true) => open_about(),
             NIN_BALLOONUSERCLICK if state(|s| s.balloon_opens) == Some(true) => open(),
             _ => {}
         },
         WM_COMMAND => match wparam.0 & 0xffff {
             ID_OPEN => open(),
             ID_END_ALL => tell(Msg::EndAll),
+            ID_TRAY_ABOUT => open_about(),
             ID_QUIT => tell(Msg::Quit),
             ID_TRAY_UNLOCK => {
                 if let Some(time) = state(|s| s.vault.as_ref().map(|v| v.time)).flatten() {
@@ -648,13 +814,21 @@ unsafe extern "system" fn main_procedure(window: HWND, message: u32, wparam: WPA
             ID_TRAY_PAIR => form::pair_phone(),
             _ => {}
         },
-        WM_TIMER => {
-            if let Some(log) = state(|s| s.log.clone()) {
-                trim(&log);
+        WM_TIMER => match wparam.0 {
+            TIMER_UPDATE_START => {
+                // SAFETY: our own window's one-shot startup timer.
+                let _ = unsafe { KillTimer(Some(window), TIMER_UPDATE_START) };
+                maybe_auto_check();
             }
-            // Removed keys are deleted on time also while nothing happens.
-            tell(Msg::Refresh);
-        }
+            _ => {
+                if let Some(log) = state(|s| s.log.clone()) {
+                    trim(&log);
+                }
+                // Removed keys are deleted on time also while nothing happens.
+                tell(Msg::Refresh);
+                maybe_auto_check();
+            }
+        },
         WM_WTSSESSION_CHANGE => match wparam.0 {
             WTS_SESSION_LOCK => tell(Msg::Lock),
             WTS_CONSOLE_DISCONNECT | WTS_REMOTE_DISCONNECT => tell(Msg::Suspend),

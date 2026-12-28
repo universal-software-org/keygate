@@ -534,7 +534,7 @@ fn a_row_that_is_said_twice_is_listed_once() {
 fn the_locked_main_window_is_only_the_locked_page() {
     let mut w = Waiting::default();
     w.main.open(ms(0));
-    assert_eq!((w.main.page(), w.main.pages()), (Page::Allowed, &[Page::Allowed, Page::History, Page::Keys, Page::Phone][..]));
+    assert_eq!((w.main.page(), w.main.pages()), (Page::Allowed, &[Page::Allowed, Page::History, Page::Keys, Page::Phone, Page::About][..]));
     for page in [Page::Allowed, Page::History, Page::Keys, Page::Phone] {
         w.set_locked(false, ms(100));
         w.main.select(page, ms(100));
@@ -544,8 +544,15 @@ fn the_locked_main_window_is_only_the_locked_page() {
         w.main.select(page, ms(300));
         assert_eq!(w.main.page(), Page::Locked, "{page:?} while locked");
     }
-    assert_eq!(w.main.pages(), [Page::Locked]);
+    assert_eq!(w.main.pages(), [Page::Locked, Page::About]);
+    w.main.select(Page::About, ms(350));
+    assert_eq!(w.main.page(), Page::About);
+    // Locking again always returns to Locked so a waiting unlock is never hidden.
     w.set_locked(false, ms(400));
+    assert_eq!(w.main.page(), Page::About);
+    w.set_locked(true, ms(450));
+    assert_eq!(w.main.page(), Page::Locked);
+    w.set_locked(false, ms(500));
     assert_eq!(w.main.page(), Page::Allowed);
 }
 

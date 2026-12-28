@@ -23,21 +23,40 @@ jobs:
         id: version
         run: |
           raw="${GITHUB_REF_NAME#v}"
+          short_sha="${GITHUB_SHA::7}"
           if [[ "${GITHUB_REF}" == refs/tags/v* ]]; then
             if [[ ! "$raw" =~ ^([0-9]+)\.([0-9]+)\.([0-9]+)$ ]]; then
               echo "ERROR: release tag '${GITHUB_REF_NAME}' must be strict vX.Y.Z (no prerelease suffix) so Play versionCode is unique" >&2
               exit 1
             fi
-            ver="${BASH_REMATCH[1]}.${BASH_REMATCH[2]}.${BASH_REMATCH[3]}"
-            code=$(( 10#${BASH_REMATCH[1]} * 10000 + 10#${BASH_REMATCH[2]} * 100 + 10#${BASH_REMATCH[3]} ))
+            maj=$((10#${BASH_REMATCH[1]}))
+            min=$((10#${BASH_REMATCH[2]}))
+            pat=$((10#${BASH_REMATCH[3]}))
+            if (( maj > 20 || min > 99 || pat > 99 )); then
+              echo "ERROR: version $raw exceeds versionCode bounds (major<=20, minor<=99, patch<=99)" >&2
+              exit 1
+            fi
+            ver="${maj}.${min}.${pat}"
+            win_file_ver="${maj}.${min}.${pat}.0"
+            code=$(( (maj * 10000 + min * 100 + pat) * 10000 ))
+            cargo_ver=$(sed -n 's/^version = "\([^"]*\)"/\1/p' crates/keygate-win/Cargo.toml | head -n 1)
+            if [[ "$cargo_ver" != "$ver" ]]; then
+              echo "ERROR: release tag v$ver does not match crates/keygate-win/Cargo.toml version ($cargo_ver)" >&2
+              exit 1
+            fi
             echo "is_release_tag=true" >> "$GITHUB_OUTPUT"
+            echo "official=1" >> "$GITHUB_OUTPUT"
           else
-            ver="0.1.0"
-            code=100
+            ver="0.1.0-dev"
+            win_file_ver="0.1.0.0"
+            code=1
             echo "is_release_tag=false" >> "$GITHUB_OUTPUT"
+            echo "official=0" >> "$GITHUB_OUTPUT"
           fi
           echo "name=$ver" >> "$GITHUB_OUTPUT"
+          echo "win_file_ver=$win_file_ver" >> "$GITHUB_OUTPUT"
           echo "code=$code" >> "$GITHUB_OUTPUT"
+          echo "commit=$short_sha" >> "$GITHUB_OUTPUT"
 
       - name: Install cross-compilation toolchains
         run: sudo apt-get update && sudo apt-get install -y --no-install-recommends gcc-mingw-w64-x86-64 musl-tools binutils nsis
@@ -51,20 +70,49 @@ jobs:
           distribution: temurin
           java-version: "21"
 
+      - name: Verify update signing public key on tag
+        if: steps.version.outputs.is_release_tag == 'true'
+        env:
+          PUBKEY_STABLE: ${{ vars.UPDATE_SIGNING_PUBKEY_STABLE }}
+        run: |
+          if [[ ! "$PUBKEY_STABLE" =~ ^[0-9a-fA-F]{64}$ ]]; then
+            echo "ERROR: repo variable UPDATE_SIGNING_PUBKEY_STABLE (64 hex chars) is required on release tags" >&2
+            exit 1
+          fi
+
       - name: Build Windows binaries
         env:
           RUSTFLAGS: --remap-path-prefix=${{ runner.workspace }}=/keygate --remap-path-prefix=/home/runner/.cargo=/cargo
+          KEYGATE_BUILD_VERSION: ${{ steps.version.outputs.name }}
+          KEYGATE_WIN_FILE_VERSION: ${{ steps.version.outputs.win_file_ver }}
+          KEYGATE_BUILD_COMMIT: ${{ steps.version.outputs.commit }}
+          KEYGATE_OFFICIAL_BUILD: ${{ steps.version.outputs.official }}
+          KEYGATE_UPDATE_PUBKEY_STABLE: ${{ vars.UPDATE_SIGNING_PUBKEY_STABLE }}
+          KEYGATE_UPDATE_PUBKEY_NIGHTLY: ${{ vars.UPDATE_SIGNING_PUBKEY_NIGHTLY }}
         run: |
           cargo build --release --locked --target x86_64-pc-windows-gnu -p keygate-win -p keygate-bridge --bins
           mkdir -p dist-win release-assets
-          cp THIRD-PARTY-NOTICES.txt release-assets/
+          cp THIRD-PARTY-NOTICES.txt scripts/install.ps1 scripts/install-wsl.sh release-assets/
           cp target/x86_64-pc-windows-gnu/release/keygate.exe dist-win/
           cp target/x86_64-pc-windows-gnu/release/keygate-agent.exe dist-win/
           cp target/x86_64-pc-windows-gnu/release/keygate-bridge.exe dist-win/
 
+      - name: Enforce zero-network invariant on keygate-agent.exe
+        run: |
+          if x86_64-w64-mingw32-objdump -p dist-win/keygate-agent.exe | grep -iE 'DLL Name:.*(ws2_32|winhttp|wininet)'; then
+            echo "ERROR: keygate-agent.exe must not import network DLLs" >&2
+            exit 1
+          fi
+          if cargo tree -p keygate-win --target x86_64-pc-windows-gnu | grep -iE '\b(ureq|rustls)\b'; then
+            echo "ERROR: keygate-win must not depend on ureq or rustls" >&2
+            exit 1
+          fi
+
       - name: Build Windows installer (keygate-setup.exe)
         run: |
+          makensis -VERSION
           makensis -DVERSION="${{ steps.version.outputs.name }}" \
+            -DWIN_FILE_VERSION="${{ steps.version.outputs.win_file_ver }}" \
             -DSRCDIR="$PWD/dist-win" \
             -DOUTFILE="$PWD/release-assets/keygate-setup.exe" \
             scripts/installer.nsi
@@ -72,6 +120,9 @@ jobs:
       - name: Build static WSL wrapper (keygate-ssh) and Linux binaries
         env:
           RUSTFLAGS: --remap-path-prefix=${{ runner.workspace }}=/keygate --remap-path-prefix=/home/runner/.cargo=/cargo
+          KEYGATE_BUILD_VERSION: ${{ steps.version.outputs.name }}
+          KEYGATE_BUILD_COMMIT: ${{ steps.version.outputs.commit }}
+          KEYGATE_OFFICIAL_BUILD: ${{ steps.version.outputs.official }}
         run: |
           cargo build --release --locked --target x86_64-unknown-linux-musl -p keygate-ssh -p keygate-linux -p keygate-bridge
           cp target/x86_64-unknown-linux-musl/release/keygate-ssh release-assets/
@@ -181,7 +232,11 @@ jobs:
       - name: Build experimental macOS binaries
         env:
           RUSTFLAGS: --remap-path-prefix=${{ runner.workspace }}=/keygate --remap-path-prefix=/Users/runner/.cargo=/cargo
+          KEYGATE_BUILD_VERSION: ${{ startsWith(github.ref, 'refs/tags/v') && github.ref_name || '0.1.0-dev' }}
+          KEYGATE_BUILD_COMMIT: ${{ github.sha }}
         run: |
+          export KEYGATE_BUILD_VERSION="${KEYGATE_BUILD_VERSION#v}"
+          export KEYGATE_BUILD_COMMIT="${KEYGATE_BUILD_COMMIT::7}"
           cargo build --release --locked -p keygate-mac -p keygate-bridge
           mkdir -p dist-macos release-assets-macos
           cp target/release/keygate-mac dist-macos/
@@ -203,6 +258,7 @@ jobs:
       id-token: write
       attestations: write
     steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
       - uses: actions/download-artifact@d3f86a106a0bac45b974a628896c90dbdf5c8093 # v4
         with:
           name: release-assets-main
@@ -212,6 +268,33 @@ jobs:
         with:
           name: release-assets-macos
           path: release-assets
+      - name: Sign update.txt manifest (Stable)
+        if: startsWith(github.ref, 'refs/tags/v')
+        env:
+          UPDATE_SIGNING_KEY_STABLE: ${{ secrets.UPDATE_SIGNING_KEY_STABLE }}
+          UPDATE_SIGNING_PUBKEY_STABLE: ${{ vars.UPDATE_SIGNING_PUBKEY_STABLE }}
+        run: |
+          if [ -z "$UPDATE_SIGNING_KEY_STABLE" ] || [ -z "$UPDATE_SIGNING_PUBKEY_STABLE" ]; then
+            echo "ERROR: UPDATE_SIGNING_KEY_STABLE secret and UPDATE_SIGNING_PUBKEY_STABLE variable are required on release tags" >&2
+            exit 1
+          fi
+          tmp=$(mktemp -d)
+          trap 'rm -rf "$tmp"' EXIT
+          chmod 700 "$tmp"
+          printf '%s' "$UPDATE_SIGNING_KEY_STABLE" | base64 -d > "$tmp/stable.pem"
+          chmod 600 "$tmp/stable.pem"
+          TAG="${GITHUB_REF_NAME}"
+          VER="${TAG#v}"
+          python3 scripts/update-manifest.py sign \
+            --channel stable \
+            --version "$VER" \
+            --installer release-assets/keygate-setup.exe \
+            --release-url "https://github.com/${{ github.repository }}/releases/tag/${TAG}" \
+            --key "$tmp/stable.pem" \
+            --out release-assets/update.txt
+          python3 scripts/update-manifest.py verify \
+            --manifest release-assets/update.txt \
+            --pubkey "$UPDATE_SIGNING_PUBKEY_STABLE"
       - name: Generate SHA256SUMS.txt
         run: (cd release-assets && sha256sum * > SHA256SUMS.txt && cat SHA256SUMS.txt)
       - name: Attest build provenance

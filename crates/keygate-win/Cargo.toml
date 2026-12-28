@@ -23,7 +23,7 @@ sha2 = "0.10"
 
 [features]
 # A stand-in for Windows Hello, for tests only. Never enable it in an installed build.
-fake-hello = []
+fake-hello = ["dep:sha2"]
 
 [dependencies]
 base64ct = { version = "1.6", features = ["alloc"] }
@@ -32,6 +32,7 @@ getrandom = "0.3"
 keygate-core = { version = "0.1", path = "../keygate-core" }
 keygate-host = { version = "0.1", path = "../keygate-host" }
 keygate-wire = { version = "0.1", path = "../keygate-wire" }
+sha2 = { version = "0.10", optional = true }
 zeroize = "1.8"
 
 [target.'cfg(windows)'.dependencies.windows]

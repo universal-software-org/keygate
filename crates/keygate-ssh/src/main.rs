@@ -41,6 +41,14 @@ fn main() -> ExitCode {
     let name = args.first().and_then(|a| Path::new(a).file_name()).and_then(|n| n.to_str()).unwrap_or_default();
     match name {
         "ssh.exe" | "scp.exe" | "sftp.exe" => wrapper::run(name, &args),
+        _ if args.len() == 2 && (args[1] == "--version" || args[1] == "-V") => {
+            let ver = option_env!("KEYGATE_BUILD_VERSION").filter(|s| !s.is_empty()).unwrap_or(env!("CARGO_PKG_VERSION"));
+            match option_env!("KEYGATE_BUILD_COMMIT").filter(|s| !s.is_empty()) {
+                Some(commit) => println!("keygate-ssh {ver} ({commit})"),
+                None => println!("keygate-ssh {ver}"),
+            }
+            ExitCode::SUCCESS
+        }
         _ if args.get(1).is_some_and(|a| a == "helper") => helper::run(&args[2..]),
         _ => {
             eprintln!("keygate-ssh: call it through a symlink named ssh.exe, scp.exe or sftp.exe");

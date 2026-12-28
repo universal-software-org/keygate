@@ -303,8 +303,8 @@ class Page(
     }
 }
 
-/** The bar: the icon and the name, and at the right the time left of a request. */
-fun bar(context: Context, left: String?): Pair<View, TextView> {
+/** The bar: the icon and the name, and at the right the time left of a request or an About button. */
+fun bar(context: Context, left: String?, onAbout: (() -> Unit)? = null): Pair<View, TextView> {
     val row = LinearLayout(context)
     row.gravity = Gravity.CENTER_VERTICAL
     row.setPadding(0, 0, 0, row.dp(20))
@@ -321,6 +321,22 @@ fun bar(context: Context, left: String?): Pair<View, TextView> {
     }
     row.addView(small("Keygate"), LinearLayout.LayoutParams(0, LinearLayout.LayoutParams.WRAP_CONTENT, 1f))
     val time = small(left.orEmpty())
-    row.addView(time)
+    if (onAbout != null && left == null) {
+        val about = TextView(context).apply {
+            text = "About"
+            setTextColor(context.getColor(R.color.dim))
+            setTextSize(TypedValue.COMPLEX_UNIT_SP, 13f)
+            setPadding(row.dp(12), row.dp(8), row.dp(4), row.dp(8))
+            minHeight = row.dp(40)
+            gravity = Gravity.CENTER_VERTICAL
+            isClickable = true
+            isFocusable = true
+            contentDescription = "About Keygate"
+            setOnClickListener { onAbout() }
+        }
+        row.addView(about)
+    } else {
+        row.addView(time)
+    }
     return row to time
 }

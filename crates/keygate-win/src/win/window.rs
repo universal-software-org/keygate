@@ -14,6 +14,7 @@ use keygate_win::files::{self, Past};
 use keygate_win::forms::Open;
 use keygate_win::main_window::Page;
 use keygate_win::text;
+use keygate_win::version;
 use keygate_win::waiting::Waiting;
 use windows::Win32::Foundation::{HWND, LPARAM, LRESULT, POINT, RECT, WPARAM};
 use windows::Win32::Graphics::Gdi::*;
@@ -51,6 +52,27 @@ const ID_TIMES: usize = 325;
 const ID_STATUS_MORE: usize = 327;
 /// Under "Set up with Windows Hello": what it will do.
 const ID_NOTE: usize = 329;
+const ID_ABOUT_BACK: usize = 330;
+const ID_ABOUT_CHECK: usize = 331;
+const ID_ABOUT_INSTALL: usize = 332;
+const ID_ABOUT_NOTES: usize = 333;
+const ID_ABOUT_AUTO: usize = 334;
+const ID_ABOUT_PRIVACY: usize = 335;
+const ID_ABOUT_GITHUB: usize = 336;
+const ID_ABOUT_SECURITY: usize = 337;
+const ID_ABOUT_NOTICES: usize = 338;
+const ID_LOCKED_ABOUT: usize = 339;
+const ABOUT_CONTROLS: [usize; 9] = [
+    ID_ABOUT_BACK,
+    ID_ABOUT_CHECK,
+    ID_ABOUT_INSTALL,
+    ID_ABOUT_NOTES,
+    ID_ABOUT_AUTO,
+    ID_ABOUT_PRIVACY,
+    ID_ABOUT_GITHUB,
+    ID_ABOUT_SECURITY,
+    ID_ABOUT_NOTICES,
+];
 /// The scrolling area. Its text is what the page lists.
 const ID_LIST: usize = 400;
 /// "Deny" of the waiting row at position `n`, on the locked page.
@@ -86,8 +108,8 @@ const SS_CENTER: isize = 1;
 const ICON: i32 = 52;
 
 const STYLE: WINDOW_STYLE = WINDOW_STYLE(WS_OVERLAPPEDWINDOW.0 | WS_CLIPCHILDREN.0);
-const PAGES: [Page; 5] = [Page::Locked, Page::Allowed, Page::History, Page::Keys, Page::Phone];
-const NAMES: [&str; 5] = ["Locked", "Allowed now", "History", "Keys", "Phone"];
+const PAGES: [Page; 6] = [Page::Locked, Page::Allowed, Page::History, Page::Keys, Page::Phone, Page::About];
+const NAMES: [&str; 6] = ["Locked", "Allowed now", "History", "Keys", "Phone", "About"];
 
 /// What the page lists, top to bottom: the entries' tops and heights, as if not scrolled.
 #[derive(Clone, Copy)]
@@ -205,6 +227,16 @@ pub fn create() -> Result<View> {
         button(window, ID_NEW_KEY, "New key")?;
         button(window, ID_REMOVE_PHONE, "Remove")?;
         button(window, ID_PAIR_PHONE, "Pair a phone")?;
+        button(window, ID_ABOUT_BACK, "Back")?;
+        button(window, ID_ABOUT_CHECK, "Check for updates")?;
+        button(window, ID_ABOUT_INSTALL, "Download & install")?;
+        button(window, ID_ABOUT_NOTES, "Release notes")?;
+        button(window, ID_ABOUT_AUTO, "Auto-check: On")?;
+        button(window, ID_ABOUT_PRIVACY, "Privacy")?;
+        button(window, ID_ABOUT_GITHUB, "GitHub")?;
+        button(window, ID_ABOUT_SECURITY, "Security")?;
+        button(window, ID_ABOUT_NOTICES, "Notices")?;
+        button(window, ID_LOCKED_ABOUT, &format!("Keygate {}", version::build_version()))?;
         Ok(View {
             window,
             list,
@@ -436,11 +468,14 @@ fn layout() {
     let card = card();
     let unlock = unlock_label();
 
-    if shape.first {
+    if shape.first && shape.page != Page::About {
         for n in 0..NAMES.len() {
             at(ID_TABS + n, None);
         }
-        for id in [ID_LOCK_NOW, ID_TIMES, ID_END_WINDOWS, ID_REMOVE_PHONE] {
+        for id in [ID_LOCK_NOW, ID_TIMES, ID_END_WINDOWS, ID_REMOVE_PHONE, ID_LOCKED_ABOUT] {
+            at(id, None);
+        }
+        for id in ABOUT_CONTROLS {
             at(id, None);
         }
         place(view.list, None);
@@ -508,6 +543,9 @@ fn layout() {
         for id in [ID_LOCK_NOW, ID_NOTE, ID_END_WINDOWS, ID_IMPORT_KEY, ID_NEW_KEY, ID_PAIR_PHONE] {
             at(id, None);
         }
+        for id in ABOUT_CONTROLS {
+            at(id, None);
+        }
         // A vault file that cannot be opened is only got past by removing the phone, so that is offered once an unlock has
         // reported a problem.
         let stuck = card.paired && state(|s| s.vault.as_ref().is_some_and(|v| v.problem.is_some())) == Some(true);
@@ -549,6 +587,12 @@ fn layout() {
         }
         let remove = fit("Remove phone");
         at(ID_REMOVE_PHONE, stuck.then(|| rect((client.right - remove) / 2, y, remove, tall)));
+        let about_label = format!("Keygate {}", version::build_version());
+        if let Some(button) = find(view.window, ID_LOCKED_ABOUT) {
+            set_text(button, &about_label);
+        }
+        let about_w = fit(&about_label);
+        at(ID_LOCKED_ABOUT, Some(rect((client.right - about_w) / 2, (client.bottom - tall - px(10, dpi)).max(y), about_w, tall)));
         // SAFETY: the context from above.
         unsafe { ReleaseDC(Some(view.window), dc) };
         with_view(|v| {
@@ -561,8 +605,63 @@ fn layout() {
         return;
     }
 
+    at(ID_LOCKED_ABOUT, None);
+
+    // Locked About page: full-width with a Back button and no left nav or vault card.
+    if shape.page == Page::About && card.locked {
+        for n in 0..NAMES.len() {
+            at(ID_TABS + n, None);
+        }
+        for id in [
+            ID_STATUS,
+            ID_STATUS_MORE,
+            ID_UNLOCK,
+            ID_TIMES,
+            ID_LOCK_NOW,
+            ID_NOTE,
+            ID_END_WINDOWS,
+            ID_IMPORT_KEY,
+            ID_NEW_KEY,
+            ID_PAIR_PHONE,
+            ID_REMOVE_PHONE,
+        ] {
+            at(id, None);
+        }
+        let left = px(PAD, dpi);
+        let width = (client.right - 2 * left).max(px(240, dpi));
+        let mut y = px(14, dpi);
+        let back_w = fit("Back");
+        at(ID_ABOUT_BACK, Some(rect(left, y, back_w, tall)));
+        let heading_at = rect(left + back_w + gap, y + (tall - line) / 2, width - back_w - gap, line);
+        y += tall + px(12, dpi);
+        let has_update = state(|s| s.update.available.is_some()).unwrap_or(false);
+        let rows_count = if has_update { 3 } else { 2 };
+        let bar = rows_count * tall + (rows_count - 1) * gap + px(16, dpi);
+        let room = (client.bottom - y - bar - px(14, dpi)).max(px(60, dpi));
+        let (items, content) = fitted(dc, &view, &shape, &theme, dpi, width, room);
+        let shown = content.min(room);
+        place(view.list, Some(rect(left, y, width, shown)));
+        let scroll = controls::scroll_bar(view.list, view.scroll, content);
+        y += shown + px(14, dpi);
+        place_about_buttons(&at, &fit, left, y, tall, gap);
+        // SAFETY: the context from above.
+        unsafe { ReleaseDC(Some(view.window), dc) };
+        with_view(|v| {
+            (v.items, v.content, v.scroll, v.card, v.lines) = (items, content, scroll, RECT::default(), vec![]);
+            (v.icon, v.heading) = (None, (heading_at, "About".into()));
+        });
+        // SAFETY: our own window.
+        let _ = unsafe { InvalidateRect(Some(view.window), None, false) };
+        place_rows();
+        return;
+    }
+
     // The menu.
     let pages = waiting(|w| w.main.pages()).unwrap_or_default();
+    let has_update = state(|s| s.update.available.is_some()).unwrap_or(false);
+    if let Some(tab) = find(view.window, ID_TABS + 5) {
+        set_text(tab, if has_update { "About \u{2022}" } else { "About" });
+    }
     let mut y = px(10, dpi);
     for (n, page) in PAGES.into_iter().enumerate() {
         let shown = pages.contains(&page);
@@ -617,30 +716,40 @@ fn layout() {
         Page::History => "History",
         Page::Keys => "Keys",
         Page::Phone => "Phone",
+        Page::About => "About",
     };
     let heading_at = rect(left, y, width, line);
     y += line + px(10, dpi);
 
     // The page's own buttons, under the list.
-    let has_bar = match shape.page {
-        Page::Allowed | Page::Keys => true,
-        Page::Phone => !card.paired,
-        _ => false,
+    let about_rows = if state(|s| s.update.available.is_some()).unwrap_or(false) { 3 } else { 2 };
+    let bar = match shape.page {
+        Page::Allowed | Page::Keys => px(16, dpi) + tall,
+        Page::Phone if !card.paired => px(16, dpi) + tall,
+        Page::About => px(14, dpi) + about_rows * tall + (about_rows - 1) * gap,
+        _ => 0,
     };
-    let bar = if has_bar { px(16, dpi) + tall } else { 0 };
     let room = (client.bottom - y - bar - px(14, dpi)).max(px(60, dpi));
 
     let (items, content) = fitted(dc, &view, &shape, &theme, dpi, width, room);
     let shown = content.min(room);
     place(view.list, Some(rect(left, y, width, shown)));
     let scroll = controls::scroll_bar(view.list, view.scroll, content);
-    y += shown + px(16, dpi);
+    y += shown + px(14, dpi);
 
     at(ID_END_WINDOWS, (shape.page == Page::Allowed).then(|| rect(left, y, fit("End all"), tall)));
     let half = (width - gap) / 2;
     at(ID_IMPORT_KEY, (shape.page == Page::Keys).then(|| rect(left, y, half, tall)));
     at(ID_NEW_KEY, (shape.page == Page::Keys).then(|| rect(left + half + gap, y, width - half - gap, tall)));
     at(ID_PAIR_PHONE, (shape.page == Page::Phone && !card.paired).then(|| rect(left, y, fit("Pair a phone"), tall)));
+    if shape.page == Page::About {
+        at(ID_ABOUT_BACK, None);
+        place_about_buttons(&at, &fit, left, y, tall, gap);
+    } else {
+        for id in ABOUT_CONTROLS {
+            at(id, None);
+        }
+    }
     // "Remove" sits in the phone's row.
     if let Some(button) = find(view.window, ID_REMOVE_PHONE) {
         set_text(button, "Remove");
@@ -821,9 +930,82 @@ fn entries(
                 }
                 (None, _) => empty(&mut y, "No phone is paired. With one, you can also decide when you are away from the PC."),
             },
+            Page::About => {
+                for (title, detail) in about_words() {
+                    one(&mut y, (&title, &detail), 0, 3);
+                }
+            }
         }
     }
     (items, y)
+}
+
+fn place_about_buttons(at: &impl Fn(usize, Option<RECT>), fit: &impl Fn(&str) -> i32, left: i32, y: i32, tall: i32, gap: i32) {
+    let available = state(|s| s.update.available.is_some()).unwrap_or(false);
+    let auto_on = state(|s| s.update.prefs.auto_check).unwrap_or(true);
+    let auto_label = if auto_on { "Auto-check: On" } else { "Auto-check: Off" };
+    if let Some(view) = view()
+        && let Some(btn) = find(view.window, ID_ABOUT_AUTO)
+    {
+        set_text(btn, auto_label);
+    }
+    let mut x = left;
+    let check_w = fit("Check for updates");
+    at(ID_ABOUT_CHECK, Some(rect(x, y, check_w, tall)));
+    x += check_w + gap;
+    let auto_w = fit(auto_label);
+    at(ID_ABOUT_AUTO, Some(rect(x, y, auto_w, tall)));
+
+    let mut next_y = y + tall + gap;
+    if available {
+        let mut ax = left;
+        let inst_w = fit("Download & install");
+        at(ID_ABOUT_INSTALL, Some(rect(ax, next_y, inst_w, tall)));
+        ax += inst_w + gap;
+        let notes_w = fit("Release notes");
+        at(ID_ABOUT_NOTES, Some(rect(ax, next_y, notes_w, tall)));
+        next_y += tall + gap;
+    } else {
+        at(ID_ABOUT_INSTALL, None);
+        at(ID_ABOUT_NOTES, None);
+    }
+
+    let mut x2 = left;
+    for (id, label) in [
+        (ID_ABOUT_PRIVACY, "Privacy"),
+        (ID_ABOUT_GITHUB, "GitHub"),
+        (ID_ABOUT_SECURITY, "Security"),
+        (ID_ABOUT_NOTICES, "Notices"),
+    ] {
+        let w = fit(label);
+        at(id, Some(rect(x2, next_y, w, tall)));
+        x2 += w + gap;
+    }
+}
+
+fn about_words() -> Vec<(String, String)> {
+    let ver = match version::build_commit() {
+        Some(commit) => format!("Version {} ({commit})", version::build_version()),
+        None => format!("Version {}", version::build_version()),
+    };
+    let mut rows = vec![("Keygate".into(), format!("{ver} \u{b7} MIT License \u{b7} Universal Software"))];
+    if let Some(u) = state(|s| s.update.clone()) {
+        let detail = if let Some(status) = u.status {
+            if u.available.is_some() {
+                format!("{status} Installing locks the vault and ends current approvals. Unsigned builds show 'Unknown publisher' in UAC.")
+            } else {
+                status
+            }
+        } else if !version::is_official_build() {
+            "Development build (automatic update checks are disabled).".into()
+        } else if u.prefs.auto_check {
+            "Automatic daily update checks via GitHub Releases are on.".into()
+        } else {
+            "Automatic update checks are off.".into()
+        };
+        rows.push(("Updates".into(), detail));
+    }
+    rows
 }
 
 fn measure(dc: HDC, view: &View, shape: &Shape, theme: &Theme, dpi: i32, width: i32) -> (Vec<Item>, i32) {
@@ -919,6 +1101,7 @@ fn listed(shape: &Shape, view: &View) -> String {
             (Some(row), notes) => lines(std::iter::once(row).chain(notes).collect(), ""),
             (None, _) => "No phone is paired".into(),
         },
+        Page::About => lines(about_words(), ""),
     }
 }
 
@@ -970,6 +1153,14 @@ pub fn update() {
     if let Some(button) = find(view.window, ID_END_WINDOWS) {
         enable(button, state(|s| !s.rows.is_empty()) == Some(true));
     }
+    let update_busy = state(|s| s.update.checking || s.update.downloading).unwrap_or(false);
+    let has_waiting = waiting(|w| !w.rows().is_empty()).unwrap_or(false);
+    if let Some(button) = find(view.window, ID_ABOUT_CHECK) {
+        enable(button, !update_busy);
+    }
+    if let Some(button) = find(view.window, ID_ABOUT_INSTALL) {
+        enable(button, !update_busy && !blocked && !busy && !has_waiting);
+    }
     keys::update(&view, &shape.keys, now);
     let said = listed(&shape, &view);
     set_text(view.list, &said);
@@ -1020,6 +1211,28 @@ fn command(id: usize, from: HWND) {
         ID_NEW_KEY => form::open(Open::New),
         ID_IMPORT_KEY => form::open(Open::Import),
         ID_PAIR_PHONE => form::pair_phone(),
+        ID_LOCKED_ABOUT => {
+            waiting(|w| w.main.select(Page::About, now()));
+            layout();
+            update();
+        }
+        ID_ABOUT_BACK => {
+            waiting(|w| w.main.select(Page::Locked, now()));
+            layout();
+            update();
+        }
+        ID_ABOUT_CHECK => super::ui::start_update_check(true),
+        ID_ABOUT_INSTALL => super::ui::start_update_download(),
+        ID_ABOUT_NOTES => {
+            if let Some(url) = state(|s| s.update.available.as_ref().map(|m| m.release_url.clone())).flatten() {
+                super::update::spawn_open_url(&url);
+            }
+        }
+        ID_ABOUT_AUTO => super::ui::toggle_auto_check(),
+        ID_ABOUT_PRIVACY => super::update::spawn_open_url(super::update::PRIVACY_URL),
+        ID_ABOUT_GITHUB => super::update::spawn_open_url(super::update::repo_url()),
+        ID_ABOUT_SECURITY => super::update::spawn_open_url(super::update::SECURITY_URL),
+        ID_ABOUT_NOTICES => super::update::spawn_open_notices(),
         ID_ROWS..ID_KEYS => {
             // A button that is gone stands for nothing; a command without one, as a test sends it, for that position.
             let buttons = view().map(|v| v.buttons).unwrap_or_default();

@@ -11,6 +11,7 @@ mod push;
 mod serve;
 mod state;
 mod tailscale;
+pub mod update;
 
 use std::io::{Read, Write};
 use std::net::{Ipv4Addr, TcpListener};

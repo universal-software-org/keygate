@@ -307,6 +307,18 @@ class ModelTest {
     }
 
     @Test
+    fun tappingANotificationFromAboutOpensTheWaitingRequest() {
+        val w = World()
+        w.model.openAbout()
+        assertTrue(w.screen is Screen.About)
+        val req = request()
+        w.pc.next = snapshot(req)
+        w.model.openWaiting()
+        w.model.refresh()
+        assertTrue("should open the waiting request from About", w.screen is Screen.Approval)
+    }
+
+    @Test
     fun removingNeedsASecondTapAndDeletesEverything() {
         val w = World()
         w.model.askRemove()

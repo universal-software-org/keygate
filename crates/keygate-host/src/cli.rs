@@ -35,8 +35,20 @@ pub enum Command {
         changes: Changes,
     },
     SelftestHello,
+    Version,
+    CheckUpdate,
+    Update,
     /// The system's file dialog, in a process of its own, for the import form.
     PickKeyFile,
+    /// Opens an allowlisted Keygate HTTPS URL in the browser, in a process of its own.
+    OpenUrl(String),
+    /// Opens the bundled THIRD-PARTY-NOTICES.txt (or GitHub fallback), in a process of its own.
+    OpenNotices,
+    /// Verifies a staged installer under a locked file handle and launches it via UAC, in a process of its own.
+    LaunchUpdate {
+        file: String,
+        sha256: String,
+    },
 }
 
 pub const USAGE: &str = "\
@@ -46,8 +58,28 @@ keygate list
 keygate policy KEY [--comment TEXT] [--time TIME] [--host NAME]... [--no-hosts] [--end-on-lock yes|no]
                                  KEY is a comment or a SHA256: fingerprint; TIME, for the approval
                                  button, is 15m, 1h (default), 4h, 8h or 20h
+keygate check-update             check whether a newer Keygate release is available
+keygate update                   download, verify, and install the latest Keygate release
+keygate --version | -V           print the Keygate version
 keygate selftest-hello           checks Windows Hello with a throwaway credential (you must be there)
 keygate pick-key-file            (internal) shows the open dialog and prints the chosen path";
+
+/// Only official Keygate GitHub URLs may be opened by `open-url`.
+pub const REPO_URL: &str = "https://github.com/universal-software-org/keygate";
+
+pub fn is_allowed_url(url: &str) -> bool {
+    if url == REPO_URL {
+        return true;
+    }
+    let Some(rest) = url.strip_prefix(REPO_URL) else {
+        return false;
+    };
+    rest.starts_with('/')
+        && !rest.contains("..")
+        && !rest.contains('%')
+        && !rest.contains('\\')
+        && !url.chars().any(|c| c.is_whitespace() || c.is_control())
+}
 
 pub fn parse(args: &[String]) -> Result<Command, String> {
     let mut args = args.iter().map(String::as_str);
@@ -112,12 +144,54 @@ pub fn parse(args: &[String]) -> Result<Command, String> {
             }
             Ok(Command::Policy { key, changes })
         }
-        Some(name @ ("list" | "selftest-hello" | "pick-key-file")) => match args.next() {
+        Some(
+            name @ (
+                "list"
+                | "selftest-hello"
+                | "pick-key-file"
+                | "--version"
+                | "-V"
+                | "check-update"
+                | "update"
+                | "open-notices"
+            ),
+        ) => match args.next() {
             Some(arg) => Err(unknown(arg)),
             None if name == "list" => Ok(Command::List),
             None if name == "selftest-hello" => Ok(Command::SelftestHello),
-            None => Ok(Command::PickKeyFile),
+            None if name == "pick-key-file" => Ok(Command::PickKeyFile),
+            None if name == "--version" || name == "-V" => Ok(Command::Version),
+            None if name == "check-update" => Ok(Command::CheckUpdate),
+            None if name == "update" => Ok(Command::Update),
+            None => Ok(Command::OpenNotices),
         },
+        Some("open-url") => {
+            let url = value("open-url", args.next())?;
+            if let Some(extra) = args.next() {
+                return Err(unknown(extra));
+            }
+            if !is_allowed_url(url) {
+                return Err("open-url only allows official Keygate GitHub URLs".into());
+            }
+            Ok(Command::OpenUrl(url.into()))
+        }
+        Some("launch-update") => {
+            let mut file = None;
+            let mut sha256 = None;
+            while let Some(arg) = args.next() {
+                match arg {
+                    "--file" => file = Some(value(arg, args.next())?.to_owned()),
+                    "--sha256" => sha256 = Some(value(arg, args.next())?.to_ascii_lowercase()),
+                    _ => return Err(unknown(arg)),
+                }
+            }
+            let file = file.ok_or("launch-update needs --file")?;
+            let sha256 = sha256.ok_or("launch-update needs --sha256")?;
+            if sha256.len() != 64 || !sha256.bytes().all(|b| b.is_ascii_hexdigit()) {
+                return Err("--sha256 must be 64 hex characters".into());
+            }
+            Ok(Command::LaunchUpdate { file, sha256 })
+        }
         Some(other) => Err(unknown(other)),
         None => Err("no command".into()),
     }

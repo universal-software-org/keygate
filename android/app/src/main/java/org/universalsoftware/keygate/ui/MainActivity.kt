@@ -6,6 +6,7 @@ import android.app.NotificationManager
 import android.content.Intent
 import android.content.pm.PackageManager
 import android.content.res.Configuration
+import android.net.Uri
 import android.os.Bundle
 import android.os.Handler
 import android.os.Looper
@@ -114,7 +115,12 @@ class MainActivity : Activity(), Actions {
         stopScanner()
         val body = Column(this)
         val foot = Column(this)
-        val (bar, time) = bar(this, (screen as? Screen.Approval)?.let(Screens::countdownText))
+        val showAbout = screen is Screen.Welcome || screen is Screen.Home
+        val (bar, time) = bar(
+            this,
+            (screen as? Screen.Approval)?.let(Screens::countdownText),
+            if (showAbout) ::openAbout else null,
+        )
         when (screen) {
             is Screen.Welcome -> Screens.welcome(body, foot, screen, this)
             is Screen.Scan -> {
@@ -129,6 +135,7 @@ class MainActivity : Activity(), Actions {
             }
             is Screen.Keys -> take = Screens.keys(body, foot, screen, this)
             is Screen.Remove -> Screens.remove(body, foot, screen, this)
+            is Screen.About -> Screens.about(body, foot, BuildConfig.VERSION_NAME, this)
         }
         val next = Page(this, bar, body, foot, model::shown, model::listSeen)
         next.setOnApplyWindowInsetsListener { view, insets ->
@@ -246,6 +253,10 @@ class MainActivity : Activity(), Actions {
     override fun takeList() = model.takeList(finger)
     override fun askRemove() = model.askRemove()
     override fun remove() = model.remove()
+    override fun openAbout() = model.openAbout()
+    override fun openUrl(url: String) {
+        runCatching { startActivity(Intent(Intent.ACTION_VIEW, Uri.parse(url))) }
+    }
 
     companion object {
         const val OPEN = "open"
