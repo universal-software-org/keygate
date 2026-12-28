@@ -56,16 +56,16 @@ jobs:
           RUSTFLAGS: --remap-path-prefix=${{ runner.workspace }}=/keygate --remap-path-prefix=/home/runner/.cargo=/cargo
         run: |
           cargo build --release --locked --target x86_64-pc-windows-gnu -p keygate-win -p keygate-bridge --bins
-          mkdir -p release-assets
+          mkdir -p dist-win release-assets
           cp THIRD-PARTY-NOTICES.txt release-assets/
-          cp target/x86_64-pc-windows-gnu/release/keygate.exe release-assets/
-          cp target/x86_64-pc-windows-gnu/release/keygate-agent.exe release-assets/
-          cp target/x86_64-pc-windows-gnu/release/keygate-bridge.exe release-assets/
+          cp target/x86_64-pc-windows-gnu/release/keygate.exe dist-win/
+          cp target/x86_64-pc-windows-gnu/release/keygate-agent.exe dist-win/
+          cp target/x86_64-pc-windows-gnu/release/keygate-bridge.exe dist-win/
 
       - name: Build Windows installer (keygate-setup.exe)
         run: |
           makensis -DVERSION="${{ steps.version.outputs.name }}" \
-            -DSRCDIR="$PWD/release-assets" \
+            -DSRCDIR="$PWD/dist-win" \
             -DOUTFILE="$PWD/release-assets/keygate-setup.exe" \
             scripts/installer.nsi
 
@@ -83,7 +83,7 @@ jobs:
 
       - name: Verify no runner paths or test markers in native binaries
         run: |
-          for f in release-assets/keygate.exe release-assets/keygate-agent.exe release-assets/keygate-bridge.exe release-assets/keygate-ssh dist-linux/keygate-linux dist-linux/keygate-bridge; do
+          for f in dist-win/keygate.exe dist-win/keygate-agent.exe dist-win/keygate-bridge.exe release-assets/keygate-ssh dist-linux/keygate-linux dist-linux/keygate-bridge; do
             if { strings "$f"; strings -e l "$f"; } | grep -iF -e "/home/runner" -e "KEYGATE_TEST"; then
               echo "ERROR: $f contains forbidden strings" >&2
               exit 1
