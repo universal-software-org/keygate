@@ -15,9 +15,8 @@ use windows::Win32::Security::Cryptography::{
     CRYPT_INTEGER_BLOB, CRYPTPROTECT_UI_FORBIDDEN, CryptProtectData, CryptUnprotectData,
 };
 use windows::Win32::Security::{
-    ACL, DACL_SECURITY_INFORMATION, GetSecurityDescriptorDacl, GetTokenInformation, PSECURITY_DESCRIPTOR,
-    SetKernelObjectSecurity, SetTokenInformation, TOKEN_ADJUST_DEFAULT, TOKEN_DEFAULT_DACL, TOKEN_QUERY, TOKEN_USER,
-    TokenDefaultDacl, TokenUser,
+    DACL_SECURITY_INFORMATION, GetTokenInformation, PSECURITY_DESCRIPTOR, SetKernelObjectSecurity, TOKEN_QUERY,
+    TOKEN_USER, TokenUser,
 };
 use windows::Win32::System::Diagnostics::Debug::{SEM_FAILCRITICALERRORS, SEM_NOGPFAULTERRORBOX, SetErrorMode};
 use windows::Win32::System::Diagnostics::ToolHelp::{
@@ -31,7 +30,7 @@ use windows::Win32::System::Threading::{
     PROCESS_MITIGATION_POLICY, ProcessDynamicCodePolicy, ProcessExtensionPointDisablePolicy, ProcessImageLoadPolicy,
     SetProcessMitigationPolicy, THREAD_ACCESS_RIGHTS, TerminateProcess,
 };
-use windows::core::{BOOL, PCWSTR, PWSTR};
+use windows::core::{PCWSTR, PWSTR};
 use zeroize::{Zeroize, Zeroizing};
 
 /// Terminate, query limited information and wait on the process / threads.
@@ -102,23 +101,6 @@ fn restrict_access() -> windows::core::Result<()> {
     const WRITE_DAC: THREAD_ACCESS_RIGHTS = THREAD_ACCESS_RIGHTS(0x0004_0000);
     // SAFETY: pseudo handle has full access; `thread_sd` is freed before returning.
     let thread_res = unsafe {
-        let mut present = BOOL(0);
-        let mut defaulted = BOOL(0);
-        let mut dacl: *mut ACL = std::ptr::null_mut();
-        let got = GetSecurityDescriptorDacl(thread_sd, &mut present, &mut dacl, &mut defaulted);
-        let tok = got.and_then(|()| {
-            let mut token = HANDLE::default();
-            OpenProcessToken(GetCurrentProcess(), TOKEN_ADJUST_DEFAULT, &mut token)?;
-            let default = TOKEN_DEFAULT_DACL { DefaultDacl: dacl };
-            let set = SetTokenInformation(
-                token,
-                TokenDefaultDacl,
-                (&raw const default).cast(),
-                size_of::<TOKEN_DEFAULT_DACL>() as u32,
-            );
-            let _ = CloseHandle(token);
-            set
-        });
         let main = SetKernelObjectSecurity(GetCurrentThread(), DACL_SECURITY_INFORMATION, thread_sd);
         if let Ok(snapshot) = CreateToolhelp32Snapshot(TH32CS_SNAPTHREAD, 0) {
             let (pid, me) = (GetCurrentProcessId(), GetCurrentThreadId());
@@ -139,7 +121,7 @@ fn restrict_access() -> windows::core::Result<()> {
             let _ = CloseHandle(snapshot);
         }
         LocalFree(Some(HLOCAL(thread_sd.0)));
-        tok.and(main)
+        main
     };
     thread_res
 }

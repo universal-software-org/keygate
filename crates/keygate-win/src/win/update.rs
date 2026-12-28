@@ -2,8 +2,10 @@
 //! `keygate-agent.exe` itself has zero network code and never calls `ShellExecuteExW` directly; instead it spawns
 //! `keygate-bridge.exe` for HTTPS fetches and a short-lived copy of itself (before hardening) for shell actions.
 
-use std::fs::OpenOptions;
+use std::fs::{File, OpenOptions};
+use std::io::Read;
 use std::os::windows::fs::OpenOptionsExt;
+use std::os::windows::io::{FromRawHandle, OwnedHandle};
 use std::os::windows::process::CommandExt;
 use std::path::{Path, PathBuf};
 use std::process::{Command, ExitCode, Stdio};
@@ -11,8 +13,10 @@ use std::process::{Command, ExitCode, Stdio};
 use keygate_win::cli::{REPO_URL, is_allowed_url};
 use keygate_win::update::{Manifest, UpdateDecision, WINDOWS_INSTALLER, decide_update, verify_manifest, verify_reader_sha256};
 use keygate_win::version::{self, Channel};
-use windows::Win32::Foundation::CloseHandle;
+use windows::Win32::Foundation::{CloseHandle, HANDLE};
+use windows::Win32::Security::SECURITY_ATTRIBUTES;
 use windows::Win32::Storage::FileSystem::FILE_SHARE_READ;
+use windows::Win32::System::Pipes::CreatePipe;
 use windows::Win32::System::Threading::{CREATE_NO_WINDOW, WaitForSingleObject};
 use windows::Win32::UI::Shell::{
     SEE_MASK_NOASYNC, SEE_MASK_NOCLOSEPROCESS, SHELLEXECUTEINFOW, ShellExecuteExW, ShellExecuteW,
@@ -20,7 +24,7 @@ use windows::Win32::UI::Shell::{
 use windows::Win32::UI::WindowsAndMessaging::SW_SHOWNORMAL;
 use windows::core::{PCWSTR, w};
 
-use super::sys::wide;
+use super::sys::{Descriptor, user_sid, wide};
 
 pub const PRIVACY_URL: &str = "https://github.com/universal-software-org/keygate/blob/main/PRIVACY.md";
 pub const SECURITY_URL: &str = "https://github.com/universal-software-org/keygate/blob/main/SECURITY.md";
@@ -150,21 +154,60 @@ fn bridge_path() -> Result<PathBuf, String> {
     Ok(path)
 }
 
+/// Creates a private anonymous pipe with an explicit user-only DACL so `CreatePipe` succeeds even after
+/// `harden::apply()` restricts `TokenDefaultDacl` to thread-only access rights.
+fn win_pipe() -> Result<(File, OwnedHandle), String> {
+    let sid = user_sid().map_err(|e| format!("could not read user SID: {e}"))?;
+    let sd = Descriptor::new(&format!("D:P(A;;GA;;;{sid})(A;;GA;;;SY)"))
+        .map_err(|e| format!("could not build pipe security descriptor: {e}"))?;
+    let attrs = SECURITY_ATTRIBUTES {
+        nLength: size_of::<SECURITY_ATTRIBUTES>() as u32,
+        lpSecurityDescriptor: sd.0.0,
+        bInheritHandle: false.into(),
+    };
+    let (mut r, mut w) = (HANDLE::default(), HANDLE::default());
+    // SAFETY: `attrs` points to a valid security descriptor that lives through `CreatePipe`; we immediately
+    // take ownership of both returned handles.
+    unsafe {
+        CreatePipe(&mut r, &mut w, Some(&attrs), 0).map_err(|e| format!("could not create pipe: {e}"))?;
+        Ok((File::from_raw_handle(r.0), OwnedHandle::from_raw_handle(w.0)))
+    }
+}
+
+/// Runs `bridge` with `args`, capturing stdout and stderr via `CreatePipe`.
+fn run_bridge_capture(bridge: &Path, args: &[&str]) -> Result<(bool, Vec<u8>, Vec<u8>), String> {
+    let (mut out_r, out_w) = win_pipe()?;
+    let (mut err_r, err_w) = win_pipe()?;
+    let mut child = Command::new(bridge)
+        .args(args)
+        .creation_flags(CREATE_NO_WINDOW.0)
+        .stdin(Stdio::null())
+        .stdout(Stdio::from(out_w))
+        .stderr(Stdio::from(err_w))
+        .spawn()
+        .map_err(|e| format!("could not run keygate-bridge.exe: {e}"))?;
+    let err_thread = std::thread::spawn(move || {
+        let mut buf = Vec::new();
+        let _ = err_r.read_to_end(&mut buf);
+        buf
+    });
+    let mut stdout = Vec::new();
+    let _ = out_r.read_to_end(&mut stdout);
+    let stderr = err_thread.join().unwrap_or_default();
+    let status = child.wait().map_err(|e| format!("could not wait for keygate-bridge.exe: {e}"))?;
+    Ok((status.success(), stdout, stderr))
+}
+
 /// Asks `keygate-bridge.exe` for the signed `update.txt` manifest, verifies its Ed25519 signature locally,
 /// and compares versions.
 pub fn check_update(channel: Channel) -> Result<UpdateDecision, String> {
     let bridge = bridge_path()?;
-    let output = Command::new(bridge)
-        .args(["fetch-manifest", "--channel", channel.as_str()])
-        .creation_flags(CREATE_NO_WINDOW.0)
-        .stdin(Stdio::null())
-        .output()
-        .map_err(|e| format!("could not run keygate-bridge.exe: {e}"))?;
-    if !output.status.success() {
-        let err = String::from_utf8_lossy(&output.stderr).trim().to_owned();
+    let (ok, stdout, stderr) = run_bridge_capture(&bridge, &["fetch-manifest", "--channel", channel.as_str()])?;
+    if !ok {
+        let err = String::from_utf8_lossy(&stderr).trim().to_owned();
         return Err(if err.is_empty() { "could not fetch update manifest".into() } else { err });
     }
-    let raw = String::from_utf8(output.stdout).map_err(|_| "update manifest was not valid UTF-8")?;
+    let raw = String::from_utf8(stdout).map_err(|_| "update manifest was not valid UTF-8")?;
     let manifest = verify_manifest(&raw, channel)?;
     Ok(decide_update(version::current(), &manifest, channel))
 }
@@ -180,30 +223,31 @@ pub fn download_update(data_dir: &Path, manifest: &Manifest) -> Result<PathBuf, 
     std::fs::create_dir_all(&stage_dir).map_err(|e| format!("could not create updates folder: {e}"))?;
     let out = stage_dir.join(WINDOWS_INSTALLER);
 
-    let output = Command::new(bridge)
-        .args([
+    let ver_str = manifest.version.to_string();
+    let out_str = out.to_string_lossy().into_owned();
+    let size_str = manifest.size.to_string();
+    let (ok, _stdout, stderr) = run_bridge_capture(
+        &bridge,
+        &[
             "download-installer",
             "--channel",
             manifest.channel.as_str(),
             "--version",
-            &manifest.version.to_string(),
+            &ver_str,
             "--out",
-            &out.to_string_lossy(),
+            &out_str,
             "--sha256",
             &manifest.sha256,
             "--size",
-            &manifest.size.to_string(),
-        ])
-        .creation_flags(CREATE_NO_WINDOW.0)
-        .stdin(Stdio::null())
-        .output()
-        .map_err(|e| {
-            let _ = std::fs::remove_dir_all(&stage_dir);
-            format!("could not run keygate-bridge.exe: {e}")
-        })?;
-    if !output.status.success() {
+            &size_str,
+        ],
+    )
+    .inspect_err(|_| {
         let _ = std::fs::remove_dir_all(&stage_dir);
-        let err = String::from_utf8_lossy(&output.stderr).trim().to_owned();
+    })?;
+    if !ok {
+        let _ = std::fs::remove_dir_all(&stage_dir);
+        let err = String::from_utf8_lossy(&stderr).trim().to_owned();
         return Err(if err.is_empty() { "installer download failed".into() } else { err });
     }
     Ok(out)
