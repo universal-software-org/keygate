@@ -11,6 +11,20 @@ Keygate started as a focused alternative to running a full password manager (lik
 - **Per-session, server-pinned approvals:** Unlocking the vault never silently unlocks signing for every process. Approvals can be one-time or scoped to a single `(session, key, pinned server)` window, with no agent forwarding and a formally verified approval state machine.
 - **Local-first, no cloud vault required:** Keys stay encrypted on your machine under Windows Hello (TPM) or a FIDO2 key, with no account or cloud sync needed to sign.
 
+## Screenshots
+
+### Windows
+
+| Approval Prompt | Keys | About & Updates |
+|---|---|---|
+| <img src="docs/images/win-prompt.png" alt="Windows approval prompt" width="240" /> | <img src="docs/images/win-keys.png" alt="Windows Keys page" width="320" /> | <img src="docs/images/win-about.png" alt="Windows About page" width="320" /> |
+
+### Android
+
+| Pairing Welcome | About |
+|---|---|
+| <img src="docs/images/android-welcome.png" alt="Android welcome screen" width="240" /> | <img src="docs/images/android-about.png" alt="Android About screen" width="240" /> |
+
 ## What It Does
 
 - **Hardware-wrapped Ed25519 keys:** Each SSH key is encrypted with AES-256-GCM under a key derived from a deterministic hardware gesture — **Windows Hello (TPM)** on Windows, or a **FIDO2 `hmac-secret` security key** on Linux and macOS (experimental). Key policies (pinned server host keys, default window duration, screen-lock behavior) are authenticated as GCM associated data.
