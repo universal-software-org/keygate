@@ -29,9 +29,9 @@ jobs:
         with:
           targets: x86_64-pc-windows-gnu
       - uses: Swatinem/rust-cache@v2
-      - name: Run core, wire, ssh, bridge, and app tests
+      - name: Run core, wire, unix, ssh, bridge, and app tests
         run: |
-          cargo test --locked -p keygate-core -p keygate-wire -p keygate-ssh -p keygate-bridge -p keygate-app -- --skip the_rules_hold_after_every_step
+          cargo test --locked -p keygate-core -p keygate-wire -p keygate-unix -p keygate-ssh -p keygate-bridge -p keygate-app -- --skip the_rules_hold_after_every_step
           KEYGATE_CASES=200 cargo test --locked -p keygate-core --test rules
       - name: Run keygate-host tests
         run: cargo test --locked -p keygate-host --tests

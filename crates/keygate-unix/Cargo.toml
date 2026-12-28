@@ -1,0 +1,16 @@
+[package]
+name = "keygate-unix"
+version = "0.1.0"
+edition = "2024"
+license = "MIT"
+publish = false
+
+[dependencies]
+ed25519-dalek = { version = "2.2", default-features = false, features = ["std", "zeroize"] }
+getrandom = "0.3"
+keygate-core = { version = "0.1", path = "../keygate-core" }
+keygate-host = { version = "0.1", path = "../keygate-host" }
+zeroize = "1.8"
+
+[target.'cfg(unix)'.dependencies]
+libc = "0.2"

@@ -4,6 +4,8 @@
 
 #[cfg(windows)]
 mod win;
+#[cfg(unix)]
+mod unix;
 
 #[cfg(windows)]
 fn main() {
@@ -21,8 +23,24 @@ fn main() {
     keygate_bridge::run(config, std::io::stdin().lock(), std::io::stdout());
 }
 
+#[cfg(unix)]
+fn main() {
+    use std::sync::Arc;
+
+    use keygate_bridge::{Config, Endpoints, Limits, Network};
+
+    unix::harden();
+    #[allow(unused_mut)]
+    let (mut port, mut network, mut endpoints): (u16, Box<dyn Network>, Endpoints) =
+        (keygate_wire::PORT, Box::new(unix::Tailscale), Endpoints::google());
+    #[cfg(feature = "test-net")]
+    test::redirect(&mut port, &mut network, &mut endpoints);
+    let config = Config { port, network, endpoints, protect: Arc::new(unix::FileProtect), limits: Limits::default() };
+    keygate_bridge::run(config, std::io::stdin().lock(), std::io::stdout());
+}
+
 /// For tests only: another port, a given address instead of Tailscale's and a local stand-in for Google.
-#[cfg(all(windows, feature = "test-net"))]
+#[cfg(all(any(windows, unix), feature = "test-net"))]
 mod test {
     use std::net::Ipv4Addr;
 
@@ -48,7 +66,7 @@ mod test {
     }
 }
 
-#[cfg(not(windows))]
+#[cfg(not(any(windows, unix)))]
 fn main() {
-    eprintln!("keygate-bridge runs on Windows; build it with --target x86_64-pc-windows-gnu");
+    eprintln!("keygate-bridge is supported on Windows, Linux, and macOS");
 }
