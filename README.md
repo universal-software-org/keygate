@@ -82,6 +82,7 @@ bash android/build.sh --google-services /path/to/google-services.json
    - Open Obtainium → **Add App** → enter `https://github.com/universal-software-org/keygate` → **Add** → **Install**.
    - Obtainium tracks GitHub Releases and installs `keygate.apk` updates in place (no re-pairing needed).
    - *(Or download `keygate.apk` directly from Releases and install with `adb install -r keygate.apk`.)*
+   - Official APK signing certificate SHA-256: `3002764d49f9e2c181b0a88fa0232100d36ee4414d4c233ca76e38a434c54007`
 3. In Keygate on the PC, unlock the vault, click **Pair a phone**, scan the QR code in the app, and compare the 12-character code before confirming.
 
 ### Linux
@@ -146,4 +147,4 @@ Keygate is designed to stop unauthorized SSH logins by other processes, forwarde
 
 ## License
 
-MIT — see [LICENSE](LICENSE).
+MIT — see [LICENSE](LICENSE) and [THIRD-PARTY-NOTICES.txt](THIRD-PARTY-NOTICES.txt).

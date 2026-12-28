@@ -59,6 +59,7 @@ jobs:
         run: |
           cargo build --release --locked --target x86_64-pc-windows-gnu -p keygate-win -p keygate-bridge --bins
           mkdir -p release-assets
+          cp THIRD-PARTY-NOTICES.txt release-assets/
           cp target/x86_64-pc-windows-gnu/release/keygate.exe release-assets/
           cp target/x86_64-pc-windows-gnu/release/keygate-agent.exe release-assets/
           cp target/x86_64-pc-windows-gnu/release/keygate-bridge.exe release-assets/
