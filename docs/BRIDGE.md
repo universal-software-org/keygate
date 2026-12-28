@@ -204,10 +204,18 @@ phone fetches over the tailnet and shows only what it has checked. Its time to l
 The last two make a notification go. They are of normal priority because Android holds back an app whose urgent messages
 show nothing, so an idle phone may get them only when it is next awake. A message of less than a second is not sent.
 
-To set it up, put the service account file of the user's Firebase project (with the FCM HTTP v1 API enabled) in keygate's
-folder as **`push-service-account.json`**. keygate's window says "Notifications not set up" while the file or the phone's
-token is missing; everything else works without them. The bridge talks to `oauth2.googleapis.com` and `fcm.googleapis.com`
-only, over TLS checked by Windows.
+By default, the bridge sends wake-up pings to the stateless Keygate Push Relay (`https://push.keygate.universalsoftware.org/v1/wake`),
+which forwards only `{"keygate":"waiting"}` to FCM (or APNs on iOS when enabled) with zero SSH metadata. Two optional
+files in keygate's folder override the default route (both fail closed if present and unreadable or malformed):
+
+1. **`push-service-account.json`**: a service account for the user's own Firebase project (FCM HTTP v1 API). When present,
+   the bridge talks directly to `oauth2.googleapis.com` and `fcm.googleapis.com` and never uses the relay.
+2. **`push-relay.txt`**: either `off` (disables push completely) or a custom `https://` relay URL (no credentials, query,
+   or fragment).
+
+All push requests use TLS verified by the OS trust store with redirects disabled. keygate's window says "Notifications not
+set up" while push is disabled, the phone's token is missing, or the push route rejected the token as belonging to another
+app/project; everything else works without push.
 
 ## Files in keygate's folder
 
@@ -215,7 +223,8 @@ only, over TLS checked by Windows.
 |---|---|---|
 | `bridge-cert` | The TLS certificate and its private key | DPAPI, this user. Made per pairing, deleted with the phone |
 | `push-token` | Pairing id and FCM token | DPAPI, this user. Deleted with the phone or when FCM says it is gone |
-| `push-service-account.json` | Google's credential, put there by the user | None. It only allows pushes to the app |
+| `push-service-account.json` | Optional Google credential for direct self-hosted FCM | None. Overrides the default relay (fails closed if invalid) |
+| `push-relay.txt` | Optional custom `https://` relay URL or `off` | None. Overrides the default relay when `push-service-account.json` is absent |
 
 The QR code's secret is never written or logged.
 

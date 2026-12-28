@@ -11,6 +11,14 @@ android/app/build/
 android/out/
 android/local.properties
 google-services.json
+push-service-account.json
+push-relay.txt
 *.keystore
 *.jks
 *.p12
+*.p8
+
+# Cloudflare Worker relay
+.dev.vars
+.wrangler/
+relay/node_modules/

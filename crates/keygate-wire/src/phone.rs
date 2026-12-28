@@ -93,7 +93,28 @@ pub enum ClientMessage {
     },
     PushToken {
         token: String,
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        kind: Option<PushKind>,
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        env: Option<PushEnv>,
     },
+}
+
+/// Which push service a phone's token belongs to. Omitted on the wire for legacy FCM clients.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum PushKind {
+    #[default]
+    Fcm,
+    Apns,
+}
+
+/// Which APNs environment an iOS device token belongs to.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum PushEnv {
+    Production,
+    Sandbox,
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]

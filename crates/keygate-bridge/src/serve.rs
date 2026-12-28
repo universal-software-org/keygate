@@ -310,7 +310,7 @@ fn serve_phone(shared: &Shared, tls: &mut Tls, pairing: &[u8; 16]) {
                 ServerMessage::Result { outcome }
             }
             ClientMessage::Deny { id } => ServerMessage::Result { outcome: shared.answer(&id, |id| FromBridge::Deny { id }) },
-            ClientMessage::PushToken { token } => match shared.register(&token) {
+            ClientMessage::PushToken { token, kind, env } => match shared.register(&token, kind, env) {
                 true => ServerMessage::Ok {},
                 false => ServerMessage::Error { error: ErrorCode::Bad },
             },

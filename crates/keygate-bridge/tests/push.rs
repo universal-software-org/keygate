@@ -52,7 +52,7 @@ fn rig(name: &str, account: bool) -> Rig {
 }
 
 fn register(rig: &Rig) {
-    let answer = rig.phone.ask(ClientMessage::PushToken { token: TOKEN.into() });
+    let answer = rig.phone.ask(ClientMessage::PushToken { token: TOKEN.into(), kind: None, env: None });
     assert_eq!(answer, Some(ServerMessage::Ok {}));
 }
 
@@ -122,15 +122,113 @@ fn without_the_file_or_a_token_nothing_is_sent_and_keygate_is_told() {
     register(&without_token);
     without_token.bridge.wait_push(true);
 
-    let mut without_file = rig("no-file", false);
-    without_file.bridge.wait_push(false);
-    register(&without_file);
-    without_file.bridge.send(ask(1, 42_000));
-    assert_eq!(without_file.server.wait_sends(0).len(), 0);
-    assert!(without_file.phone.requests().len() == 1, "the rest works");
-    // The file may come later.
-    service_account(&without_file.bridge.dir);
-    without_file.bridge.wait_push(true);
+    let mut disabled = rig("relay-off", false);
+    std::fs::write(disabled.bridge.dir.join("push-relay.txt"), "off\n").unwrap();
+    disabled.bridge.wait_push(false);
+    register(&disabled);
+    disabled.bridge.send(ask(1, 42_000));
+    assert_eq!(disabled.server.wait_sends(0).len(), 0);
+    assert!(disabled.phone.requests().len() == 1, "the rest works");
+    // Adding a service account overrides push-relay.txt.
+    service_account(&disabled.bridge.dir);
+    disabled.bridge.wait_push(true);
+}
+
+#[test]
+fn without_a_service_account_pushes_go_to_the_default_relay() {
+    let mut rig = rig("default-relay", false);
+    rig.bridge.wait_push(false);
+    register(&rig);
+    rig.bridge.wait_push(true);
+    rig.server.then(204, "");
+    rig.bridge.send(ask(1, 42_000));
+    let sends = rig.server.wait_sends(1);
+    assert_eq!(sends.len(), 1);
+    assert_eq!(sends[0].path, "/v1/wake");
+    assert_eq!(sends[0].authorization, "");
+    let body: serde_json::Value = serde_json::from_str(&sends[0].body).unwrap();
+    assert_eq!(body["kind"], "fcm");
+    assert_eq!(body["token"], TOKEN);
+    assert_eq!(body["quiet"], false);
+    assert!(matches!(body["ttl"].as_u64(), Some(40..=42)));
+}
+
+#[test]
+fn malformed_override_files_fail_closed_and_never_fall_back_to_relay() {
+    let mut bad_account = rig("bad-account", false);
+    std::fs::write(bad_account.bridge.dir.join("push-service-account.json"), "{not valid json").unwrap();
+    register(&bad_account);
+    bad_account.bridge.wait_push(false);
+    bad_account.bridge.send(ask(1, 42_000));
+    assert_eq!(bad_account.server.wait_sends(0).len(), 0);
+
+    let mut bad_relay = rig("bad-relay", false);
+    std::fs::write(bad_relay.bridge.dir.join("push-relay.txt"), "https://user:pass@relay.example/v1/wake\n").unwrap();
+    register(&bad_relay);
+    bad_relay.bridge.wait_push(false);
+    bad_relay.bridge.send(ask(1, 42_000));
+    assert_eq!(bad_relay.server.wait_sends(0).len(), 0);
+}
+
+#[test]
+fn relay_unregistered_forgets_only_with_expected_body_and_wrong_app_marks_not_ready() {
+    let mut rig = rig("relay-errors", false);
+    register(&rig);
+    rig.bridge.wait_push(true);
+
+    // Bare 410 without expected JSON body must NOT forget the token.
+    rig.server.then(410, "{}");
+    rig.bridge.send(ask(1, 42_000));
+    rig.server.wait_sends(1);
+    assert!(rig.bridge.dir.join("push-token").exists());
+
+    // 410 with {"error":"unregistered"} forgets the token.
+    rig.server.then(410, r#"{"error":"unregistered"}"#);
+    rig.bridge.send(ask(2, 42_000));
+    rig.bridge.wait_push(false);
+    assert!(!rig.bridge.dir.join("push-token").exists());
+
+    // 422 with {"error":"wrong_app"} keeps push not ready until token changes.
+    register(&rig);
+    rig.bridge.wait_push(true);
+    rig.server.then(422, r#"{"error":"wrong_app"}"#);
+    rig.bridge.send(ask(3, 42_000));
+    rig.bridge.wait_push(false);
+
+    // Re-registering a fresh token clears the rejected flag.
+    let answer = rig.phone.ask(ClientMessage::PushToken { token: "fresh-token".into(), kind: None, env: None });
+    assert_eq!(answer, Some(ServerMessage::Ok {}));
+    rig.bridge.wait_push(true);
+}
+
+#[test]
+fn apns_tokens_round_trip_to_the_relay_with_kind_and_env() {
+    let mut rig = rig("apns-relay", false);
+    let hex_tok = "ab".repeat(32);
+    // Missing env or non-hex token is rejected.
+    assert_eq!(
+        rig.phone.ask(ClientMessage::PushToken { token: hex_tok.clone(), kind: Some(PushKind::Apns), env: None }),
+        Some(ServerMessage::Error { error: ErrorCode::Bad })
+    );
+    assert_eq!(
+        rig.phone.ask(ClientMessage::PushToken { token: "not-hex".into(), kind: Some(PushKind::Apns), env: Some(PushEnv::Production) }),
+        Some(ServerMessage::Error { error: ErrorCode::Bad })
+    );
+
+    assert_eq!(
+        rig.phone.ask(ClientMessage::PushToken { token: hex_tok.clone(), kind: Some(PushKind::Apns), env: Some(PushEnv::Sandbox) }),
+        Some(ServerMessage::Ok {})
+    );
+    rig.bridge.wait_push(true);
+    rig.server.then(204, "");
+    rig.bridge.send(ask(1, 42_000));
+    let sends = rig.server.wait_sends(1);
+    assert_eq!(sends.len(), 1);
+    assert_eq!(sends[0].path, "/v1/wake");
+    let body: serde_json::Value = serde_json::from_str(&sends[0].body).unwrap();
+    assert_eq!(body["kind"], "apns");
+    assert_eq!(body["env"], "sandbox");
+    assert_eq!(body["token"], hex_tok);
 }
 
 #[test]
@@ -205,7 +303,7 @@ fn a_token_registered_while_the_old_one_is_reported_gone_stays() {
     while rig.server.sends().is_empty() {
         thread::sleep(Duration::from_millis(5));
     }
-    let answer = rig.phone.ask(ClientMessage::PushToken { token: "newer".into() });
+    let answer = rig.phone.ask(ClientMessage::PushToken { token: "newer".into(), kind: None, env: None });
     assert_eq!(answer, Some(ServerMessage::Ok {}));
     thread::sleep(Duration::from_millis(500));
     rig.bridge.send(ask(2, 42_000));
@@ -229,7 +327,7 @@ fn a_redirect_is_not_followed() {
 fn a_token_that_cannot_be_one_is_not_taken() {
     let rig = rig("bad-token", true);
     for token in [String::new(), "a b".into(), "a\r\nX: b".into(), "ü".into(), "a".repeat(4097)] {
-        let answer = rig.phone.ask(ClientMessage::PushToken { token });
+        let answer = rig.phone.ask(ClientMessage::PushToken { token, kind: None, env: None });
         assert_eq!(answer, Some(ServerMessage::Error { error: ErrorCode::Bad }));
     }
     assert!(!rig.bridge.dir.join("push-token").exists());

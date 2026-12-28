@@ -89,7 +89,7 @@ pub fn run(config: Config, mut input: impl Read, output: impl Write + Send + 'st
     let shared = Arc::new(state::Shared::new(dir.into(), config.protect, config.limits, Box::new(output), push));
     // Known before anything asks for it.
     shared.state().port = listener.as_ref().and_then(|l| l.local_addr().ok()).map(|a| a.port());
-    let sender = push::Fcm::new(shared.dir.clone(), config.endpoints);
+    let sender = push::Fcm::new(shared.dir.clone(), config.endpoints.clone());
     std::thread::spawn({
         let shared = shared.clone();
         move || push::deliver(&shared, sender, jobs)
@@ -99,8 +99,8 @@ pub fn run(config: Config, mut input: impl Read, output: impl Write + Send + 'st
         move || serve::listen(&shared, listener, port)
     });
     let watch = std::thread::spawn({
-        let (shared, network) = (shared.clone(), config.network);
-        move || state::watch(&shared, network)
+        let (shared, network, endpoints) = (shared.clone(), config.network, config.endpoints);
+        move || state::watch(&shared, network, endpoints)
     });
     while let Some(message) = next() {
         shared.apply(message);

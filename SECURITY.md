@@ -6,7 +6,7 @@ Please **do not** open a public GitHub issue for security vulnerabilities.
 
 Report vulnerabilities privately via GitHub Security Advisories (**Security → Advisories → Report a vulnerability**) on this repository. Include:
 
-- Affected component (`keygate-core`, `keygate-win`, `keygate-bridge`, `keygate-ssh`, `keygate-app`, or Android)
+- Affected component (`keygate-core`, `keygate-win`, `keygate-bridge`, `keygate-ssh`, `keygate-app`, `relay`, or Android)
 - Clear reproduction steps or proof-of-concept trace
 - Expected vs. actual security boundary behavior
 

@@ -148,7 +148,7 @@ fn run(args: &[&str]) -> Result<(), String> {
             said(phone.deny(&waiting(&phone)?.id))
         }
         ["push-token", dir, token] => {
-            let reply = load(Path::new(dir))?.ask(ClientMessage::PushToken { token: (*token).into() });
+            let reply = load(Path::new(dir))?.ask(ClientMessage::PushToken { token: (*token).into(), kind: None, env: None });
             reply.map(|r| println!("{r:?}")).ok_or_else(|| "no answer".into())
         }
         _ => Err("usage: testphone push-server|pair|list|approve|forge|stretch|deny|push-token DIR [ARG]".into()),

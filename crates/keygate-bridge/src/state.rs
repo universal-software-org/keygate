@@ -83,6 +83,8 @@ pub struct State {
     pub identity: Option<Identity>,
     /// The phone's push token.
     pub token: Option<String>,
+    /// True when the push route rejected the current token (e.g. wrong Firebase project).
+    pub push_rejected: bool,
     /// The port the listener has.
     pub port: Option<u16>,
     /// `ip:port` as last told for the QR code, which the pairing code covers.
@@ -309,15 +311,16 @@ impl Shared {
     }
 
     /// The token the paired phone registered.
-    pub fn register(&self, token: &str) -> bool {
+    pub fn register(&self, token: &str, kind: Option<keygate_wire::phone::PushKind>, env: Option<keygate_wire::phone::PushEnv>) -> bool {
         let mut state = self.state();
         let Some(pairing) = state.phone.as_ref().map(|p| p.pairing) else { return false };
-        if !push::plausible_token(token) {
+        let Some(encoded) = push::encode_token(token, kind, env) else {
             return false;
-        }
-        let stored = [&pairing[..], token.as_bytes()].concat();
+        };
+        let stored = [&pairing[..], encoded.as_bytes()].concat();
         files::save(&self.dir, PUSH_TOKEN, self.protect.as_ref(), &stored);
-        state.token = Some(token.to_owned());
+        state.token = Some(encoded);
+        state.push_rejected = false;
         state.poked = true;
         drop(state);
         self.changed.notify_all();
@@ -329,7 +332,19 @@ impl Shared {
         let mut state = self.state();
         if state.token.as_deref() == Some(token) {
             state.token = None;
+            state.push_rejected = false;
             files::delete(&self.dir, PUSH_TOKEN);
+            state.poked = true;
+        }
+        drop(state);
+        self.changed.notify_all();
+    }
+
+    /// The push route rejected this token as belonging to another app/project.
+    pub fn reject_push(&self, token: &str) {
+        let mut state = self.state();
+        if state.token.as_deref() == Some(token) {
+            state.push_rejected = true;
             state.poked = true;
         }
         drop(state);
@@ -338,7 +353,7 @@ impl Shared {
 
     fn push(&self, state: &State, until: Instant, quiet: bool) {
         // Full: pushes are waiting already, and one says as much as many.
-        if state.token.is_some() {
+        if state.token.is_some() && !state.push_rejected {
             let _ = self.push.try_send(Job { until, quiet });
         }
     }
@@ -408,14 +423,19 @@ impl Shared {
 }
 
 /// Tells keygate what changes outside: whether pushes can be sent, and while pairing, how the phone can reach this PC.
-pub fn watch(shared: &Shared, mut network: Box<dyn Network>) {
-    let (mut ready, mut told) = (None, None);
+pub fn watch(shared: &Shared, mut network: Box<dyn Network>, endpoints: push::Endpoints) {
+    let (mut ready, mut told, mut last_route) = (None, None, None);
     while !shared.stopping() {
-        let (token, pairing, port, fingerprint) = {
-            let s = shared.state();
-            (s.token.is_some(), s.pairing.is_some(), s.port, s.identity.as_ref().map(|i| i.fingerprint))
+        let route = push::route_key(&shared.dir, &endpoints);
+        let (token, rejected, pairing, port, fingerprint) = {
+            let mut s = shared.state();
+            if last_route != route {
+                s.push_rejected = false;
+                last_route = route.clone();
+            }
+            (s.token.is_some(), s.push_rejected, s.pairing.is_some(), s.port, s.identity.as_ref().map(|i| i.fingerprint))
         };
-        let can = token && push::configured(&shared.dir);
+        let can = token && route.is_some() && !rejected;
         if ready.replace(can) != Some(can) {
             shared.tell(&FromBridge::Push { ready: can });
         }

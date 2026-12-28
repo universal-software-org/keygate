@@ -18,7 +18,8 @@ fn client() -> Vec<ClientMessage> {
         ClientMessage::List {},
         ClientMessage::Approve { id: vec![5; 16], choice: 3600, signature: vec![6; 72] },
         ClientMessage::Deny { id: vec![5; 16] },
-        ClientMessage::PushToken { token: "fcm:token".into() },
+        ClientMessage::PushToken { token: "fcm:token".into(), kind: None, env: None },
+        ClientMessage::PushToken { token: "a".repeat(64), kind: Some(PushKind::Apns), env: Some(PushEnv::Production) },
     ]
 }
 
@@ -96,7 +97,7 @@ fn every_truncation_unknown_version_field_or_type_is_refused() {
 
 #[test]
 fn a_message_over_its_limit_is_not_written() {
-    assert!(encode(&ClientMessage::PushToken { token: "x".repeat(MAX_CLIENT) }).is_err());
+    assert!(encode(&ClientMessage::PushToken { token: "x".repeat(MAX_CLIENT), kind: None, env: None }).is_err());
     assert!(encode(&ServerMessage::Hello { challenge: vec![0; MAX_SERVER] }).is_err());
 }
 

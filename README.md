@@ -54,7 +54,7 @@ bash android/build.sh
 bash android/build.sh --google-services /path/to/google-services.json
 ```
 
-> **Note on push notifications:** Public release APKs are built **without** `google-services.json` because FCM requires the phone app and `keygate-bridge.exe` (`push-service-account.json`) to share the same Firebase project. The app works without push by opening/refreshing manually; to enable wake-up pushes, build the APK with your own Firebase project.
+> **Note on push notifications:** Official Play Store (`.aab`) and GitHub Release / Obtainium (`.apk`) builds include Firebase config and wake up automatically via the stateless Keygate Push Relay (`https://push.keygate.universalsoftware.org/v1/wake`), which forwards only an opaque `{"keygate":"waiting"}` ping with zero SSH metadata. To self-host, drop your own `push-service-account.json` (direct to Google) or `push-relay.txt` (custom `https://` URL, or `off` to disable push) in Keygate's data directory. See [PRIVACY.md](PRIVACY.md) and [docs/PLAY_STORE.md](docs/PLAY_STORE.md).
 
 > **Note on unsigned Windows binaries:** Prebuilt Windows binaries are currently unsigned and may trigger Windows SmartScreen or Defender heuristics. Verify `SHA256SUMS.txt` or build from source.
 

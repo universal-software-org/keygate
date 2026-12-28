@@ -76,7 +76,7 @@ fn nothing_is_told_before_authentication() {
         ClientMessage::List {},
         ClientMessage::Deny { id: vec![1; 16] },
         ClientMessage::Approve { id: vec![1; 16], choice: 0, signature: vec![1; 70] },
-        ClientMessage::PushToken { token: "t".into() },
+        ClientMessage::PushToken { token: "t".into(), kind: None, env: None },
     ] {
         let mut session = phone.connect().unwrap();
         assert!(denied(session.ask(&message)), "{message:?}");

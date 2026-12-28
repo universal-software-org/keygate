@@ -56,7 +56,7 @@ impl Server {
     }
 
     pub fn sends(&self) -> Vec<Got> {
-        self.got().into_iter().filter(|g| g.path.ends_with("messages:send")).collect()
+        self.got().into_iter().filter(|g| g.path.ends_with("messages:send") || g.path.ends_with("/v1/wake")).collect()
     }
 
     /// Waits until `n` sends have arrived, and then a moment for one too many.

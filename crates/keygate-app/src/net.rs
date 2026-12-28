@@ -28,7 +28,7 @@ pub fn deny(id: &[u8]) -> Result<Vec<u8>, Refusal> {
 }
 
 pub fn push_token(token: &str) -> Result<Vec<u8>, Refusal> {
-    frame(&ClientMessage::PushToken { token: token.into() })
+    frame(&ClientMessage::PushToken { token: token.into(), kind: None, env: None })
 }
 
 pub(crate) fn approve(id: &[u8], choice: u32, signature: &[u8]) -> Result<Vec<u8>, Refusal> {
