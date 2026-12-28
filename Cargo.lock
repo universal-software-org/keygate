@@ -740,6 +740,19 @@ dependencies = [
 ]
 
 [[package]]
+name = "keygate-linux"
+version = "0.1.0"
+dependencies = [
+ "base64ct",
+ "keygate-core",
+ "keygate-host",
+ "keygate-unix",
+ "keygate-wire",
+ "sha2 0.10.9",
+ "zeroize",
+]
+
+[[package]]
 name = "keygate-ssh"
 version = "0.1.0"
 dependencies = [

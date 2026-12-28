@@ -23,16 +23,18 @@ jobs:
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@v4
-      - name: Install mingw-w64
-        run: sudo apt-get update && sudo apt-get install -y --no-install-recommends gcc-mingw-w64-x86-64
+      - name: Install mingw-w64 and paramiko
+        run: sudo apt-get update && sudo apt-get install -y --no-install-recommends gcc-mingw-w64-x86-64 python3-paramiko
       - uses: dtolnay/rust-toolchain@stable
         with:
           targets: x86_64-pc-windows-gnu
       - uses: Swatinem/rust-cache@v2
-      - name: Run core, wire, unix, ssh, bridge, and app tests
+      - name: Run core, wire, unix, linux, ssh, bridge, and app tests
         run: |
-          cargo test --locked -p keygate-core -p keygate-wire -p keygate-unix -p keygate-ssh -p keygate-bridge -p keygate-app -- --skip the_rules_hold_after_every_step
+          cargo test --locked -p keygate-core -p keygate-wire -p keygate-unix -p keygate-linux -p keygate-ssh -p keygate-bridge -p keygate-app -- --skip the_rules_hold_after_every_step
           KEYGATE_CASES=200 cargo test --locked -p keygate-core --test rules
+      - name: Run Linux end-to-end SSH test
+        run: bash scripts/e2e-linux.sh
       - name: Run keygate-host tests
         run: cargo test --locked -p keygate-host --tests
       - name: Cross-check Windows binaries

@@ -1,0 +1,23 @@
+[package]
+name = "keygate-linux"
+version = "0.1.0"
+edition = "2024"
+license = "MIT"
+publish = false
+
+[[bin]]
+name = "keygate-linux"
+path = "src/main.rs"
+
+[features]
+# A stand-in for FIDO2 and screen lock, for automated E2E tests only. Never enable in release builds.
+fake-hello = []
+
+[dependencies]
+base64ct = { version = "1.6", features = ["alloc"] }
+keygate-core = { version = "0.1", path = "../keygate-core" }
+keygate-host = { version = "0.1", path = "../keygate-host" }
+keygate-unix = { version = "0.1", path = "../keygate-unix" }
+keygate-wire = { version = "0.1", path = "../keygate-wire" }
+sha2 = "0.10"
+zeroize = "1.8"
