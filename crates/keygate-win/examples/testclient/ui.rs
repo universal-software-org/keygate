@@ -5,7 +5,7 @@ use std::time::{Duration, Instant};
 use windows::Win32::Foundation::{CloseHandle, HWND, LPARAM, POINT, RECT, WPARAM};
 use windows::Win32::Graphics::Gdi::{
     BITMAPINFO, BITMAPINFOHEADER, ClientToScreen, CreateCompatibleDC, CreateDIBSection, DIB_RGB_COLORS, DeleteDC, DeleteObject,
-    GetDC, ReleaseDC, SelectObject,
+    GetDC, ReleaseDC, ScreenToClient, SelectObject,
 };
 use windows::Win32::Storage::Xps::{PRINT_WINDOW_FLAGS, PrintWindow};
 use windows::Win32::System::DataExchange::{CloseClipboard, GetClipboardData, OpenClipboard};
@@ -21,9 +21,10 @@ use windows::Win32::System::Threading::{
 use windows::Win32::UI::HiDpi::{DPI_AWARENESS_CONTEXT_PER_MONITOR_AWARE_V2, SetProcessDpiAwarenessContext};
 use windows::Win32::UI::Input::KeyboardAndMouse::IsWindowEnabled;
 use windows::Win32::UI::WindowsAndMessaging::{
-    BM_GETCHECK, EnumChildWindows, EnumWindows, GWL_EXSTYLE, GetClassNameW, GetClientRect, GetDlgCtrlID, GetForegroundWindow,
-    GetWindowLongW, GetWindowRect, GetWindowThreadProcessId, IsIconic, IsWindowVisible, PostMessageW, SMTO_ABORTIFHUNG,
-    SendMessageTimeoutW, WM_GETTEXT, WM_KEYDOWN, WM_KEYUP, WM_SETTEXT, WS_EX_TOPMOST,
+    BM_GETCHECK, CWP_SKIPDISABLED, CWP_SKIPINVISIBLE, ChildWindowFromPointEx, EnumChildWindows, EnumWindows, GWL_EXSTYLE,
+    GetClassNameW, GetClientRect, GetDlgCtrlID, GetForegroundWindow, GetWindowLongW, GetWindowRect, GetWindowThreadProcessId,
+    IsIconic, IsWindowVisible, PostMessageW, SMTO_ABORTIFHUNG, SendMessageTimeoutW, WM_GETTEXT, WM_KEYDOWN, WM_KEYUP,
+    WM_SETTEXT, WS_EX_TOPMOST,
 };
 use windows::core::{BOOL, PWSTR};
 
@@ -368,6 +369,26 @@ pub fn run(args: &[&str]) -> Result<(), String> {
                 !IsIconic(window).as_bool() && area.top >= origin.y && area.bottom <= origin.y + client.bottom
             };
             println!("inside={inside}");
+        }
+        // Whether a control's center point hit-tests to itself (not occluded by a higher Z-order sibling).
+        [exe, class, "clickable", id] => {
+            let window = wait(exe, class)?.0;
+            let control = control(window, number(id)? as i32)?;
+            let mut area = RECT::default();
+            // SAFETY: asks about our own windows, into locals.
+            let (ok, hit_id) = unsafe {
+                GetWindowRect(control, &mut area).map_err(|e| e.to_string())?;
+                let mut pt = POINT { x: (area.left + area.right) / 2, y: (area.top + area.bottom) / 2 };
+                let _ = ScreenToClient(window, &mut pt);
+                let hit = ChildWindowFromPointEx(window, pt, CWP_SKIPINVISIBLE | CWP_SKIPDISABLED);
+                let hit_id = if hit.is_invalid() { 0 } else { GetDlgCtrlID(hit) };
+                (hit == control && IsWindowVisible(control).as_bool() && IsWindowEnabled(control).as_bool(), hit_id)
+            };
+            if ok {
+                println!("clickable=true");
+            } else {
+                println!("clickable=false (hit {hit_id})");
+            }
         }
         [exe, class, "shot", path] => capture(wait(exe, class)?.0, path)?,
         [exe, class, "early", message, wparam, id @ ..] => {

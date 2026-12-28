@@ -4,6 +4,7 @@ use std::io::Read;
 use std::net::Ipv4Addr;
 use std::os::windows::process::CommandExt;
 use std::process::{Command, Stdio};
+use std::sync::Mutex;
 use std::time::{Duration, Instant};
 
 use keygate_bridge::{Network, Protect, forwards_to, parse_address};
@@ -15,8 +16,9 @@ use windows::Win32::Security::Cryptography::{
     CRYPT_INTEGER_BLOB, CRYPTPROTECT_UI_FORBIDDEN, CryptProtectData, CryptUnprotectData,
 };
 use windows::Win32::Security::{
-    DACL_SECURITY_INFORMATION, GetTokenInformation, PSECURITY_DESCRIPTOR, SetKernelObjectSecurity, TOKEN_QUERY,
-    TOKEN_USER, TokenUser,
+    ACL, DACL_SECURITY_INFORMATION, GetSecurityDescriptorDacl, GetTokenInformation, PSECURITY_DESCRIPTOR,
+    SetKernelObjectSecurity, SetTokenInformation, TOKEN_ADJUST_DEFAULT, TOKEN_DEFAULT_DACL, TOKEN_QUERY, TOKEN_USER,
+    TokenDefaultDacl, TokenUser,
 };
 use windows::Win32::System::Diagnostics::Debug::{SEM_FAILCRITICALERRORS, SEM_NOGPFAULTERRORBOX, SetErrorMode};
 use windows::Win32::System::Diagnostics::ToolHelp::{
@@ -30,7 +32,7 @@ use windows::Win32::System::Threading::{
     PROCESS_MITIGATION_POLICY, ProcessDynamicCodePolicy, ProcessExtensionPointDisablePolicy, ProcessImageLoadPolicy,
     SetProcessMitigationPolicy, THREAD_ACCESS_RIGHTS, TerminateProcess,
 };
-use windows::core::{PCWSTR, PWSTR};
+use windows::core::{BOOL, PCWSTR, PWSTR};
 use zeroize::{Zeroize, Zeroizing};
 
 /// Terminate, query limited information and wait on the process / threads.
@@ -101,6 +103,23 @@ fn restrict_access() -> windows::core::Result<()> {
     const WRITE_DAC: THREAD_ACCESS_RIGHTS = THREAD_ACCESS_RIGHTS(0x0004_0000);
     // SAFETY: pseudo handle has full access; `thread_sd` is freed before returning.
     let thread_res = unsafe {
+        let mut present = BOOL(0);
+        let mut defaulted = BOOL(0);
+        let mut dacl: *mut ACL = std::ptr::null_mut();
+        let got = GetSecurityDescriptorDacl(thread_sd, &mut present, &mut dacl, &mut defaulted);
+        let tok = got.and_then(|()| {
+            let mut token = HANDLE::default();
+            OpenProcessToken(GetCurrentProcess(), TOKEN_ADJUST_DEFAULT, &mut token)?;
+            let default = TOKEN_DEFAULT_DACL { DefaultDacl: dacl };
+            let set = SetTokenInformation(
+                token,
+                TokenDefaultDacl,
+                (&raw const default).cast(),
+                size_of::<TOKEN_DEFAULT_DACL>() as u32,
+            );
+            let _ = CloseHandle(token);
+            set
+        });
         let main = SetKernelObjectSecurity(GetCurrentThread(), DACL_SECURITY_INFORMATION, thread_sd);
         if let Ok(snapshot) = CreateToolhelp32Snapshot(TH32CS_SNAPTHREAD, 0) {
             let (pid, me) = (GetCurrentProcessId(), GetCurrentThreadId());
@@ -121,9 +140,84 @@ fn restrict_access() -> windows::core::Result<()> {
             let _ = CloseHandle(snapshot);
         }
         LocalFree(Some(HLOCAL(thread_sd.0)));
-        main
+        tok.and(main)
     };
     thread_res
+}
+
+static CHILD_DACL_LOCK: Mutex<()> = Mutex::new(());
+
+fn set_default_dacl(sddl: &str) -> windows::core::Result<()> {
+    let sd = descriptor(sddl)?;
+    // SAFETY: `sd` is a valid security descriptor freed before returning; `token` is closed before returning.
+    let res = unsafe {
+        let mut present = BOOL(0);
+        let mut defaulted = BOOL(0);
+        let mut dacl: *mut ACL = std::ptr::null_mut();
+        GetSecurityDescriptorDacl(sd, &mut present, &mut dacl, &mut defaulted).and_then(|()| {
+            let mut token = HANDLE::default();
+            OpenProcessToken(GetCurrentProcess(), TOKEN_ADJUST_DEFAULT, &mut token)?;
+            let default = TOKEN_DEFAULT_DACL { DefaultDacl: dacl };
+            let set = SetTokenInformation(
+                token,
+                TokenDefaultDacl,
+                (&raw const default).cast(),
+                size_of::<TOKEN_DEFAULT_DACL>() as u32,
+            );
+            let _ = CloseHandle(token);
+            set
+        })
+    };
+    // SAFETY: `sd` came from ConvertStringSecurityDescriptorToSecurityDescriptorW.
+    unsafe { LocalFree(Some(HLOCAL(sd.0))) };
+    res
+}
+
+fn sweep_threads(sid: &str) {
+    /// `WRITE_DAC`
+    const WRITE_DAC: THREAD_ACCESS_RIGHTS = THREAD_ACCESS_RIGHTS(0x0004_0000);
+    let Ok(thread_sd) = descriptor(&format!("D:P(A;;{THREAD_OTHERS};;;{sid})(A;;{THREAD_OTHERS};;;OW)(A;;GA;;;SY)")) else {
+        return;
+    };
+    // SAFETY: `thread_sd` is freed before returning; all handles are closed before returning.
+    unsafe {
+        if let Ok(snapshot) = CreateToolhelp32Snapshot(TH32CS_SNAPTHREAD, 0) {
+            let (pid, me) = (GetCurrentProcessId(), GetCurrentThreadId());
+            let mut entry = THREADENTRY32 { dwSize: size_of::<THREADENTRY32>() as u32, ..Default::default() };
+            if Thread32First(snapshot, &mut entry).is_ok() {
+                loop {
+                    if entry.th32OwnerProcessID == pid
+                        && entry.th32ThreadID != me
+                        && let Ok(thread) = OpenThread(WRITE_DAC, false, entry.th32ThreadID)
+                    {
+                        let _ = SetKernelObjectSecurity(thread, DACL_SECURITY_INFORMATION, thread_sd);
+                        let _ = CloseHandle(thread);
+                    }
+                    if Thread32Next(snapshot, &mut entry).is_err() {
+                        break;
+                    }
+                }
+            }
+            let _ = CloseHandle(snapshot);
+        }
+        LocalFree(Some(HLOCAL(thread_sd.0)));
+    }
+}
+
+/// Temporarily widens `TokenDefaultDacl` to user-only `GA` while spawning `tailscale.exe` with `Stdio::piped()`,
+/// then restores `THREAD_OTHERS` and sweeps threads before releasing the lock.
+fn with_child_dacl<T>(f: impl FnOnce() -> T) -> T {
+    let _guard = CHILD_DACL_LOCK.lock().unwrap_or_else(|e| e.into_inner());
+    let sid = user_sid().ok();
+    if let Some(ref sid) = sid {
+        let _ = set_default_dacl(&format!("D:P(A;;GA;;;{sid})(A;;GA;;;SY)"));
+    }
+    let out = f();
+    if let Some(ref sid) = sid {
+        let _ = set_default_dacl(&format!("D:P(A;;{THREAD_OTHERS};;;{sid})(A;;{THREAD_OTHERS};;;OW)(A;;GA;;;SY)"));
+        sweep_threads(sid);
+    }
+    out
 }
 
 /// DPAPI, for the user who runs this.
@@ -175,14 +269,16 @@ pub struct Tailscale;
 
 fn tailscale(args: &[&str]) -> Option<String> {
     let program = std::path::PathBuf::from(std::env::var_os("ProgramFiles")?).join(r"Tailscale\tailscale.exe");
-    let mut child = Command::new(program)
-        .args(args)
-        .stdin(Stdio::null())
-        .stdout(Stdio::piped())
-        .stderr(Stdio::null())
-        .creation_flags(CREATE_NO_WINDOW)
-        .spawn()
-        .ok()?;
+    let mut child = with_child_dacl(|| {
+        Command::new(program)
+            .args(args)
+            .stdin(Stdio::null())
+            .stdout(Stdio::piped())
+            .stderr(Stdio::null())
+            .creation_flags(CREATE_NO_WINDOW)
+            .spawn()
+    })
+    .ok()?;
     let out = child.stdout.take()?;
     // Read meanwhile, so that a long answer does not stop the program.
     let reader = std::thread::spawn(move || {

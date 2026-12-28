@@ -103,26 +103,30 @@ pub fn spawn_open_url(url: &str) {
         return;
     }
     if let Ok(exe) = std::env::current_exe() {
-        let _ = Command::new(exe)
-            .args(["open-url", url])
-            .creation_flags(CREATE_NO_WINDOW.0)
-            .stdin(Stdio::null())
-            .stdout(Stdio::null())
-            .stderr(Stdio::null())
-            .spawn();
+        let _ = super::harden::with_child_dacl(|| {
+            Command::new(exe)
+                .args(["open-url", url])
+                .creation_flags(CREATE_NO_WINDOW.0)
+                .stdin(Stdio::null())
+                .stdout(Stdio::null())
+                .stderr(Stdio::null())
+                .spawn()
+        });
     }
 }
 
 /// Spawns `current_exe() open-notices` in an unhardened short-lived helper process.
 pub fn spawn_open_notices() {
     if let Ok(exe) = std::env::current_exe() {
-        let _ = Command::new(exe)
-            .arg("open-notices")
-            .creation_flags(CREATE_NO_WINDOW.0)
-            .stdin(Stdio::null())
-            .stdout(Stdio::null())
-            .stderr(Stdio::null())
-            .spawn();
+        let _ = super::harden::with_child_dacl(|| {
+            Command::new(exe)
+                .arg("open-notices")
+                .creation_flags(CREATE_NO_WINDOW.0)
+                .stdin(Stdio::null())
+                .stdout(Stdio::null())
+                .stderr(Stdio::null())
+                .spawn()
+        });
     }
 }
 
@@ -130,14 +134,17 @@ pub fn spawn_open_notices() {
 /// and waits for its exit status so UAC cancellation or hash failure is reported back cleanly.
 pub fn run_launch_update_helper(file: &Path, sha256: &str) -> Result<(), String> {
     let exe = std::env::current_exe().map_err(|e| format!("could not locate keygate executable: {e}"))?;
-    let status = Command::new(exe)
-        .args(["launch-update", "--file", &file.to_string_lossy(), "--sha256", sha256])
-        .creation_flags(CREATE_NO_WINDOW.0)
-        .stdin(Stdio::null())
-        .stdout(Stdio::null())
-        .stderr(Stdio::null())
-        .status()
-        .map_err(|e| format!("could not start update launcher: {e}"))?;
+    let mut child = super::harden::with_child_dacl(|| {
+        Command::new(exe)
+            .args(["launch-update", "--file", &file.to_string_lossy(), "--sha256", sha256])
+            .creation_flags(CREATE_NO_WINDOW.0)
+            .stdin(Stdio::null())
+            .stdout(Stdio::null())
+            .stderr(Stdio::null())
+            .spawn()
+    })
+    .map_err(|e| format!("could not start update launcher: {e}"))?;
+    let status = child.wait().map_err(|e| format!("could not wait for update launcher: {e}"))?;
     if status.success() {
         Ok(())
     } else {
@@ -178,14 +185,16 @@ fn win_pipe() -> Result<(File, OwnedHandle), String> {
 fn run_bridge_capture(bridge: &Path, args: &[&str]) -> Result<(bool, Vec<u8>, Vec<u8>), String> {
     let (mut out_r, out_w) = win_pipe()?;
     let (mut err_r, err_w) = win_pipe()?;
-    let mut child = Command::new(bridge)
-        .args(args)
-        .creation_flags(CREATE_NO_WINDOW.0)
-        .stdin(Stdio::null())
-        .stdout(Stdio::from(out_w))
-        .stderr(Stdio::from(err_w))
-        .spawn()
-        .map_err(|e| format!("could not run keygate-bridge.exe: {e}"))?;
+    let mut child = super::harden::with_child_dacl(|| {
+        Command::new(bridge)
+            .args(args)
+            .creation_flags(CREATE_NO_WINDOW.0)
+            .stdin(Stdio::null())
+            .stdout(Stdio::from(out_w))
+            .stderr(Stdio::from(err_w))
+            .spawn()
+    })
+    .map_err(|e| format!("could not run keygate-bridge.exe: {e}"))?;
     let err_thread = std::thread::spawn(move || {
         let mut buf = Vec::new();
         let _ = err_r.read_to_end(&mut buf);

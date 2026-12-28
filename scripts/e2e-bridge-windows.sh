@@ -73,9 +73,11 @@ pushes() { grep -c 'messages:send' "$run/push.log" 2>/dev/null || true; }
 exists() { [[ -e $1 ]] && echo there || echo absent; }
 # This run's processes only, told apart by their folder.
 ps_run() {
-    w /mnt/c/Windows/System32/WindowsPowerShell/v1.0/powershell.exe -NoProfile -Command \
-        "Get-Process $1 -ErrorAction SilentlyContinue | Where-Object { \$_.Path -like '*\\b$id\\bin\\*' } $2"
+    w /mnt/c/Windows/System32/WindowsPowerShell/v1.0/powershell.exe -NoProfile -NonInteractive -Command "
+Add-Type 'using System; using System.Runtime.InteropServices; using System.Text; public class KGProc { [DllImport(\"kernel32.dll\")] public static extern IntPtr OpenProcess(uint a, bool i, int p); [DllImport(\"kernel32.dll\", CharSet=CharSet.Unicode)] public static extern bool QueryFullProcessImageName(IntPtr h, uint f, StringBuilder b, ref int s); [DllImport(\"kernel32.dll\")] public static extern bool TerminateProcess(IntPtr h, uint c); [DllImport(\"kernel32.dll\")] public static extern bool CloseHandle(IntPtr h); public static string PathOf(int pid) { var h = OpenProcess(0x1000, false, pid); if (h == IntPtr.Zero) return \"\"; try { var sb = new StringBuilder(1024); int n = sb.Capacity; return QueryFullProcessImageName(h, 0, sb, ref n) ? sb.ToString() : \"\"; } finally { CloseHandle(h); } } public static void Kill(int pid) { var h = OpenProcess(0x0001, false, pid); if (h != IntPtr.Zero) { try { TerminateProcess(h, 1); } finally { CloseHandle(h); } } } }'
+Get-Process '$1' -ErrorAction SilentlyContinue | Where-Object { [KGProc]::PathOf(\$_.Id) -like '*\\b$id\\bin\\*' } $2" </dev/null
 }
+kill_run() { ps_run "$1" '| ForEach-Object { [KGProc]::Kill($_.Id) }' >/dev/null; }
 bridges() { ps_run keygate-bridge '| Measure-Object | ForEach-Object Count'; }
 
 WM_COMMAND=273
@@ -273,7 +275,7 @@ check "refuses" "$out" "refused"
 echo "== the bridge dies and comes back"
 sign kept "$public_b" 21 0 -o "Tag=$(proof 2)"
 sleep 1
-ps_run keygate-bridge '| Stop-Process -Force' >/dev/null
+kill_run keygate-bridge
 sleep 3
 check "a new bridge runs" "$(bridges)" "1"
 check "and has the waiting request" "$(phone list)" "requests 1"
@@ -331,7 +333,7 @@ tray $TRAY_LOCK
 sign over "$public_a" 20 0 -o "Tag=$(proof 5)"
 sleep 1
 check "it asks for the unlock" "$(phone list)" "unlock asked"
-ps_run keygate-bridge '| Stop-Process -Force' >/dev/null
+kill_run keygate-bridge
 sleep 3
 check "a new bridge asks for it too" "$(phone list)" "unlock asked"
 click $DENY
@@ -400,7 +402,7 @@ echo "== keygate is killed"
 start
 sleep 1
 check "the paired phone's bridge is back" "$(bridges)" "1"
-ps_run keygate-fake '| Stop-Process -Force' >/dev/null
+kill_run keygate-fake
 wait $agent
 sleep 1
 check "and ends with keygate, however that ends" "$(bridges)" "0"

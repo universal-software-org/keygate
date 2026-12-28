@@ -461,6 +461,8 @@ tray $TRAY_UNLOCK
 sleep 0.5
 tray 200
 mpost 315
+sleep 0.4
+check "Remove button is clickable (not covered by list)" "$(win_ clickable $REMOVE)" "clickable=true"
 mclick $REMOVE
 check "it asks first" "$(form text 620)" "TestPhone"
 fshot phone-remove

@@ -32,7 +32,7 @@ const MINUTE: Duration = Duration::from_secs(60);
 
 struct Slot {
     id: u64,
-    stream: TcpStream,
+    stream: Arc<TcpStream>,
     proven: bool,
 }
 
@@ -66,7 +66,7 @@ impl Connections {
         self.0.lock().unwrap_or_else(|e| e.into_inner())
     }
 
-    fn add(&self, stream: TcpStream) -> u64 {
+    fn add(&self, stream: Arc<TcpStream>) -> u64 {
         let mut table = self.table();
         table.make_room(false);
         table.next += 1;
@@ -119,7 +119,7 @@ impl Connections {
 
 /// A stream that every read and write must finish with before one deadline.
 struct Timed {
-    stream: TcpStream,
+    stream: Arc<TcpStream>,
     until: Instant,
 }
 
@@ -133,17 +133,17 @@ impl Timed {
 impl Read for Timed {
     fn read(&mut self, buf: &mut [u8]) -> io::Result<usize> {
         self.stream.set_read_timeout(Some(self.left()?))?;
-        self.stream.read(buf)
+        (&*self.stream).read(buf)
     }
 }
 
 impl Write for Timed {
     fn write(&mut self, buf: &[u8]) -> io::Result<usize> {
         self.stream.set_write_timeout(Some(self.left()?))?;
-        self.stream.write(buf)
+        (&*self.stream).write(buf)
     }
     fn flush(&mut self) -> io::Result<()> {
-        self.stream.flush()
+        (&*self.stream).flush()
     }
 }
 
@@ -163,8 +163,8 @@ pub fn listen(shared: &Arc<Shared>, mut listener: Option<TcpListener>, port: u16
                 return;
             }
             let Ok(stream) = stream else { continue };
-            let Ok(kept) = stream.try_clone() else { continue };
-            let id = shared.connections.add(kept);
+            let stream = Arc::new(stream);
+            let id = shared.connections.add(stream.clone());
             let shared_by = shared.clone();
             let thread = std::thread::Builder::new().spawn(move || {
                 connection(&shared_by, id, stream);
@@ -177,7 +177,7 @@ pub fn listen(shared: &Arc<Shared>, mut listener: Option<TcpListener>, port: u16
     }
 }
 
-fn connection(shared: &Shared, id: u64, stream: TcpStream) {
+fn connection(shared: &Shared, id: u64, stream: Arc<TcpStream>) {
     let until = Instant::now() + shared.limits.connection;
     let Some(identity) = shared.state().identity.clone() else { return };
     let Ok(server) = ServerConnection::new(identity.tls) else { return };

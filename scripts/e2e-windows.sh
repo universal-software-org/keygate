@@ -499,6 +499,28 @@ result min2
 check "and Deny all works: the second" "$out" "refused"
 prompt_ hidden >/dev/null
 
+echo "== About page and --version"
+check "--version reports version" "$(keygate --version)" "keygate "
+tray 207
+win_ shown >/dev/null
+sleep 0.5
+check "About page shows version" "$(win_ text 400)" "Version "
+check "Check for updates button is clickable" "$(win_ clickable 331)" "clickable=true"
+check "Auto-check button is clickable" "$(win_ clickable 334)" "clickable=true"
+check "Auto-check starts On" "$(win_ text 334)" "Auto-check: On"
+mpost 334
+sleep 0.3
+check "Auto-check toggles Off" "$(win_ text 334)" "Auto-check: Off"
+check "Auto-check persists to update-state.txt" "$(tr -d '\r' <"$run/update-state.txt")" "auto_check=false"
+mpost 334
+sleep 0.3
+check "Auto-check toggles back On" "$(win_ text 334)" "Auto-check: On"
+for btn in 335 336 337 338; do
+    check "About link button $btn is clickable" "$(win_ clickable $btn)" "clickable=true"
+done
+mpost $ESC
+win_ hidden >/dev/null
+
 echo "== process"
 ui memory
 access=$(ui access)

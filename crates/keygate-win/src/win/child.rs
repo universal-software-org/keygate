@@ -31,18 +31,20 @@ impl Bridge {
 
 impl Spawn for Bridge {
     fn spawn(&mut self) -> io::Result<Child> {
-        let (stdin, input) = io::pipe()?;
-        let (output, stdout) = io::pipe()?;
-        let nothing = File::options().write(true).open("NUL")?;
-        let theirs = [handle(&stdin), handle(&stdout), handle(&nothing)];
-        for end in theirs {
-            // SAFETY: a handle that is open for as long as `theirs` is used.
-            unsafe { SetHandleInformation(end, HANDLE_FLAG_INHERIT.0, HANDLE_FLAG_INHERIT) }?;
-        }
-        let job = job()?;
-        start(&self.0, theirs, handle(&job))?;
-        // The job is all there is to keep: closing it ends the process.
-        Ok(Child { input: Box::new(input), output: Box::new(output), kill: Box::new(move || drop(job)) })
+        super::harden::with_child_dacl(|| {
+            let (stdin, input) = io::pipe()?;
+            let (output, stdout) = io::pipe()?;
+            let nothing = File::options().write(true).open("NUL")?;
+            let theirs = [handle(&stdin), handle(&stdout), handle(&nothing)];
+            for end in theirs {
+                // SAFETY: a handle that is open for as long as `theirs` is used.
+                unsafe { SetHandleInformation(end, HANDLE_FLAG_INHERIT.0, HANDLE_FLAG_INHERIT) }?;
+            }
+            let job = job()?;
+            start(&self.0, theirs, handle(&job))?;
+            // The job is all there is to keep: closing it ends the process.
+            Ok(Child { input: Box::new(input), output: Box::new(output), kill: Box::new(move || drop(job)) })
+        })
     }
 }
 

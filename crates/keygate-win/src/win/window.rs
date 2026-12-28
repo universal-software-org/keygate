@@ -221,11 +221,13 @@ pub fn create() -> Result<View> {
         button(window, ID_TIMES, "Other unlock times")?;
         button(window, ID_LOCK_NOW, "Lock now")?;
         child(window, w!("STATIC"), "", SS_NOPREFIX, WINDOW_EX_STYLE(0), ID_NOTE)?;
-        let list = child(window, w!("keygate-list"), "", WS_CLIPCHILDREN.0 | WS_VSCROLL.0, WS_EX_CONTROLPARENT, ID_LIST)?;
+        // Created before `list` so "Remove" sits above `list` in Z-order when placed over the phone row.
+        button(window, ID_REMOVE_PHONE, "Remove")?;
+        let list =
+            child(window, w!("keygate-list"), "", WS_CLIPCHILDREN.0 | WS_CLIPSIBLINGS.0 | WS_VSCROLL.0, WS_EX_CONTROLPARENT, ID_LIST)?;
         button(window, ID_END_WINDOWS, "End all")?;
         button(window, ID_IMPORT_KEY, "Import key")?;
         button(window, ID_NEW_KEY, "New key")?;
-        button(window, ID_REMOVE_PHONE, "Remove")?;
         button(window, ID_PAIR_PHONE, "Pair a phone")?;
         button(window, ID_ABOUT_BACK, "Back")?;
         button(window, ID_ABOUT_CHECK, "Check for updates")?;

@@ -955,13 +955,15 @@ fn browse() {
         return;
     }
     let started = std::env::current_exe().and_then(|own| {
-        Command::new(own)
-            .arg("pick-key-file")
-            .stdin(Stdio::null())
-            .stdout(Stdio::piped())
-            .stderr(Stdio::null())
-            .creation_flags(CREATE_NO_WINDOW)
-            .spawn()
+        super::harden::with_child_dacl(|| {
+            Command::new(own)
+                .arg("pick-key-file")
+                .stdin(Stdio::null())
+                .stdout(Stdio::piped())
+                .stderr(Stdio::null())
+                .creation_flags(CREATE_NO_WINDOW)
+                .spawn()
+        })
     });
     let (mut child, link) = match (started, ui::link()) {
         (Ok(child), Some(link)) => (child, link),
