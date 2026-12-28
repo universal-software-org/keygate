@@ -2,6 +2,15 @@
 
 A hardware-backed SSH agent for Windows (plus experimental CLI agents for Linux and macOS) with per-session approval prompts and optional Android phone approval over any private network.
 
+## Why Keygate?
+
+Keygate started as a focused alternative to running a full password manager (like Bitwarden Desktop's SSH agent) just to gate SSH keys:
+
+- **Tiny footprint:** Native Rust + Win32 instead of an Electron desktop app sitting in the background using hundreds of megabytes of RAM.
+- **Approve from your phone:** When an SSH login fires while you're away from your desk — or while your PC is locked — approve or deny it from your Android phone with hardware biometric signing, over Tailscale or your own private network.
+- **Per-session, server-pinned approvals:** Unlocking the vault never silently unlocks signing for every process. Approvals can be one-time or scoped to a single `(session, key, pinned server)` window, with no agent forwarding and a formally verified approval state machine.
+- **Local-first, no cloud vault required:** Keys stay encrypted on your machine under Windows Hello (TPM) or a FIDO2 key, with no account or cloud sync needed to sign.
+
 ## What It Does
 
 - **Hardware-wrapped Ed25519 keys:** Each SSH key is encrypted with AES-256-GCM under a key derived from a deterministic hardware gesture — **Windows Hello (TPM)** on Windows, or a **FIDO2 `hmac-secret` security key** on Linux and macOS (experimental). Key policies (pinned server host keys, default window duration, screen-lock behavior) are authenticated as GCM associated data.
