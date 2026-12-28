@@ -1,0 +1,257 @@
+//! Experimental macOS CLI and SSH agent daemon for Keygate.
+#![forbid(unsafe_code)]
+
+use std::io::{IsTerminal, Read};
+use std::path::{Path, PathBuf};
+use std::process::ExitCode;
+use std::sync::Arc;
+use std::sync::mpsc::{Sender, channel};
+
+use keygate_host::bridge::{Bridge, Timing};
+use keygate_host::broker::{Broker, Clock, MAX_KEY_TEXT, Msg};
+use keygate_host::cli::{self, Command};
+use keygate_host::commands::{self, HELLO_WAIT, Outside};
+use keygate_host::files;
+use keygate_linux::lock::SessionLock;
+use keygate_linux::ui::LinuxDesktop;
+use keygate_unix::child::Bridge as UnixBridge;
+use keygate_unix::clock::UnixClock;
+use keygate_unix::session::SessionStore;
+use keygate_unix::socket::Server;
+use zeroize::Zeroizing;
+
+struct Places {
+    dir: PathBuf,
+    runtime_dir: PathBuf,
+    known_hosts: PathBuf,
+}
+
+#[cfg(not(feature = "fake-hello"))]
+mod setup {
+    use super::*;
+    use keygate_linux::fido2::Fido2Gate;
+    use keygate_mac::lock::DarwinLock;
+
+    pub type TheHello = Fido2Gate;
+
+    pub fn places() -> Result<Places, String> {
+        let home = std::env::var_os("HOME").map(PathBuf::from).ok_or("HOME is not set")?;
+        let app_support = home.join("Library/Application Support/Keygate");
+        let runtime = std::env::var_os("TMPDIR")
+            .map(PathBuf::from)
+            .unwrap_or_else(std::env::temp_dir)
+            .join(format!("keygate-{}", keygate_unix::sys::uid()));
+        Ok(Places {
+            dir: app_support,
+            runtime_dir: runtime,
+            known_hosts: home.join(".ssh/known_hosts"),
+        })
+    }
+
+    pub fn hello(places: &Places) -> TheHello {
+        Fido2Gate::new(places.dir.clone())
+    }
+
+    pub fn create_credential(hello: &TheHello) -> Result<(), String> {
+        hello.create_credential()
+    }
+
+    pub fn lock(_places: &Places) -> Arc<dyn SessionLock> {
+        Arc::new(DarwinLock)
+    }
+
+    pub fn hook(_places: &Places) -> Option<keygate_linux::ui::EventHook> {
+        None
+    }
+
+    pub fn start_ui(_places: &Places, controller: keygate_linux::ui::Controller) {
+        if std::io::stdin().is_terminal() {
+            std::thread::spawn(move || {
+                let mut line = String::new();
+                while std::io::stdin().read_line(&mut line).is_ok_and(|n| n > 0) {
+                    if let Some((id, choice)) = keygate_linux::ui::parse_decision(&line) {
+                        if !controller.decide(id, choice) {
+                            eprintln!("keygate-mac: ignored (wait 500 ms or unknown request id)");
+                        }
+                    }
+                    line.clear();
+                }
+            });
+        }
+    }
+}
+
+#[cfg(feature = "fake-hello")]
+mod setup {
+    use super::*;
+    use keygate_linux::fake::{FakeHello, FakeScreen, event_logger, start_fake_ui};
+
+    pub type TheHello = FakeHello;
+
+    pub fn places() -> Result<Places, String> {
+        let dir = PathBuf::from(std::env::var_os("KEYGATE_TEST_DIR").ok_or("test build: KEYGATE_TEST_DIR is not set")?);
+        Ok(Places {
+            runtime_dir: dir.join("run"),
+            known_hosts: dir.join("known_hosts"),
+            dir,
+        })
+    }
+
+    pub fn hello(places: &Places) -> TheHello {
+        FakeHello { dir: places.dir.clone() }
+    }
+
+    pub fn create_credential(_hello: &TheHello) -> Result<(), String> {
+        Ok(())
+    }
+
+    pub fn lock(places: &Places) -> Arc<dyn SessionLock> {
+        Arc::new(FakeScreen { dir: places.dir.clone() })
+    }
+
+    pub fn hook(places: &Places) -> Option<keygate_linux::ui::EventHook> {
+        Some(event_logger(places.dir.clone()))
+    }
+
+    pub fn start_ui(places: &Places, controller: keygate_linux::ui::Controller) {
+        start_fake_ui(places.dir.clone(), controller);
+    }
+}
+
+fn connect_bridge<H, D, C>(broker: Broker<H, D, C>, dir: &Path, sender: Sender<Msg>) -> Broker<H, D, C>
+where
+    H: keygate_host::broker::Hello,
+    D: keygate_host::broker::Desktop,
+    C: keygate_host::broker::Clock,
+{
+    match UnixBridge::beside_this_program() {
+        Ok(spawn) => broker.with_phone(Box::new(Bridge::start(spawn, dir.to_path_buf(), UnixClock, sender, Timing::default()))),
+        Err(e) => {
+            eprintln!("keygate-mac: bridge not found beside executable: {e}");
+            broker
+        }
+    }
+}
+
+fn read_stdin_key() -> Result<Zeroizing<String>, String> {
+    if std::io::stdin().is_terminal() {
+        return Err("import reads the private key from stdin (redirect a file, e.g. keygate-mac import --comment work < id_ed25519)".into());
+    }
+    let mut text = Zeroizing::new(String::new());
+    let mut limited = std::io::stdin().take((MAX_KEY_TEXT + 1) as u64);
+    limited.read_to_string(&mut text).map_err(|e| format!("could not read stdin: {e}"))?;
+    if text.len() as u64 > MAX_KEY_TEXT {
+        return Err("key text is too large".into());
+    }
+    Ok(text)
+}
+
+fn confirm_tty(prompt: &str) -> bool {
+    if cfg!(feature = "fake-hello") {
+        return true;
+    }
+    eprintln!("{prompt}\nType 'yes' to confirm:");
+    let mut answer = String::new();
+    std::io::stdin().read_line(&mut answer).is_ok() && answer.trim().eq_ignore_ascii_case("yes")
+}
+
+fn run_agent(places: &Places, socket_name: &str) -> Result<(), String> {
+    eprintln!("keygate-mac (experimental): unsigned builds lack Keychain app-bound isolation");
+    let _ = files::purge_removed(&places.dir, UnixClock.wall());
+    let (tx, rx) = channel::<Msg>();
+    let lock = setup::lock(places);
+    let (desktop, controller) = LinuxDesktop::new(tx.clone(), lock, false, setup::hook(places));
+    setup::start_ui(places, controller);
+
+    let (records, bad) = files::load(&places.dir).map_err(|e| format!("could not load keys: {e}"))?;
+    for why in bad {
+        eprintln!("keygate-mac: skipped: {why}");
+    }
+    let kh_path = places.known_hosts.clone();
+    let known_hosts = Box::new(move || std::fs::read_to_string(&kh_path).ok());
+    let broker = Broker::new(places.dir.clone(), records, known_hosts, setup::hello(places), desktop, UnixClock, tx.clone());
+    let identities = broker.identities();
+    let mut broker = connect_bridge(broker, &places.dir, tx.clone());
+    let sessions = Arc::new(SessionStore::default());
+
+    let _server = Server::start(&places.runtime_dir, socket_name, identities, tx, sessions)
+        .map_err(|e| format!("could not listen on {}/{socket_name}: {e}", places.runtime_dir.display()))?;
+    eprintln!("keygate-mac listening on {}", places.runtime_dir.join(socket_name).display());
+    broker.run(rx);
+    Ok(())
+}
+
+fn main() -> ExitCode {
+    if let Err(e) = keygate_unix::sys::harden() {
+        eprintln!("keygate-mac: process hardening failed: {e}");
+        return ExitCode::FAILURE;
+    }
+    let args: Vec<String> = std::env::args().skip(1).collect();
+    let cmd = match cli::parse(&args) {
+        Ok(c) => c,
+        Err(e) => {
+            eprintln!("{e}\n\n{}", cli::USAGE);
+            return ExitCode::FAILURE;
+        }
+    };
+    let places = match setup::places() {
+        Ok(p) => p,
+        Err(e) => {
+            eprintln!("keygate-mac: {e}");
+            return ExitCode::FAILURE;
+        }
+    };
+
+    let result = match cmd {
+        Command::Run { pipe } => run_agent(&places, &pipe).map(|()| String::new()),
+        Command::List => commands::list(&places.dir),
+        Command::Import(import_args) => {
+            let hello = setup::hello(&places);
+            let lock = setup::lock(&places);
+            let known_hosts = std::fs::read_to_string(&places.known_hosts).unwrap_or_default();
+            let outside = Outside {
+                dir: &places.dir,
+                known_hosts: &known_hosts,
+                hello: &hello,
+                locked: &|| lock.is_locked(),
+                confirm: &confirm_tty,
+                create_credential: &|| setup::create_credential(&hello),
+                wait: HELLO_WAIT,
+            };
+            read_stdin_key().and_then(|key| commands::import(&outside, key, &import_args))
+        }
+        Command::Policy { key, changes } => {
+            let hello = setup::hello(&places);
+            let lock = setup::lock(&places);
+            let known_hosts = std::fs::read_to_string(&places.known_hosts).unwrap_or_default();
+            let outside = Outside {
+                dir: &places.dir,
+                known_hosts: &known_hosts,
+                hello: &hello,
+                locked: &|| lock.is_locked(),
+                confirm: &confirm_tty,
+                create_credential: &|| setup::create_credential(&hello),
+                wait: HELLO_WAIT,
+            };
+            commands::policy(&outside, &key, &changes)
+        }
+        Command::SelftestHello => {
+            let hello = setup::hello(&places);
+            setup::create_credential(&hello).map(|()| "FIDO2 credential ready".into())
+        }
+        Command::PickKeyFile => Err("pick-key-file is Windows-only".into()),
+    };
+
+    match result {
+        Ok(out) => {
+            if !out.is_empty() {
+                println!("{out}");
+            }
+            ExitCode::SUCCESS
+        }
+        Err(e) => {
+            eprintln!("keygate-mac: {e}");
+            ExitCode::FAILURE
+        }
+    }
+}

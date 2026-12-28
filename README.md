@@ -17,8 +17,12 @@ A small Windows SSH agent with Windows Hello (TPM) key wrapping, per-session app
 |---|---|---|
 | `keygate-core` | `crates/keygate-core` | Pure protocol parser, approval verification, and state machine (`#![forbid(unsafe_code)]`) |
 | `keygate-wire` | `crates/keygate-wire` | IPC framing (`keygate` ↔ `keygate-bridge`) and JSON framing (`bridge` ↔ phone) |
-| `keygate-win` | `crates/keygate-win` | Windows agent (`keygate.exe` / `keygate-agent.exe`), named pipe server, Win32 prompt/UI, vault & key store |
-| `keygate-bridge` | `crates/keygate-bridge` | Delivery-only TLS 1.3 + optional FCM push bridge (`keygate-bridge.exe`), isolated in a job object |
+| `keygate-host` | `crates/keygate-host` | Platform-independent broker, vault, key store, CLI, and view models (`#![forbid(unsafe_code)]`) |
+| `keygate-unix` | `crates/keygate-unix` | Shared Unix domain socket server, native peer session identity (`SO_PEERCRED`/`LOCAL_PEERPID`), hardening, and bridge spawning |
+| `keygate-win` | `crates/keygate-win` | Windows agent (`keygate.exe` / `keygate-agent.exe`), Windows Hello, named pipe server, Win32 prompt/UI |
+| `keygate-linux` | `crates/keygate-linux` | Linux agent (`keygate-linux`), FIDO2 `hmac-secret` gate, `systemd-logind` fail-closed lock detection |
+| `keygate-mac` | `crates/keygate-mac` | Experimental macOS agent (`keygate-mac`), FIDO2 `hmac-secret` gate, Darwin console lock detection |
+| `keygate-bridge` | `crates/keygate-bridge` | Delivery-only TLS 1.3 + optional FCM push bridge (Windows & Unix) |
 | `keygate-ssh` | `crates/keygate-ssh` | WSL wrapper and per-session proof helper |
 | `keygate-app` & `android/` | `crates/keygate-app`, `android/` | Android companion app (Kotlin UI + Rust JNI verification core) |
 
@@ -76,6 +80,26 @@ bash android/build.sh --google-services /path/to/google-services.json
    - Obtainium tracks GitHub Releases and installs `keygate.apk` updates in place (no re-pairing needed).
    - *(Or download `keygate.apk` directly from Releases and install with `adb install -r keygate.apk`.)*
 3. In Keygate on the PC, unlock the vault, click **Pair a phone**, scan the QR code in the app, and compare the 12-character code before confirming.
+
+### Linux
+Requires a FIDO2 security key with `hmac-secret` support (`fido2-tools` / `libfido2`) and `systemd-logind` for screen-lock detection (unknown lock states fail closed).
+
+1. Download `keygate-linux-x86_64.tar.gz` from the [latest GitHub Release](https://github.com/ke-d/keygate/releases/latest) (or build with `cargo build --release --locked -p keygate-linux -p keygate-bridge`) and install `keygate-linux` and `keygate-bridge` to a root-owned directory such as `/usr/local/bin`.
+2. Import a key: `keygate-linux import --comment work --host server.example < ~/.ssh/id_ed25519`
+3. Start the agent: `keygate-linux run --pipe agent.sock` (listens on `$XDG_RUNTIME_DIR/keygate/agent.sock`, mode `0600` inside a `0700` directory).
+4. Point SSH at the socket in `~/.ssh/config` (and disable `ControlMaster` so multiplexed sockets cannot bypass the agent):
+   ```sshconfig
+   Host *
+       IdentityAgent $XDG_RUNTIME_DIR/keygate/agent.sock
+       ControlMaster no
+   ```
+   Native Linux sessions are identified directly by `keygate-linux` via `SO_PEERCRED`/`SO_PEERPIDFD` — no `keygate-ssh` wrapper is needed.
+
+### macOS *(Experimental)*
+> **Experimental:** Prebuilt macOS binaries are currently unsigned and do not receive Apple Keychain app-bound isolation or full hardened-runtime memory protection. Uses a FIDO2 security key (`brew install libfido2`) and fail-closed Darwin console lock detection.
+
+1. Download `keygate-macos-arm64-experimental.tar.gz` from Releases (or build with `cargo build --release --locked -p keygate-mac -p keygate-bridge`).
+2. Import a key and run `keygate-mac run --pipe agent.sock`, then point `IdentityAgent` in `~/.ssh/config` at the printed socket path with `ControlMaster no`.
 
 ### WSL (optional, for per-session proofs)
 Downloads `keygate-ssh`, verifies `SHA256SUMS.txt`, installs to `~/.local/lib/keygate/keygate-ssh`, and symlinks `~/.local/bin/{ssh.exe,scp.exe,sftp.exe}`:

@@ -40,6 +40,20 @@ jobs:
       - name: Cross-check Windows binaries
         run: cargo check --locked --target x86_64-pc-windows-gnu -p keygate-win -p keygate-bridge --bins --examples
 
+  macos:
+    name: macOS tests & E2E (experimental)
+    runs-on: macos-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: dtolnay/rust-toolchain@stable
+      - uses: Swatinem/rust-cache@v2
+      - name: Install paramiko for E2E SSH test
+        run: python3 -m pip install --break-system-packages paramiko
+      - name: Run Unix, macOS, and bridge tests
+        run: cargo test --locked -p keygate-unix -p keygate-mac -p keygate-bridge
+      - name: Run macOS end-to-end SSH test
+        run: bash scripts/e2e-linux.sh keygate-mac
+
   android:
     name: Android unit tests & lint
     runs-on: ubuntu-latest

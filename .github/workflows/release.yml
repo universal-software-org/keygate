@@ -13,7 +13,7 @@ permissions:
 
 jobs:
   build:
-    name: Build release assets
+    name: Build Windows, Linux, and Android assets
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@v4
@@ -64,16 +64,20 @@ jobs:
             -DOUTFILE="$PWD/release-assets/keygate-setup.exe" \
             scripts/installer.nsi
 
-      - name: Build static WSL wrapper (keygate-ssh)
+      - name: Build static WSL wrapper (keygate-ssh) and Linux binaries
         env:
           RUSTFLAGS: --remap-path-prefix=${{ runner.workspace }}=/keygate --remap-path-prefix=/home/runner/.cargo=/cargo
         run: |
-          cargo build --release --locked --target x86_64-unknown-linux-musl -p keygate-ssh
+          cargo build --release --locked --target x86_64-unknown-linux-musl -p keygate-ssh -p keygate-linux -p keygate-bridge
           cp target/x86_64-unknown-linux-musl/release/keygate-ssh release-assets/
+          mkdir -p dist-linux
+          cp target/x86_64-unknown-linux-musl/release/keygate-linux dist-linux/
+          cp target/x86_64-unknown-linux-musl/release/keygate-bridge dist-linux/
+          tar -C dist-linux -czf release-assets/keygate-linux-x86_64.tar.gz keygate-linux keygate-bridge
 
       - name: Verify no runner paths or test markers in native binaries
         run: |
-          for f in release-assets/keygate.exe release-assets/keygate-agent.exe release-assets/keygate-bridge.exe release-assets/keygate-ssh; do
+          for f in release-assets/keygate.exe release-assets/keygate-agent.exe release-assets/keygate-bridge.exe release-assets/keygate-ssh dist-linux/keygate-linux dist-linux/keygate-bridge; do
             if { strings "$f"; strings -e l "$f"; } | grep -iF -e "/home/runner" -e "KEYGATE_TEST"; then
               echo "ERROR: $f contains forbidden strings" >&2
               exit 1
@@ -106,14 +110,50 @@ jobs:
             bash android/build.sh
           cp android/out/keygate.apk release-assets/
 
+      - uses: actions/upload-artifact@v4
+        with:
+          name: release-assets-main
+          path: release-assets/*
+
+  build-macos:
+    name: Build macOS assets (experimental)
+    runs-on: macos-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: dtolnay/rust-toolchain@stable
+      - name: Build experimental macOS binaries
+        env:
+          RUSTFLAGS: --remap-path-prefix=${{ runner.workspace }}=/keygate --remap-path-prefix=/Users/runner/.cargo=/cargo
+        run: |
+          cargo build --release --locked -p keygate-mac -p keygate-bridge
+          mkdir -p dist-macos release-assets-macos
+          cp target/release/keygate-mac dist-macos/
+          cp target/release/keygate-bridge dist-macos/
+          tar -C dist-macos -czf release-assets-macos/keygate-macos-arm64-experimental.tar.gz keygate-mac keygate-bridge
+      - uses: actions/upload-artifact@v4
+        with:
+          name: release-assets-macos
+          path: release-assets-macos/*
+
+  publish:
+    name: Publish GitHub Release
+    needs: [build, build-macos]
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/download-artifact@v4
+        with:
+          name: release-assets-main
+          path: release-assets
+      - uses: actions/download-artifact@v4
+        with:
+          name: release-assets-macos
+          path: release-assets
       - name: Generate SHA256SUMS.txt
         run: (cd release-assets && sha256sum * > SHA256SUMS.txt && cat SHA256SUMS.txt)
-
       - name: Attest build provenance
         uses: actions/attest-build-provenance@v2
         with:
           subject-path: release-assets/*
-
       - name: Publish GitHub Release
         if: startsWith(github.ref, 'refs/tags/v')
         env:

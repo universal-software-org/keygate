@@ -21,9 +21,10 @@ cleanup() {
 }
 trap cleanup EXIT
 
-echo "[1/5] Building keygate-linux (--features fake-hello)..."
-cargo build --manifest-path "$ROOT/Cargo.toml" -p keygate-linux --features fake-hello --quiet
-BIN="$ROOT/target/debug/keygate-linux"
+PKG="${1:-keygate-linux}"
+echo "[1/5] Building $PKG (--features fake-hello)..."
+cargo build --manifest-path "$ROOT/Cargo.toml" -p "$PKG" --features fake-hello --quiet
+BIN="$ROOT/target/debug/$PKG"
 
 echo "[2/5] Generating throwaway Ed25519 keys..."
 ssh-keygen -q -t ed25519 -N "" -f "$TMP/user_key" -C "e2e-user"
@@ -119,4 +120,4 @@ grep -q "hello from the test server" "$TMP/ssh.out" || {
     exit 1
 }
 
-echo "PASS: keygate-linux end-to-end SSH login succeeded (500 ms guard + native Unix session + real OpenSSH)"
+echo "PASS: $PKG end-to-end SSH login succeeded (500 ms guard + native Unix session + real OpenSSH)"
