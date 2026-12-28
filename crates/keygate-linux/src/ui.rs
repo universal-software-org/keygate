@@ -165,7 +165,13 @@ impl Desktop for LinuxDesktop {
 
     fn keys(&self, _view: KeysView) {}
 
-    fn managed(&self, _ticket: u64, _news: News) {}
+    fn managed(&self, _ticket: u64, news: News) {
+        match news {
+            News::Failed(msg) => self.emit(&format!("failed {msg}")),
+            News::Warning(msg) => self.emit(&format!("warning {msg}")),
+            _ => {}
+        }
+    }
 
     fn vault(&self, view: VaultView) {
         self.emit(if view.unlocked_until.is_some() { "vault unlocked" } else { "vault locked" });

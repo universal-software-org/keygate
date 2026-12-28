@@ -60,6 +60,40 @@ def extract_copyrights(manifest_path: str) -> list[str]:
     return found[:6]
 
 
+def find_license_texts(pkgs: list[dict]) -> list[tuple[str, str]]:
+    """Extract canonical full license texts from cached crate manifests."""
+    targets = [
+        ("MIT", ["LICENSE-MIT", "LICENSE.MIT"], "Permission is hereby granted, free of charge"),
+        ("Apache-2.0", ["LICENSE-APACHE", "LICENSE-APACHE-2.0", "LICENSE.APACHE"], "Apache License"),
+        ("BSD-3-Clause", ["LICENSE-BSD", "LICENSE-BSD-3-Clause", "LICENSE"], "Redistribution and use in source and binary forms"),
+        ("ISC", ["LICENSE-ISC", "LICENSE"], "Permission to use, copy, modify, and/or distribute this software"),
+        ("Unicode-3.0", ["LICENSE-UNICODE", "LICENSE"], "UNICODE LICENSE V3"),
+        ("CDLA-Permissive-2.0", ["LICENSE", "LICENSE.md"], "Community Data License Agreement"),
+    ]
+    found: list[tuple[str, str]] = []
+    for spdx, names, marker in targets:
+        text = None
+        for p in pkgs:
+            if spdx.lower() not in (p.get("license") or "").lower():
+                continue
+            pkg_dir = pathlib.Path(p["manifest_path"]).parent
+            if not pkg_dir.is_dir():
+                continue
+            for name in names:
+                cand = pkg_dir / name
+                if cand.is_file():
+                    raw = cand.read_text(encoding="utf-8", errors="replace").strip()
+                    if marker.lower() in raw.lower():
+                        text = raw
+                        break
+            if text:
+                break
+        if not text:
+            raise RuntimeError(f"Could not find full license text for {spdx} in Cargo metadata")
+        found.append((spdx, text))
+    return found
+
+
 def main() -> int:
     pkgs = cargo_packages()
     lines: list[str] = [
@@ -109,21 +143,20 @@ def main() -> int:
     lines.extend(
         [
             "------------------------------------------------------------------------",
-            "3. License Texts & References",
+            "3. Full License Texts",
             "------------------------------------------------------------------------",
-            "",
-            "All Rust crates above are redistributed under their permissive licenses",
-            "(MIT, Apache-2.0, BSD-3-Clause, ISC, Unicode-3.0, or CDLA-Permissive-2.0,",
-            "enforced by deny.toml in CI). Full SPDX license texts are available at:",
-            "  - MIT:                https://spdx.org/licenses/MIT.html",
-            "  - Apache-2.0:         https://spdx.org/licenses/Apache-2.0.html",
-            "  - BSD-3-Clause:       https://spdx.org/licenses/BSD-3-Clause.html",
-            "  - ISC:                https://spdx.org/licenses/ISC.html",
-            "  - Unicode-3.0:        https://spdx.org/licenses/Unicode-3.0.html",
-            "  - CDLA-Permissive-2.0: https://spdx.org/licenses/CDLA-Permissive-2.0.html",
             "",
         ]
     )
+    for spdx, text in find_license_texts(pkgs):
+        lines.extend(
+            [
+                f"=== {spdx} ===",
+                "",
+                text,
+                "",
+            ]
+        )
 
     OUT.write_text("\n".join(lines), encoding="utf-8")
     print(f"Wrote {OUT.relative_to(ROOT)} ({len(pkgs)} Rust crates, {OUT.stat().st_size} bytes)")

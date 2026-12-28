@@ -8,27 +8,28 @@ Code: `crates/keygate-bridge` (the bridge), `crates/keygate-wire` (both formats 
 
 ## Reaching the PC
 
-The bridge listens on `127.0.0.1:7390` and nowhere else. The user makes it reachable from the tailnet, once:
+The bridge listens on `127.0.0.1:7390` and nowhere else. The user makes it reachable over a private network or VPN (never public Funnel):
 
-```
-tailscale serve --bg --tcp=7390 tcp://127.0.0.1:7390
-```
+- **Tailscale (automatic when `endpoints.txt` is absent):**
+  ```
+  tailscale serve --bg --tcp=7390 tcp://127.0.0.1:7390
+  ```
+  keygate shows that command while pairing if nothing forwards yet; it never runs it. Tailscale forwards bytes, so TLS is between the phone and the bridge.
+- **Any private network / VPN (`endpoints.txt`):**
+  Create `endpoints.txt` in Keygate's data directory with 1–4 endpoints (`IPv4:port`, `[IPv6]:port`, or `hostname:port`, one per line; `#` comments allowed). When present and valid, the bridge advertises those endpoints without invoking Tailscale (if missing, unreadable, or malformed, the bridge falls back to Tailscale).
 
-keygate shows that command while pairing if nothing forwards yet; it never runs it. Tailscale forwards bytes, so TLS is
-between the phone and the bridge. There is no Funnel.
-
-keygate starts the bridge only while a phone is paired or a pairing is open. A pairing needs the unlocked vault and takes
-one Windows Hello touch, which writes the phone into the vault file (`VAULT.md`).
+keygate starts the bridge only while a phone is paired or a pairing is open. A pairing needs the unlocked vault and takes one Windows Hello touch (phone pairing is currently supported by the Windows agent), which writes the phone into the vault file (`VAULT.md`).
 
 ## The QR code
 
-One line of text:
+One line of text. Single IPv4 endpoints use `keygate-pair-1` (backward compatible); IPv6, DNS hostnames, or multiple endpoints (up to 4, comma-separated) use `keygate-pair-2`:
 
 ```
-keygate-pair-1|<address>:<port>|<fingerprint>|<secret>
+keygate-pair-1|<ipv4>:<port>|<fingerprint>|<secret>
+keygate-pair-2|<endpoint1>[,<endpoint2>...]|<fingerprint>|<secret>
 ```
 
-- `address`: the PC's Tailscale IPv4 address. `port`: 7390.
+- `endpoint`: `IPv4:port`, `[IPv6]:port` (no scope ID), or `hostname:port`. The port is required; the bridge listens on 7390.
 - `fingerprint`: SHA-256 of the bridge's certificate (DER), base64url without padding.
 - `secret`: 32 random bytes, base64url without padding. Valid for one `pair` message, for two minutes.
 
@@ -225,6 +226,7 @@ app/project; everything else works without push.
 | `push-token` | Pairing id and FCM token | DPAPI, this user. Deleted with the phone or when FCM says it is gone |
 | `push-service-account.json` | Optional Google credential for direct self-hosted FCM | None. Overrides the default relay (fails closed if invalid) |
 | `push-relay.txt` | Optional custom `https://` relay URL or `off` | None. Overrides the default relay when `push-service-account.json` is absent |
+| `endpoints.txt` | Optional 1–4 advertised endpoints (`IPv4:port`, `[IPv6]:port`, `hostname:port`) | None. Overrides Tailscale discovery when valid; falls back to Tailscale if invalid |
 
 The QR code's secret is never written or logged.
 

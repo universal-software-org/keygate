@@ -162,6 +162,12 @@ fn desktop_enforces_500ms_guard_on_approvals_but_allows_immediate_deny() {
     };
 
     desktop.show_row(row(id1));
+    desktop.managed(1, keygate_host::broker::News::Failed("no security key found".into()));
+    {
+        let got = events.lock().unwrap();
+        assert!(got.iter().any(|l| l.contains("show 1 work prod (pinned)")), "got: {got:?}");
+        assert!(got.iter().any(|l| l.contains("failed no security key found")), "got: {got:?}");
+    }
     assert!(!controller.decide(1, Choice::Once), "approval before 500 ms must be ignored");
     assert!(controller.decide(1, Choice::Deny), "deny must work immediately");
     assert!(matches!(rx.try_recv(), Ok(Msg::Click { choice: Choice::Deny, .. })));

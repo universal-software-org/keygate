@@ -60,7 +60,7 @@ mod setup {
     }
 
     pub fn hook(_places: &Places) -> Option<keygate_linux::ui::EventHook> {
-        None
+        Some(Arc::new(|line: &str| eprintln!("keygate: {line}")))
     }
 
     pub fn start_ui(_places: &Places, controller: keygate_linux::ui::Controller) {
@@ -68,10 +68,21 @@ mod setup {
             std::thread::spawn(move || {
                 let mut line = String::new();
                 while std::io::stdin().read_line(&mut line).is_ok_and(|n| n > 0) {
-                    if let Some((id, choice)) = keygate_linux::ui::parse_decision(&line) {
+                    let trimmed = line.trim();
+                    if trimmed.is_empty() {
+                        line.clear();
+                        continue;
+                    }
+                    if trimmed.eq_ignore_ascii_case("unlock") {
+                        controller.unlock(keygate_core::machine::VaultTime::Hours4);
+                    } else if trimmed.eq_ignore_ascii_case("lock") {
+                        controller.lock_vault();
+                    } else if let Some((id, choice)) = keygate_linux::ui::parse_decision(trimmed) {
                         if !controller.decide(id, choice) {
                             eprintln!("keygate: ignored (wait 500 ms or unknown request id)");
                         }
+                    } else {
+                        eprintln!("keygate: commands: unlock | lock | once <id> | window <id> <15m|1h|4h|8h|20h> | deny <id>");
                     }
                     line.clear();
                 }
@@ -159,7 +170,11 @@ fn confirm_tty(prompt: &str) -> bool {
     }
     eprintln!("{prompt}\nType 'yes' to confirm:");
     let mut answer = String::new();
-    std::io::stdin().read_line(&mut answer).is_ok() && answer.trim().eq_ignore_ascii_case("yes")
+    let ok = match std::fs::File::open("/dev/tty") {
+        Ok(tty) => std::io::BufRead::read_line(&mut std::io::BufReader::new(tty), &mut answer).is_ok(),
+        Err(_) => std::io::stdin().read_line(&mut answer).is_ok(),
+    };
+    ok && answer.trim().eq_ignore_ascii_case("yes")
 }
 
 fn run_agent(places: &Places, socket_name: &str) -> Result<(), String> {

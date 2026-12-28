@@ -61,6 +61,7 @@ Section "Install"
   File "${SRCDIR}\keygate-agent.exe"
   File "${SRCDIR}\keygate-bridge.exe"
   File "..\LICENSE"
+  File "..\THIRD-PARTY-NOTICES.txt"
 
   WriteUninstaller "$INSTDIR\Uninstall.exe"
 
@@ -94,6 +95,7 @@ Section "Uninstall"
   Delete "$INSTDIR\keygate-agent.exe"
   Delete "$INSTDIR\keygate-bridge.exe"
   Delete "$INSTDIR\LICENSE"
+  Delete "$INSTDIR\THIRD-PARTY-NOTICES.txt"
   Delete "$INSTDIR\Uninstall.exe"
   RMDir "$INSTDIR"
 

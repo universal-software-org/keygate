@@ -29,7 +29,7 @@ fun firebaseValues(): Map<String, String> {
     return names.zip(values).toMap()
 }
 
-/** Where scripts/make-release-key.sh put the release key. */
+/** Where android/make-release-key.sh put the release key. */
 val keys = File(System.getenv("KEYGATE_ANDROID_KEYS") ?: "${System.getProperty("user.home")}/.config/keygate-android")
 /** The Rust library for the two ABIs and for this PC's tests, built by build.sh. */
 val rust = rootDir.resolve("build/rust")

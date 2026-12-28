@@ -49,13 +49,7 @@ impl Fido2Runner for CliFido2Runner {
             return Err("fido2-token -L failed".into());
         }
         let text = String::from_utf8_lossy(&out.stdout);
-        let devices: Vec<String> = text
-            .lines()
-            .filter_map(|line| line.split(':').next())
-            .map(str::trim)
-            .filter(|s| !s.is_empty())
-            .map(str::to_owned)
-            .collect();
+        let devices = parse_device_list(&text);
         if devices.is_empty() {
             return Err("no FIDO2 security key found".into());
         }
@@ -273,5 +267,26 @@ impl<R: Fido2Runner> Hello for Fido2Gate<R> {
             return Box::new(Fido2Request { cancelled: Arc::new(AtomicBool::new(false)) });
         }
         self.sign(message, done)
+    }
+}
+
+/// Parses `fido2-token -L` lines (`<device>: vendor=...`), preserving schemes like `ioreg://<id>`.
+pub fn parse_device_list(text: &str) -> Vec<String> {
+    text.lines()
+        .map(|line| line.split_once(": ").map(|(dev, _)| dev).unwrap_or(line).trim())
+        .filter(|s| !s.is_empty())
+        .map(str::to_owned)
+        .collect()
+}
+
+#[cfg(test)]
+mod tests {
+    use super::parse_device_list;
+
+    #[test]
+    fn parses_linux_and_macos_fido2_device_paths() {
+        let out = "/dev/hidraw0: vendor=0x1050, product=0x0407 (Yubico)\n\
+                   ioreg://4294968913: vendor=0x1050, product=0x0407 (Yubico)\n";
+        assert_eq!(parse_device_list(out), vec!["/dev/hidraw0", "ioreg://4294968913"]);
     }
 }
