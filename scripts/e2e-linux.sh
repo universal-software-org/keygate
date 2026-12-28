@@ -69,7 +69,8 @@ done
 grep -q "^vault unlocked$" "$TMP/fake-ui.log" || { echo "vault did not unlock"; cat "$TMP/fake-ui.log" "$TMP/agent.err"; exit 1; }
 
 # Launch real OpenSSH in the background so we can drive the 500 ms guard + approval
-SSH_AUTH_SOCK="$SOCK" timeout 15 /usr/bin/ssh \
+SSH_AUTH_SOCK="$SOCK" /usr/bin/ssh \
+    -o ConnectTimeout=10 \
     -o BatchMode=yes \
     -o IdentitiesOnly=no \
     -o IdentityFile=/dev/null \

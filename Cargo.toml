@@ -4,7 +4,7 @@ members = ["crates/keygate-core", "crates/keygate-wire", "crates/keygate-host", 
 
 [workspace.package]
 license = "MIT"
-repository = "https://github.com/ke-d/keygate"
+repository = "https://github.com/universal-software-org/keygate"
 
 # Signature checks are very slow unoptimised, and the property tests make many.
 [profile.dev.package."*"]

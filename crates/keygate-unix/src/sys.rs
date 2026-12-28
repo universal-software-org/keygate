@@ -1,7 +1,9 @@
 //! Thin, audited wrappers around Unix system calls (Linux & macOS).
 
 use std::io;
-use std::os::fd::{AsRawFd, BorrowedFd, FromRawFd, OwnedFd};
+use std::os::fd::{AsRawFd, BorrowedFd, OwnedFd};
+#[cfg(target_os = "linux")]
+use std::os::fd::FromRawFd;
 use std::time::Duration;
 
 #[cfg(target_os = "linux")]

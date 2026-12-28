@@ -9,7 +9,7 @@
 #   install-wsl.sh --uninstall           # restore OpenSSH symlinks and remove keygate-ssh
 set -euo pipefail
 
-REPO="${KEYGATE_REPO:-ke-d/keygate}"
+REPO="${KEYGATE_REPO:-universal-software-org/keygate}"
 VERSION="latest"
 FROM_DIR=""
 UNINSTALL=0

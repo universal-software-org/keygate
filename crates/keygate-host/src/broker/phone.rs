@@ -352,10 +352,10 @@ impl<H: Hello, D: Desktop, C: Clock> Broker<H, D, C> {
         // A file changed outside keygate, which no job told the machine about.
         let unchanged = self.vault_keys.get(&key).map(|v| v.file_hash);
         if unchanged.is_none_or(|hash| self.records.get(&key).and_then(|r| self.present(r)) != Some(hash)) {
+            self.event(Event::DropVaultKey(key));
             if self.on_phone.contains(&row) {
                 self.link.not_accepted(row);
             }
-            self.event(Event::DropVaultKey(key));
             return;
         }
         self.why = TIMED_OUT;

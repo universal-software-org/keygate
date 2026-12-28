@@ -62,12 +62,12 @@ bash android/build.sh --google-services /path/to/google-services.json
 
 ### Windows
 1. Disable the built-in Windows `ssh-agent` service (and any other SSH agent using `\\.\pipe\openssh-ssh-agent`).
-2. Download and run **`keygate-setup.exe`** from the [latest GitHub Release](https://github.com/ke-d/keygate/releases/latest).
+2. Download and run **`keygate-setup.exe`** from the [latest GitHub Release](https://github.com/universal-software-org/keygate/releases/latest).
    - Installs `keygate.exe`, `keygate-agent.exe`, and `keygate-bridge.exe` to `C:\Program Files\keygate`, adds Start Menu + Startup shortcuts, registers in Windows **Installed Apps**, and starts Keygate.
    - **To update:** run the new `keygate-setup.exe` (stops the old agent, replaces binaries, and preserves keys, vault, and history in `%LOCALAPPDATA%\keygate`).
    - *(CLI alternative)* PowerShell installer/updater with SHA-256 verification:
      ```powershell
-     irm https://raw.githubusercontent.com/ke-d/keygate/main/scripts/install.ps1 | iex
+     irm https://raw.githubusercontent.com/universal-software-org/keygate/main/scripts/install.ps1 | iex
      ```
 
 ### Android (optional, for phone approval)
@@ -79,7 +79,7 @@ bash android/build.sh --google-services /path/to/google-services.json
    - **Without Tailscale (WireGuard, ZeroTier, SSH tunnel, or any TCP pass-through forwarder):**
      Create `endpoints.txt` in Keygate's data directory (`%LOCALAPPDATA%\keygate` on Windows, `~/.local/share/keygate` on Linux, `~/Library/Application Support/Keygate` on macOS) with 1–4 endpoints (`IPv4:port`, `[IPv6]:port`, or `hostname:port`), one per line. The bridge stays on `127.0.0.1:7390` and advertises those endpoints without requiring Tailscale.
 2. **Install & auto-update with [Obtainium](https://github.com/ImranR98/Obtainium):**
-   - Open Obtainium → **Add App** → enter `https://github.com/ke-d/keygate` → **Add** → **Install**.
+   - Open Obtainium → **Add App** → enter `https://github.com/universal-software-org/keygate` → **Add** → **Install**.
    - Obtainium tracks GitHub Releases and installs `keygate.apk` updates in place (no re-pairing needed).
    - *(Or download `keygate.apk` directly from Releases and install with `adb install -r keygate.apk`.)*
 3. In Keygate on the PC, unlock the vault, click **Pair a phone**, scan the QR code in the app, and compare the 12-character code before confirming.
@@ -87,7 +87,7 @@ bash android/build.sh --google-services /path/to/google-services.json
 ### Linux
 Requires a FIDO2 security key with `hmac-secret` support (`fido2-tools` / `libfido2`) and `systemd-logind` for screen-lock detection (unknown lock states fail closed).
 
-1. Download `keygate-linux-x86_64.tar.gz` from the [latest GitHub Release](https://github.com/ke-d/keygate/releases/latest) (or build with `cargo build --release --locked -p keygate-linux -p keygate-bridge`) and install `keygate-linux` and `keygate-bridge` to a root-owned directory such as `/usr/local/bin`.
+1. Download `keygate-linux-x86_64.tar.gz` from the [latest GitHub Release](https://github.com/universal-software-org/keygate/releases/latest) (or build with `cargo build --release --locked -p keygate-linux -p keygate-bridge`) and install `keygate-linux` and `keygate-bridge` to a root-owned directory such as `/usr/local/bin`.
 2. Import a key: `keygate-linux import --comment work --host server.example < ~/.ssh/id_ed25519`
 3. Start the agent: `keygate-linux run --pipe agent.sock` (listens on `$XDG_RUNTIME_DIR/keygate/agent.sock`, mode `0600` inside a `0700` directory).
 4. Point SSH at the socket in `~/.ssh/config` (and disable `ControlMaster` so multiplexed sockets cannot bypass the agent):
@@ -109,7 +109,7 @@ Downloads `keygate-ssh`, verifies `SHA256SUMS.txt`, installs to `~/.local/lib/ke
 
 ```bash
 # Install or update to the latest GitHub Release
-curl -fsSL https://raw.githubusercontent.com/ke-d/keygate/main/scripts/install-wsl.sh | bash
+curl -fsSL https://raw.githubusercontent.com/universal-software-org/keygate/main/scripts/install-wsl.sh | bash
 
 # Or run locally (supports --version v0.1.0, --from-dir DIR, --uninstall)
 bash scripts/install-wsl.sh

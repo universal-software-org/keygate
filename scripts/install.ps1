@@ -13,7 +13,7 @@ Does not add antivirus exclusions or touch existing keys, vault, or history.
 [CmdletBinding()]
 param(
     [string]$Version = "latest",
-    [string]$Repo = "ke-d/keygate",
+    [string]$Repo = "universal-software-org/keygate",
     [string]$FromDir = "",
     [string]$InstallDir = "$env:ProgramFiles\keygate",
     [string]$Pipe = "openssh-ssh-agent",
