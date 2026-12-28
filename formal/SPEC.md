@@ -1,6 +1,6 @@
 # keygate approval rules
 
-**Status: approved by the user on 2026-12-26 (version with one vault for the PC and the phone).** This file and `keygate.qnt` are locked by
+**Status: approved by the user on 2026-12-27 (one vault for PC and phone; cross-platform native Unix session & hardware touch wording).** This file and `keygate.qnt` are locked by
 hash in `spec.lock`, and the code has to follow them. A failing check is never fixed by loosening a rule.
 
 keygate holds SSH keys and signs login requests. These rules say when it may sign.
@@ -9,8 +9,9 @@ keygate holds SSH keys and signs login requests. These rules say when it may sig
 needs your approval, on the PC or on the paired phone, or a window you opened before.
 
 ## Words used
-- **Session:** one agent thread or terminal, known by a key pair that exists only in that session's memory.
+- **Session:** one agent thread or terminal, known by an in-memory key pair for that session (held by its WSL helper on Windows, or by keygate itself from kernel-verified peer ancestry on native Unix).
 - **Proof:** a single-use message signed by the session's key. It shows which session a request comes from.
+- **Hello (hardware touch):** the platform's per-use hardware gesture that derives a deterministic key-wrapping secret (Windows Hello on Windows, FIDO2 `hmac-secret` on Linux, Secure Enclave Touch ID on macOS).
 - **Vault:** what holds the keys. One Hello touch unlocks it for the time you pick: 1, 4, 8 or 20 hours. It locks when that time is up, on
   "Lock now" and when keygate quits. Locking the screen does not lock it. "Refresh" is one more touch, which starts the time you pick from now.
 - **Row:** one request waiting for your answer. It is on the PC's screen and on the phone at the same time, and the first answer counts, also a
