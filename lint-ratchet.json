@@ -1,0 +1,65 @@
+{
+ "copies": ["npx", "--yes", "jscpd@4.3.1", "--silent", "--max-lines", "100000", "--max-size", "10mb", "--min-tokens", "70", "--format", "rust,kotlin,typescript,javascript,python", "--ignore", "**/tests/**,**/test/**", "."],
+ "known": {
+  "android/app/src/main/java/org/universalsoftware/keygate/device/DeviceStore.kt": {
+   "copy-paste": [7]
+  },
+  "android/app/src/main/java/org/universalsoftware/keygate/net/Link.kt": {
+   "copy-paste": [7]
+  },
+  "crates/keygate-bridge/src/files.rs": {
+   "copy-paste": [10]
+  },
+  "crates/keygate-bridge/src/net.rs": {
+   "copy-paste": [14, 14]
+  },
+  "crates/keygate-bridge/src/serve.rs": {
+   "copy-paste": [9]
+  },
+  "crates/keygate-bridge/src/unix.rs": {
+   "copy-paste": [18, 12, 10]
+  },
+  "crates/keygate-bridge/src/win.rs": {
+   "copy-paste": [21, 21, 18, 18, 12, 10, 10, 10, 9, 9, 8]
+  },
+  "crates/keygate-host/src/broker/phone.rs": {
+   "copy-paste": [12, 12, 9]
+  },
+  "crates/keygate-host/src/store.rs": {
+   "copy-paste": [12]
+  },
+  "crates/keygate-host/src/vault.rs": {
+   "copy-paste": [12]
+  },
+  "crates/keygate-linux/src/fake.rs": {
+   "copy-paste": [12, 9, 7]
+  },
+  "crates/keygate-linux/src/main.rs": {
+   "copy-paste": [60, 36, 32, 27, 20, 13, 13, 12, 7]
+  },
+  "crates/keygate-mac/src/main.rs": {
+   "copy-paste": [60, 36, 32, 27, 20, 14, 14, 13, 13, 12, 7]
+  },
+  "crates/keygate-ssh/src/session.rs": {
+   "copy-paste": [15, 13, 9, 8]
+  },
+  "crates/keygate-unix/src/session.rs": {
+   "copy-paste": [15, 13, 9, 8]
+  },
+  "crates/keygate-win/src/win/fake.rs": {
+   "copy-paste": [12, 9, 7]
+  },
+  "crates/keygate-win/src/win/harden.rs": {
+   "copy-paste": [20, 20, 12, 12, 10, 9, 9, 8]
+  },
+  "crates/keygate-win/src/win/prompt.rs": {
+   "copy-paste": [27, 14, 14, 12]
+  },
+  "crates/keygate-win/src/win/sys.rs": {
+   "copy-paste": [18]
+  },
+  "crates/keygate-win/src/win/window.rs": {
+   "copy-paste": [27, 14, 14, 12, 10, 10, 6, 6]
+  }
+ }
+}
