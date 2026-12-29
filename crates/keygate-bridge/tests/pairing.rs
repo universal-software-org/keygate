@@ -272,10 +272,7 @@ fn all_three_connect_modes_work_end_to_end() {
         assert_eq!(phone.pair(&SECRET, "Pixel"), Some(PairState::Waiting), "mode={mode}");
         let FromBridge::Pair(attempt) = bridge.receive() else { panic!() };
         assert_eq!(attempt.address, address, "attempt must cover the exact advertised QR address");
-        bridge.send(ToBridge::Phone(Some(ipc::Phone {
-            pairing: [7; 16],
-            connection: attempt.connection.try_into().unwrap(),
-        })));
+        bridge.send(ToBridge::Phone(Some(ipc::Phone { pairing: [7; 16], connection: attempt.connection.try_into().unwrap() })));
         settle();
         assert_eq!(phone.pair_status(), Some(PairState::Confirmed));
         phone.pairing = [7; 16];

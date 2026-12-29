@@ -325,7 +325,8 @@ pub fn scan_words(view: &ScanView) -> (String, Option<String>) {
         None => ("Starting the phone bridge...".into(), None),
         Some(Reach::Ready) => {
             let via = transport_summary(&view.transports);
-            let mut text = format!("Listening on {via}. Scan this code with the Keygate app on your phone. It works for two minutes.");
+            let mut text =
+                format!("Listening on {via}. Scan this code with the Keygate app on your phone. It works for two minutes.");
             if view.hints.contains(&NetHint::EndpointsTruncated) {
                 text.push_str(" (Some extra interfaces were omitted; max 4 endpoints.)");
             }
@@ -352,7 +353,9 @@ pub fn scan_words(view: &ScanView) -> (String, Option<String>) {
                 )
             } else if view.hints.contains(&NetHint::TailscaleConflict) {
                 (
-                    format!("Tailscale serve on port {port} is forwarding elsewhere or terminating TLS. Remove that serve rule, use a Private LAN, or enter a forwarded/VPN address below."),
+                    format!(
+                        "Tailscale serve on port {port} is forwarding elsewhere or terminating TLS. Remove that serve rule, use a Private LAN, or enter a forwarded/VPN address below."
+                    ),
                     None,
                 )
             } else {
@@ -373,10 +376,9 @@ pub fn scan_words(view: &ScanView) -> (String, Option<String>) {
             };
             (msg, None)
         }
-        Some(Reach::PortTaken) => (
-            format!("Another program listens on 127.0.0.1:{port}. Close it; the code appears then."),
-            None,
-        ),
+        Some(Reach::PortTaken) => {
+            (format!("Another program listens on 127.0.0.1:{port}. Close it; the code appears then."), None)
+        }
     };
     if let Some(err) = &view.manual_error {
         text = format!("{err}\n{text}");

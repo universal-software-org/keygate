@@ -534,7 +534,10 @@ fn a_row_that_is_said_twice_is_listed_once() {
 fn the_locked_main_window_is_only_the_locked_page() {
     let mut w = Waiting::default();
     w.main.open(ms(0));
-    assert_eq!((w.main.page(), w.main.pages()), (Page::Allowed, &[Page::Allowed, Page::History, Page::Keys, Page::Phone, Page::About][..]));
+    assert_eq!(
+        (w.main.page(), w.main.pages()),
+        (Page::Allowed, &[Page::Allowed, Page::History, Page::Keys, Page::Phone, Page::About][..])
+    );
     for page in [Page::Allowed, Page::History, Page::Keys, Page::Phone] {
         w.set_locked(false, ms(100));
         w.main.select(page, ms(100));

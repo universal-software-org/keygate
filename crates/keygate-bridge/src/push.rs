@@ -79,7 +79,7 @@ struct Account {
 }
 
 enum Route {
-    Direct(Account),
+    Direct(Box<Account>),
     Relay(String),
     Disabled,
 }
@@ -101,9 +101,7 @@ fn parse_account(file: std::fs::File) -> Option<Account> {
 
 fn parse_relay_url(raw: &str, allow_http: bool) -> Option<String> {
     let trimmed = raw.trim();
-    let rest = trimmed
-        .strip_prefix("https://")
-        .or_else(|| if allow_http { trimmed.strip_prefix("http://") } else { None })?;
+    let rest = trimmed.strip_prefix("https://").or_else(|| if allow_http { trimmed.strip_prefix("http://") } else { None })?;
     if rest.is_empty() {
         return None;
     }
@@ -120,7 +118,7 @@ fn parse_relay_url(raw: &str, allow_http: bool) -> Option<String> {
 /// Evaluates the active push route. Override files fail closed: only `NotFound` falls through.
 fn resolve_route(dir: &Path, endpoints: &Endpoints) -> Route {
     match std::fs::File::open(dir.join(ACCOUNT_FILE)) {
-        Ok(file) => return parse_account(file).map_or(Route::Disabled, Route::Direct),
+        Ok(file) => return parse_account(file).map_or(Route::Disabled, |a| Route::Direct(Box::new(a))),
         Err(e) if e.kind() == ErrorKind::NotFound => {}
         Err(_) => return Route::Disabled,
     }
@@ -323,7 +321,7 @@ fn relay_error(body: &str, expected: &str) -> bool {
 impl Sender for Fcm {
     fn send(&mut self, token: &str, ttl: Duration, quiet: bool) -> Result<(), Failed> {
         match resolve_route(&self.dir, &self.endpoints) {
-            Route::Direct(account) => self.send_direct(account, token, ttl, quiet),
+            Route::Direct(account) => self.send_direct(*account, token, ttl, quiet),
             Route::Relay(url) => self.send_relay(&url, token, ttl, quiet),
             Route::Disabled => Err(Failed::Fatal),
         }

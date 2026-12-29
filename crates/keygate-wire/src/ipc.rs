@@ -479,9 +479,7 @@ impl FromBridge {
                 fingerprint: r.array()?,
                 address: r.text(MAX_ADDRESS)?,
                 reach: *REACH.get(usize::from(r.u8()?)).ok_or(WireError::Format)?,
-                transports: r.list(MAX_TRANSPORTS, |r| {
-                    TRANSPORT.get(usize::from(r.u8()?)).copied().ok_or(WireError::Format)
-                })?,
+                transports: r.list(MAX_TRANSPORTS, |r| TRANSPORT.get(usize::from(r.u8()?)).copied().ok_or(WireError::Format))?,
                 hints: r.list(MAX_HINTS, |r| match r.u8()? {
                     0 => Ok(NetHint::PublicLan),
                     1 => Ok(NetHint::DomainLan),

@@ -23,8 +23,8 @@ use windows::Win32::UI::Input::KeyboardAndMouse::IsWindowEnabled;
 use windows::Win32::UI::WindowsAndMessaging::{
     BM_GETCHECK, CWP_SKIPDISABLED, CWP_SKIPINVISIBLE, ChildWindowFromPointEx, EnumChildWindows, EnumWindows, GWL_EXSTYLE,
     GetClassNameW, GetClientRect, GetDlgCtrlID, GetForegroundWindow, GetWindowLongW, GetWindowRect, GetWindowThreadProcessId,
-    IsIconic, IsWindowVisible, PostMessageW, SMTO_ABORTIFHUNG, SendMessageTimeoutW, WM_GETTEXT, WM_KEYDOWN, WM_KEYUP,
-    WM_SETTEXT, WS_EX_TOPMOST,
+    IsIconic, IsWindowVisible, PostMessageW, SMTO_ABORTIFHUNG, SendMessageTimeoutW, WM_GETTEXT, WM_KEYDOWN, WM_KEYUP, WM_SETTEXT,
+    WS_EX_TOPMOST,
 };
 use windows::core::{BOOL, PWSTR};
 

@@ -49,11 +49,7 @@ pub struct Tailscale;
 
 fn find_tailscale() -> PathBuf {
     let candidates: &[&str] = if cfg!(target_os = "macos") {
-        &[
-            "/Applications/Tailscale.app/Contents/MacOS/Tailscale",
-            "/opt/homebrew/bin/tailscale",
-            "/usr/local/bin/tailscale",
-        ]
+        &["/Applications/Tailscale.app/Contents/MacOS/Tailscale", "/opt/homebrew/bin/tailscale", "/usr/local/bin/tailscale"]
     } else {
         &["/usr/bin/tailscale", "/usr/local/bin/tailscale"]
     };

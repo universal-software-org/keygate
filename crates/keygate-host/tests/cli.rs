@@ -67,7 +67,10 @@ fn version_and_update_commands() {
     assert_eq!(p("update"), Ok(Command::Update));
     assert!(p("update extra").is_err());
 
-    assert_eq!(p("open-url https://github.com/universal-software-org/keygate"), Ok(Command::OpenUrl("https://github.com/universal-software-org/keygate".into())));
+    assert_eq!(
+        p("open-url https://github.com/universal-software-org/keygate"),
+        Ok(Command::OpenUrl("https://github.com/universal-software-org/keygate".into()))
+    );
     assert!(p("open-url").is_err());
     assert!(p("open-url http://example.com").is_err());
     assert!(p("open-url https://evil.example/foo").is_err());

@@ -323,7 +323,12 @@ impl Shared {
     }
 
     /// The token the paired phone registered.
-    pub fn register(&self, token: &str, kind: Option<keygate_wire::phone::PushKind>, env: Option<keygate_wire::phone::PushEnv>) -> bool {
+    pub fn register(
+        &self,
+        token: &str,
+        kind: Option<keygate_wire::phone::PushKind>,
+        env: Option<keygate_wire::phone::PushEnv>,
+    ) -> bool {
         let mut state = self.state();
         let Some(pairing) = state.phone.as_ref().map(|p| p.pairing) else { return false };
         let Some(encoded) = push::encode_token(token, kind, env) else {

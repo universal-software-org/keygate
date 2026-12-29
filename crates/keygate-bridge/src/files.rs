@@ -42,10 +42,7 @@ pub fn save(dir: &Path, name: &str, protect: &dyn Protect, plain: &[u8]) -> bool
         use std::os::unix::fs::OpenOptionsExt;
         opts.mode(0o600);
     }
-    opts.open(&part)
-        .and_then(|mut f| f.write_all(&sealed))
-        .and_then(|()| std::fs::rename(&part, dir.join(name)))
-        .is_ok()
+    opts.open(&part).and_then(|mut f| f.write_all(&sealed)).and_then(|()| std::fs::rename(&part, dir.join(name))).is_ok()
 }
 
 pub fn load(dir: &Path, name: &str, protect: &dyn Protect) -> Option<Zeroizing<Vec<u8>>> {

@@ -223,8 +223,14 @@ pub fn create() -> Result<View> {
         child(window, w!("STATIC"), "", SS_NOPREFIX, WINDOW_EX_STYLE(0), ID_NOTE)?;
         // Created before `list` so "Remove" sits above `list` in Z-order when placed over the phone row.
         button(window, ID_REMOVE_PHONE, "Remove")?;
-        let list =
-            child(window, w!("keygate-list"), "", WS_CLIPCHILDREN.0 | WS_CLIPSIBLINGS.0 | WS_VSCROLL.0, WS_EX_CONTROLPARENT, ID_LIST)?;
+        let list = child(
+            window,
+            w!("keygate-list"),
+            "",
+            WS_CLIPCHILDREN.0 | WS_CLIPSIBLINGS.0 | WS_VSCROLL.0,
+            WS_EX_CONTROLPARENT,
+            ID_LIST,
+        )?;
         button(window, ID_END_WINDOWS, "End all")?;
         button(window, ID_IMPORT_KEY, "Import key")?;
         button(window, ID_NEW_KEY, "New key")?;
@@ -994,7 +1000,9 @@ fn about_words() -> Vec<(String, String)> {
     if let Some(u) = state(|s| s.update.clone()) {
         let detail = if let Some(status) = u.status {
             if u.available.is_some() {
-                format!("{status} Installing locks the vault and ends current approvals. Unsigned builds show 'Unknown publisher' in UAC.")
+                format!(
+                    "{status} Installing locks the vault and ends current approvals. Unsigned builds show 'Unknown publisher' in UAC."
+                )
             } else {
                 status
             }

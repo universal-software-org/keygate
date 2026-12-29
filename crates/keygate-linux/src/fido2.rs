@@ -100,12 +100,12 @@ impl Fido2Runner for CliFido2Runner {
             .stderr(Stdio::null())
             .spawn()
             .map_err(|_| HelloError::Failed)?;
-        if let Some(mut stdin) = child.stdin.take() {
-            if stdin.write_all(input.as_bytes()).is_err() {
-                let _ = child.kill();
-                let _ = child.wait();
-                return Err(HelloError::Failed);
-            }
+        if let Some(mut stdin) = child.stdin.take()
+            && stdin.write_all(input.as_bytes()).is_err()
+        {
+            let _ = child.kill();
+            let _ = child.wait();
+            return Err(HelloError::Failed);
         }
         loop {
             if cancelled.load(Ordering::Acquire) {

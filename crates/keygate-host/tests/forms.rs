@@ -111,8 +111,12 @@ fn the_form_becomes_the_job_with_counting_tickets() {
     f.set_lock(true);
     let (ticket, got) = job(f.submit(DEAF));
     assert_eq!(ticket, 1);
-    let form =
-        keygate_host::broker::Form { name: "laptop".into(), time: WindowTime::Hour, end_on_lock: true, servers: vec![vec![2; 4]] };
+    let form = keygate_host::broker::Form {
+        name: "laptop".into(),
+        time: WindowTime::Hour,
+        end_on_lock: true,
+        servers: vec![vec![2; 4]],
+    };
     assert_eq!(got, Job::New { form, backup: None });
     // Once sent, nothing is sent twice.
     assert!(f.busy() && !f.editable() && f.submit(ms(900)).is_none());

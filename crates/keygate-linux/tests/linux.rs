@@ -102,7 +102,12 @@ fn fido2_gate_creates_0600_cred_and_is_deterministic_and_cancellable() {
 
     let sign_once = |msg: &[u8]| {
         let (tx, rx) = channel();
-        let _req = gate.sign(msg.to_vec(), Box::new(move |r| { let _ = tx.send(r); }));
+        let _req = gate.sign(
+            msg.to_vec(),
+            Box::new(move |r| {
+                let _ = tx.send(r);
+            }),
+        );
         rx.recv_timeout(Duration::from_secs(2)).unwrap().unwrap()
     };
     let a1 = sign_once(b"challenge-A");
@@ -113,7 +118,12 @@ fn fido2_gate_creates_0600_cred_and_is_deterministic_and_cancellable() {
 
     runner.hang.store(true, Ordering::Release);
     let (tx, rx) = channel();
-    let req = gate.sign(b"challenge-C".to_vec(), Box::new(move |r| { let _ = tx.send(r); }));
+    let req = gate.sign(
+        b"challenge-C".to_vec(),
+        Box::new(move |r| {
+            let _ = tx.send(r);
+        }),
+    );
     std::thread::sleep(Duration::from_millis(30));
     req.cancel();
     assert_eq!(rx.recv_timeout(Duration::from_secs(2)).unwrap(), Err(HelloError::Cancelled));

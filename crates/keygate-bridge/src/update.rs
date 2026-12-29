@@ -65,7 +65,13 @@ pub fn fetch_manifest_from(url: &str, allow_http: bool) -> Result<String, String
         .map_err(|e| format!("could not read update manifest: {e}"))
 }
 
-pub fn download_installer(channel: &str, version: &str, out: &Path, expected_sha256: &str, expected_size: u64) -> Result<(), String> {
+pub fn download_installer(
+    channel: &str,
+    version: &str,
+    out: &Path,
+    expected_sha256: &str,
+    expected_size: u64,
+) -> Result<(), String> {
     let url = installer_url(channel, version)?;
     // Retry once on hash mismatch in case a rolling Nightly release was replaced mid-download.
     match download_to_file_from(&url, out, expected_sha256, expected_size, false) {

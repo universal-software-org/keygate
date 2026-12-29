@@ -71,10 +71,7 @@ fn update_decisions_follow_semver_and_wait_for_stable_on_channel_switch() {
     );
 
     // Older current -> Available.
-    assert_eq!(
-        decide_update(Version::stable(0, 0, 9), &m010, Channel::Stable),
-        UpdateDecision::Available(m010.clone())
-    );
+    assert_eq!(decide_update(Version::stable(0, 0, 9), &m010, Channel::Stable), UpdateDecision::Available(m010.clone()));
 
     // Nightly 0.1.1-nightly.5 switching to Stable when Stable is still 0.1.0 -> WaitingForStable.
     assert_eq!(
@@ -85,10 +82,7 @@ fn update_decisions_follow_semver_and_wait_for_stable_on_channel_switch() {
     // Once Stable 0.1.1 arrives, Nightly 0.1.1-nightly.5 upgrades cleanly.
     let raw011 = sign_manifest(&sample_body("stable", "0.1.1"), &stable_key);
     let m011 = verify_manifest_with_key(&raw011, Channel::Stable, &stable_key.verifying_key().to_bytes()).unwrap();
-    assert_eq!(
-        decide_update(Version::nightly(0, 1, 1, 5), &m011, Channel::Stable),
-        UpdateDecision::Available(m011)
-    );
+    assert_eq!(decide_update(Version::nightly(0, 1, 1, 5), &m011, Channel::Stable), UpdateDecision::Available(m011));
 }
 
 #[test]

@@ -5,6 +5,7 @@
 //! a hostile host on the LAN cannot evict the phone's handshake; every connection has a tight handshake deadline and
 //! a bounded overall deadline; and once failures pile up, each is answered late. A success is never made to wait.
 
+use std::collections::btree_map::Entry;
 use std::collections::{BTreeMap, VecDeque};
 use std::io::{self, Read, Write};
 use std::net::{IpAddr, Ipv4Addr, Shutdown, TcpListener, TcpStream};
@@ -74,17 +75,11 @@ impl Table {
                 }
             }
         }
-        while self
-            .slots
-            .iter()
-            .filter(|s| !s.proven && s.peer_ip.is_none_or(|ip| ip.is_loopback()) == is_loopback)
-            .count()
+        while self.slots.iter().filter(|s| !s.proven && s.peer_ip.is_none_or(|ip| ip.is_loopback()) == is_loopback).count()
             >= STRANGERS
         {
-            let Some(at) = self
-                .slots
-                .iter()
-                .position(|s| !s.proven && s.peer_ip.is_none_or(|ip| ip.is_loopback()) == is_loopback)
+            let Some(at) =
+                self.slots.iter().position(|s| !s.proven && s.peer_ip.is_none_or(|ip| ip.is_loopback()) == is_loopback)
             else {
                 return;
             };
@@ -195,15 +190,13 @@ pub fn listen(shared: &Arc<Shared>, mut initial_loopback: Option<TcpListener>, p
 
     while !shared.stopping() {
         // Ensure loopback listener is bound.
-        if !listeners.contains_key(&Ipv4Addr::LOCALHOST) {
-            let bound = initial_loopback
-                .take()
-                .or_else(|| TcpListener::bind((Ipv4Addr::LOCALHOST, port)).ok());
+        if let Entry::Vacant(slot) = listeners.entry(Ipv4Addr::LOCALHOST) {
+            let bound = initial_loopback.take().or_else(|| TcpListener::bind((Ipv4Addr::LOCALHOST, port)).ok());
             match bound {
                 Some(l) => {
                     let _ = l.set_nonblocking(true);
                     let bound_port = l.local_addr().ok().map(|a| a.port());
-                    listeners.insert(Ipv4Addr::LOCALHOST, l);
+                    slot.insert(l);
                     shared.state().port = bound_port;
                     shared.poke();
                 }
@@ -215,11 +208,7 @@ pub fn listen(shared: &Arc<Shared>, mut initial_loopback: Option<TcpListener>, p
             }
         }
 
-        let actual_port = listeners
-            .get(&Ipv4Addr::LOCALHOST)
-            .and_then(|l| l.local_addr().ok())
-            .map(|a| a.port())
-            .unwrap_or(port);
+        let actual_port = listeners.get(&Ipv4Addr::LOCALHOST).and_then(|l| l.local_addr().ok()).map(|a| a.port()).unwrap_or(port);
 
         // Reconcile non-loopback per-interface listeners when desired IPs change or every `limits.tick`.
         let desired = shared.desired_bind_ips();

@@ -7,7 +7,6 @@
 use std::collections::VecDeque;
 use std::io::Read;
 
-
 use keygate_core::approval;
 use keygate_core::machine::VaultTime;
 use keygate_wire::ipc::{ConnectMode, NetHint, Reach, Transport};
@@ -378,18 +377,12 @@ impl<H: Hello, D: Desktop, C: Clock> Broker<H, D, C> {
                 return;
             };
             if let Err(e) = files::save_endpoints(&self.dir, &format!("{}\n", ep.format())) {
-                self.desktop.scan(Some(ScanView {
-                    manual_error: Some(format!("Could not save endpoints.txt: {e}")),
-                    ..base
-                }));
+                self.desktop.scan(Some(ScanView { manual_error: Some(format!("Could not save endpoints.txt: {e}")), ..base }));
                 return;
             }
         }
         if let Err(e) = files::save_connect_mode(&self.dir, mode) {
-            self.desktop.scan(Some(ScanView {
-                manual_error: Some(format!("Could not save bridge-mode.txt: {e}")),
-                ..base
-            }));
+            self.desktop.scan(Some(ScanView { manual_error: Some(format!("Could not save bridge-mode.txt: {e}")), ..base }));
             return;
         }
         self.begin_scan();
@@ -408,10 +401,7 @@ impl<H: Hello, D: Desktop, C: Clock> Broker<H, D, C> {
             return;
         };
         if let Err(e) = files::save_endpoints(&self.dir, &format!("{}\n", ep.format())) {
-            self.desktop.scan(Some(ScanView {
-                manual_error: Some(format!("Could not save endpoints.txt: {e}")),
-                ..base
-            }));
+            self.desktop.scan(Some(ScanView { manual_error: Some(format!("Could not save endpoints.txt: {e}")), ..base }));
             return;
         }
         let _ = files::save_connect_mode(&self.dir, ConnectMode::Custom);
@@ -423,10 +413,7 @@ impl<H: Hello, D: Desktop, C: Clock> Broker<H, D, C> {
             return;
         };
         if let Err(e) = files::backup_endpoints(&self.dir) {
-            self.desktop.scan(Some(ScanView {
-                manual_error: Some(format!("Could not reset endpoints.txt: {e}")),
-                ..base
-            }));
+            self.desktop.scan(Some(ScanView { manual_error: Some(format!("Could not reset endpoints.txt: {e}")), ..base }));
             return;
         }
         let _ = files::save_connect_mode(&self.dir, ConnectMode::Auto);

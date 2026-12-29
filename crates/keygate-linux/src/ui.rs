@@ -84,7 +84,12 @@ pub struct LinuxDesktop {
 }
 
 impl LinuxDesktop {
-    pub fn new(broker: Sender<Msg>, lock: Arc<dyn SessionLock>, notify_desktop: bool, hook: Option<EventHook>) -> (Self, Controller) {
+    pub fn new(
+        broker: Sender<Msg>,
+        lock: Arc<dyn SessionLock>,
+        notify_desktop: bool,
+        hook: Option<EventHook>,
+    ) -> (Self, Controller) {
         let state = Arc::new(Mutex::new(State::default()));
         let controller = Controller { broker, state: state.clone() };
         (Self { lock, state, notify_desktop, hook }, controller)
@@ -178,10 +183,8 @@ impl Desktop for LinuxDesktop {
     }
 
     fn scan(&self, view: Option<ScanView>) {
-        if let Some(v) = view {
-            if let Some(qr) = v.qr {
-                self.emit(&format!("scan {qr}"));
-            }
+        if let Some(qr) = view.and_then(|v| v.qr) {
+            self.emit(&format!("scan {qr}"));
         }
     }
 

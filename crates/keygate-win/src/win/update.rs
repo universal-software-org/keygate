@@ -18,9 +18,7 @@ use windows::Win32::Security::SECURITY_ATTRIBUTES;
 use windows::Win32::Storage::FileSystem::FILE_SHARE_READ;
 use windows::Win32::System::Pipes::CreatePipe;
 use windows::Win32::System::Threading::{CREATE_NO_WINDOW, WaitForSingleObject};
-use windows::Win32::UI::Shell::{
-    SEE_MASK_NOASYNC, SEE_MASK_NOCLOSEPROCESS, SHELLEXECUTEINFOW, ShellExecuteExW, ShellExecuteW,
-};
+use windows::Win32::UI::Shell::{SEE_MASK_NOASYNC, SEE_MASK_NOCLOSEPROCESS, SHELLEXECUTEINFOW, ShellExecuteExW, ShellExecuteW};
 use windows::Win32::UI::WindowsAndMessaging::SW_SHOWNORMAL;
 use windows::core::{PCWSTR, w};
 
@@ -145,11 +143,7 @@ pub fn run_launch_update_helper(file: &Path, sha256: &str) -> Result<(), String>
     })
     .map_err(|e| format!("could not start update launcher: {e}"))?;
     let status = child.wait().map_err(|e| format!("could not wait for update launcher: {e}"))?;
-    if status.success() {
-        Ok(())
-    } else {
-        Err("installer was cancelled or failed verification".into())
-    }
+    if status.success() { Ok(()) } else { Err("installer was cancelled or failed verification".into()) }
 }
 
 fn bridge_path() -> Result<PathBuf, String> {

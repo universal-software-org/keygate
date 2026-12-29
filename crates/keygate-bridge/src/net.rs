@@ -398,14 +398,7 @@ pub fn plan(snapshot: &NetSnapshot, port: u16, manual: &EndpointsFile, mode: Con
     }
 
     let reach = if endpoints.is_empty() { Reach::NeedsSetup } else { Reach::Ready };
-    NetPlan {
-        bind_ips,
-        endpoints,
-        reach,
-        transports,
-        hints,
-        register_mdns: !lan_ips.is_empty(),
-    }
+    NetPlan { bind_ips, endpoints, reach, transports, hints, register_mdns: !lan_ips.is_empty() }
 }
 
 #[cfg(test)]
@@ -491,7 +484,11 @@ mod tests {
     #[test]
     fn private_wifi_and_tailscale_without_serve_direct_bind_both_and_exclude_wsl() {
         let snap = NetSnapshot {
-            adapters: vec![wifi([192, 168, 51, 14], NetworkCategory::Private), tailscale([100, 82, 101, 53], NetworkCategory::Private), wsl_vswitch()],
+            adapters: vec![
+                wifi([192, 168, 51, 14], NetworkCategory::Private),
+                tailscale([100, 82, 101, 53], NetworkCategory::Private),
+                wsl_vswitch(),
+            ],
             mdns_hostname: Some("NORMANDY".into()),
             tailscale_serve: ServeStatus::None,
             legacy_tailscale_ip: None,
@@ -499,10 +496,7 @@ mod tests {
         let p = plan(&snap, 7390, &EndpointsFile::Missing, ConnectMode::Auto);
         assert_eq!(p.reach, Reach::Ready);
         assert_eq!(p.bind_ips, vec![Ipv4Addr::new(192, 168, 51, 14), Ipv4Addr::new(100, 82, 101, 53)]);
-        assert_eq!(
-            format_endpoints(&p.endpoints),
-            "192.168.51.14:7390,100.82.101.53:7390,normandy.local:7390"
-        );
+        assert_eq!(format_endpoints(&p.endpoints), "192.168.51.14:7390,100.82.101.53:7390,normandy.local:7390");
         assert_eq!(p.transports, vec![Transport::Lan, Transport::Tailscale, Transport::Mdns]);
         assert!(p.hints.is_empty());
         assert!(p.register_mdns);
@@ -511,17 +505,17 @@ mod tests {
     #[test]
     fn tailscale_serve_ours_does_not_direct_bind_tailscale_ip() {
         let snap = NetSnapshot {
-            adapters: vec![wifi([192, 168, 51, 14], NetworkCategory::Private), tailscale([100, 82, 101, 53], NetworkCategory::Private)],
+            adapters: vec![
+                wifi([192, 168, 51, 14], NetworkCategory::Private),
+                tailscale([100, 82, 101, 53], NetworkCategory::Private),
+            ],
             mdns_hostname: Some("NORMANDY".into()),
             tailscale_serve: ServeStatus::Ours,
             legacy_tailscale_ip: None,
         };
         let p = plan(&snap, 7390, &EndpointsFile::Missing, ConnectMode::Auto);
         assert_eq!(p.bind_ips, vec![Ipv4Addr::new(192, 168, 51, 14)]);
-        assert_eq!(
-            format_endpoints(&p.endpoints),
-            "192.168.51.14:7390,100.82.101.53:7390,normandy.local:7390"
-        );
+        assert_eq!(format_endpoints(&p.endpoints), "192.168.51.14:7390,100.82.101.53:7390,normandy.local:7390");
     }
 
     #[test]

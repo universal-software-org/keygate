@@ -80,9 +80,7 @@ pub fn state(state: &State) -> Value {
         "changes": state.changes,
     });
     if !state.endpoints.is_empty() {
-        out["endpoints"] = json!(
-            state.endpoints.iter().map(|e| json!({"host": e.host, "port": e.port})).collect::<Vec<_>>()
-        );
+        out["endpoints"] = json!(state.endpoints.iter().map(|e| json!({"host": e.host, "port": e.port})).collect::<Vec<_>>());
     }
     out
 }

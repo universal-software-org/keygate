@@ -9,9 +9,9 @@ use std::rc::Rc;
 
 use keygate_win::broker::{Clock, MAX_KEY_NAME, Msg};
 use keygate_win::forms::{Cancel, Copied, Kind, Note, Open, ScanStep, Sheet};
-use keygate_wire::ipc::ConnectMode;
 use keygate_win::style::Rgb;
 use keygate_win::text::{scan_words, time_label};
+use keygate_wire::ipc::ConnectMode;
 use qrcodegen::{QrCode, QrCodeEcc};
 use windows::Win32::Foundation::{HWND, LPARAM, LRESULT, POINT, RECT, WPARAM};
 use windows::Win32::Graphics::Gdi::*;
@@ -431,8 +431,11 @@ unsafe fn build() {
             }
             Kind::Restore => {}
             Kind::Scan => {
-                let (step, mode, custom) = sheet(|s| (s.scan_step, s.scan_mode, s.scan_custom.clone()))
-                    .unwrap_or((ScanStep::Choose, ConnectMode::Auto, String::new()));
+                let (step, mode, custom) = sheet(|s| (s.scan_step, s.scan_mode, s.scan_custom.clone())).unwrap_or((
+                    ScanStep::Choose,
+                    ConnectMode::Auto,
+                    String::new(),
+                ));
                 match step {
                     ScanStep::Choose => {
                         text("Choose how your phone will reach this PC. Public and work networks stay blocked.", Look::Faint);
@@ -444,7 +447,10 @@ unsafe fn build() {
                             }
                         };
                         radio(ID_MODE_AUTO, "Automatic (Private Wi-Fi + VPN) — Recommended", mode == ConnectMode::Auto);
-                        text("Fast on home Wi-Fi, automatic failover to Tailscale, WireGuard, or ZeroTier away from home.", Look::Faint);
+                        text(
+                            "Fast on home Wi-Fi, automatic failover to Tailscale, WireGuard, or ZeroTier away from home.",
+                            Look::Faint,
+                        );
                         radio(ID_MODE_VPN, "VPN only (Tailscale / WireGuard / ZeroTier)", mode == ConnectMode::VpnOnly);
                         text("Never listens on LAN. Reaches this PC only over your private VPN tunnel.", Look::Faint);
                         radio(ID_MODE_CUSTOM, "Custom address", mode == ConnectMode::Custom);

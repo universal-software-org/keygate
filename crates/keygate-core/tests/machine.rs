@@ -1012,12 +1012,8 @@ fn dropping_a_vault_key_withdraws_phone_rows_and_refuses_locked_ones() {
 
     let mut t = away();
     let locked_row = t.ask(0);
-    let wanted = [
-        Action::WipeKey(key_id(0)),
-        Action::NotInVault(key_id(0)),
-        Action::Refuse(locked_row),
-        Action::CloseRow(locked_row),
-    ];
+    let wanted =
+        [Action::WipeKey(key_id(0)), Action::NotInVault(key_id(0)), Action::Refuse(locked_row), Action::CloseRow(locked_row)];
     assert_eq!(t.on(Event::DropVaultKey(key_id(0))), wanted);
     assert_eq!(t.on_screen(), []);
     // Subsequent requests for that key while locked are refused immediately as NotInVault.

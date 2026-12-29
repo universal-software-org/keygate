@@ -145,16 +145,8 @@ pub fn parse(args: &[String]) -> Result<Command, String> {
             Ok(Command::Policy { key, changes })
         }
         Some(
-            name @ (
-                "list"
-                | "selftest-hello"
-                | "pick-key-file"
-                | "--version"
-                | "-V"
-                | "check-update"
-                | "update"
-                | "open-notices"
-            ),
+            name
+            @ ("list" | "selftest-hello" | "pick-key-file" | "--version" | "-V" | "check-update" | "update" | "open-notices"),
         ) => match args.next() {
             Some(arg) => Err(unknown(arg)),
             None if name == "list" => Ok(Command::List),
