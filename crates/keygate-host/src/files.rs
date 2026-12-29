@@ -289,6 +289,62 @@ fn replace(path: &Path, temporary: &Path, bytes: &[u8]) -> io::Result<()> {
     written
 }
 
+/// Atomically writes `endpoints.txt` in `dir`.
+pub fn save_endpoints(dir: &Path, content: &str) -> io::Result<()> {
+    private_dir(dir)?;
+    replace(&dir.join("endpoints.txt"), &dir.join("endpoints.txt.tmp"), content.as_bytes())
+}
+
+/// Moves `endpoints.txt` aside to `endpoints.txt.bak` (preserving any user comments) so auto-discovery resumes.
+pub fn backup_endpoints(dir: &Path) -> io::Result<()> {
+    let path = dir.join("endpoints.txt");
+    match fs::rename(&path, dir.join("endpoints.txt.bak")) {
+        Ok(()) => Ok(()),
+        Err(e) if e.kind() == io::ErrorKind::NotFound => Ok(()),
+        Err(e) => Err(e),
+    }
+}
+
+/// Atomically writes `bridge-mode.txt` (`auto`, `vpn`, or `custom`).
+pub fn save_connect_mode(dir: &Path, mode: keygate_wire::ipc::ConnectMode) -> io::Result<()> {
+    private_dir(dir)?;
+    let text = match mode {
+        keygate_wire::ipc::ConnectMode::Auto => "auto\n",
+        keygate_wire::ipc::ConnectMode::VpnOnly => "vpn\n",
+        keygate_wire::ipc::ConnectMode::Custom => "custom\n",
+    };
+    replace(&dir.join("bridge-mode.txt"), &dir.join("bridge-mode.txt.tmp"), text.as_bytes())
+}
+
+/// Loads the persisted connection mode from `bridge-mode.txt`.
+pub fn load_connect_mode(dir: &Path) -> keygate_wire::ipc::ConnectMode {
+    if let Ok(text) = fs::read_to_string(dir.join("bridge-mode.txt")) {
+        return match text.trim().to_ascii_lowercase().as_str() {
+            "vpn" => keygate_wire::ipc::ConnectMode::VpnOnly,
+            "custom" => keygate_wire::ipc::ConnectMode::Custom,
+            _ => keygate_wire::ipc::ConnectMode::Auto,
+        };
+    }
+    if dir.join("endpoints.txt").is_file() {
+        keygate_wire::ipc::ConnectMode::Custom
+    } else {
+        keygate_wire::ipc::ConnectMode::Auto
+    }
+}
+
+/// Reads the first non-comment endpoint line from `endpoints.txt` (if any) to pre-fill the custom address box.
+pub fn load_first_endpoint(dir: &Path) -> String {
+    let Ok(text) = fs::read_to_string(dir.join("endpoints.txt")) else {
+        return String::new();
+    };
+    let text = text.strip_prefix('\u{feff}').unwrap_or(&text);
+    text.lines()
+        .map(str::trim)
+        .find(|l| !l.is_empty() && !l.starts_with('#'))
+        .unwrap_or_default()
+        .to_owned()
+}
+
 pub fn append_log(dir: &Path, time: &str, entry: &LogEntry) -> io::Result<()> {
     let field = |text: &str| clean(text).chars().take(MAX_FIELD).collect::<String>();
     let (key, server, session) = (field(&entry.key), field(&entry.server), field(&entry.session));

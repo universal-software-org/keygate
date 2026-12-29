@@ -4,7 +4,7 @@ use std::time::Duration;
 
 use keygate_core::machine::{VaultTime, WindowTime};
 
-use keygate_wire::ipc::Reach;
+use keygate_wire::ipc::{NetHint, Reach, Transport};
 
 use crate::broker::{KeysView, Notice, RowView, ScanView, Server, ServerView, VaultView, WindowRow};
 use crate::files::Past;
@@ -295,24 +295,93 @@ pub fn missing_keys(missing: usize) -> Option<String> {
     }
 }
 
-/// What the QR code's page says, and the command the user is to run, if one is missing. keygate never runs it.
+fn transport_summary(transports: &[Transport]) -> String {
+    let mut parts: Vec<&'static str> = Vec::new();
+    for &t in transports {
+        let label = match t {
+            Transport::Lan => "Local network",
+            Transport::Tailscale => "Tailscale",
+            Transport::Vpn => "VPN",
+            Transport::Mdns => continue, // implied by Local network
+            Transport::Manual => "Custom address",
+        };
+        if !parts.contains(&label) {
+            parts.push(label);
+        }
+    }
+    if parts.is_empty() { "Local network".into() } else { parts.join(" + ") }
+}
+
+/// What the QR code's page says, and an optional copyable PowerShell command if a VPN adapter is set to Public.
 pub fn scan_words(view: &ScanView) -> (String, Option<String>) {
     let port = keygate_wire::PORT;
-    let command = || format!("tailscale serve --bg --tcp={port} tcp://127.0.0.1:{port}");
-    let (text, run) = match view.reach {
+    let public_vpn_cmd = view.hints.iter().find_map(|h| match h {
+        NetHint::PublicVpn { if_index } => {
+            Some(format!("Set-NetConnectionProfile -InterfaceIndex {if_index} -NetworkCategory Private"))
+        }
+        _ => None,
+    });
+    let (mut text, cmd) = match view.reach {
         None => ("Starting the phone bridge...".into(), None),
-        Some(Reach::Forwarded) => ("Scan this code with the Keygate app on your phone. It works for two minutes.".into(), None),
-        Some(Reach::NotForwarded) => {
-            ("Tailscale does not forward to Keygate yet. Run this on this PC, then scan the code:".into(), Some(command()))
+        Some(Reach::Ready) => {
+            let via = transport_summary(&view.transports);
+            let mut text = format!("Listening on {via}. Scan this code with the Keygate app on your phone. It works for two minutes.");
+            if view.hints.contains(&NetHint::EndpointsTruncated) {
+                text.push_str(" (Some extra interfaces were omitted; max 4 endpoints.)");
+            }
+            if public_vpn_cmd.is_some() {
+                text.push_str(" A VPN adapter is marked Public in Windows; to include it, run in an admin PowerShell:");
+            }
+            (text, public_vpn_cmd)
         }
-        Some(Reach::NoTailscale) => {
-            ("This PC has no Tailscale address. Start Tailscale and sign in; the code appears then.".into(), None)
+        Some(Reach::NeedsSetup) => {
+            if let Some(cmd) = public_vpn_cmd {
+                (
+                    "Your VPN adapter is set to Public in Windows, so Windows Firewall blocks it. Run this in an admin PowerShell, then scan the code:".into(),
+                    Some(cmd),
+                )
+            } else if view.hints.contains(&NetHint::PublicLan) {
+                (
+                    "Your Wi-Fi or Ethernet network is set to Public in Windows. Switch your home network to Private in Windows Settings, connect a private VPN, or enter a forwarded/VPN address below.".into(),
+                    None,
+                )
+            } else if view.hints.contains(&NetHint::DomainLan) {
+                (
+                    "This PC is on a Domain (work) network, which Keygate blocks by default. Connect a private VPN or enter a forwarded/VPN address below.".into(),
+                    None,
+                )
+            } else if view.hints.contains(&NetHint::TailscaleConflict) {
+                (
+                    format!("Tailscale serve on port {port} is forwarding elsewhere or terminating TLS. Remove that serve rule, use a Private LAN, or enter a forwarded/VPN address below."),
+                    None,
+                )
+            } else {
+                (
+                    "No Private local network or VPN found. Connect to a Private Wi-Fi/Ethernet network, start a VPN, or enter a forwarded/VPN address below.".into(),
+                    None,
+                )
+            }
         }
-        Some(Reach::PortTaken) => {
-            (format!("Another program listens on 127.0.0.1:{port}. Close it; the code appears then."), None)
+        Some(Reach::ManualInvalid) => {
+            let line = view.hints.iter().find_map(|h| match h {
+                NetHint::ManualInvalid { line } if *line > 0 => Some(*line),
+                _ => None,
+            });
+            let msg = match line {
+                Some(n) => format!("endpoints.txt has an invalid entry on line {n}. Fix it or click Use automatic below."),
+                None => "endpoints.txt could not be read or has no valid endpoints. Fix it or click Use automatic below.".into(),
+            };
+            (msg, None)
         }
+        Some(Reach::PortTaken) => (
+            format!("Another program listens on 127.0.0.1:{port}. Close it; the code appears then."),
+            None,
+        ),
     };
-    (text, run)
+    if let Some(err) = &view.manual_error {
+        text = format!("{err}\n{text}");
+    }
+    (text, cmd)
 }
 
 /// The title and the text of a tray notification. `until`: when the vault locks, on this PC's clock.

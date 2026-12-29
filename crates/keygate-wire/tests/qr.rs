@@ -57,3 +57,18 @@ fn invalid_endpoints_and_qrs_are_rejected() {
     let forged_v1 = v2.replacen("keygate-pair-2|", "keygate-pair-1|", 1);
     assert!(Qr::parse(&forged_v1).is_none());
 }
+
+#[test]
+fn endpoint_list_over_409_bytes_is_rejected_so_qr_fits_in_512() {
+    let label = "a".repeat(60);
+    let host = format!("{label}.{label}.local:7390"); // 127 + 5 = 132 bytes each
+    let three = format!("{host},{host}1,{host}2"); // <= 409 bytes? 132 + 1 + 133 + 1 + 133 = 400 bytes
+    let three_hosts = format!("{label}.a.local:7390,{label}.b.local:7390,{label}.c.local:7390");
+    assert!(parse_endpoints(&three_hosts).is_some());
+    // Four 110-byte hostnames = 443 bytes > 409 -> must be rejected
+    let h = |c: char| format!("{}.{}.local:7390", c.to_string().repeat(50), c.to_string().repeat(50));
+    let four_too_long = format!("{},{},{},{}", h('a'), h('b'), h('c'), h('d'));
+    assert!(four_too_long.len() > 409);
+    assert!(parse_endpoints(&four_too_long).is_none());
+    let _ = three;
+}

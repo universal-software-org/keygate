@@ -82,11 +82,13 @@ pub struct State {
     pub list: String,
     /// How it differs from the one the app uses. Empty: it does not.
     pub changes: Vec<String>,
+    /// Current valid endpoints advertised by the bridge, so paired phones can refresh hints after DHCP/IP changes.
+    pub endpoints: Vec<keygate_wire::qr::Endpoint>,
 }
 
 /// `known`: the list the app keeps, empty before it has one.
 pub fn state(payload: &[u8], known: &str, phone: &Phone, clock: Clock) -> Result<State, Refusal> {
-    let Ok(ServerMessage::State { vault, requests, keys, refused, unlock_seconds }) = decode(payload) else {
+    let Ok(ServerMessage::State { vault, requests, keys, refused, unlock_seconds, endpoints }) = decode(payload) else {
         return Err(net::UNREADABLE);
     };
     let kept = list::parse(known)?;
@@ -95,6 +97,12 @@ pub fn state(payload: &[u8], known: &str, phone: &Phone, clock: Clock) -> Result
         let key = kept.iter().chain(&keys).find(|k| k.public == public);
         key.map_or_else(|| "a key".into(), |k| clean(&k.name, MAX_NAME))
     };
+    let valid_endpoints = endpoints
+        .unwrap_or_default()
+        .into_iter()
+        .filter_map(|raw| keygate_wire::qr::Endpoint::parse(&raw))
+        .take(keygate_wire::qr::MAX_ENDPOINTS)
+        .collect();
     Ok(State {
         unlocked_seconds: vault.unlocked_seconds,
         unlock_seconds: unlock_seconds.map(row_seconds),
@@ -103,6 +111,7 @@ pub fn state(payload: &[u8], known: &str, phone: &Phone, clock: Clock) -> Result
         refused: refused.map(|r| Refused { key: name(&r.key), locked: r.locked, seconds_ago: r.seconds_ago }),
         changes: list::changes(&kept, &keys),
         list: list::text(&keys),
+        endpoints: valid_endpoints,
     })
 }
 

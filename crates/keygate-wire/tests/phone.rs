@@ -42,7 +42,22 @@ fn server() -> Vec<ServerMessage> {
         ServerMessage::Ok {},
         ServerMessage::Pairing { state: PairState::Waiting, pairing: None },
         ServerMessage::Pairing { state: PairState::Confirmed, pairing: Some(vec![8; 16]) },
-        ServerMessage::State { vault, requests: vec![request], keys: vec![key], refused, unlock_seconds: Some(90) },
+        ServerMessage::State {
+            vault: vault.clone(),
+            requests: vec![request.clone()],
+            keys: vec![key.clone()],
+            refused: refused.clone(),
+            unlock_seconds: Some(90),
+            endpoints: None,
+        },
+        ServerMessage::State {
+            vault,
+            requests: vec![request],
+            keys: vec![key],
+            refused,
+            unlock_seconds: None,
+            endpoints: Some(vec!["192.168.1.5:7390".into(), "pc.local:7390".into()]),
+        },
         ServerMessage::Result { outcome: Outcome::NotAccepted },
         ServerMessage::Error { error: ErrorCode::Denied },
     ]

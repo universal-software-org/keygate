@@ -33,7 +33,7 @@ Keygate started as a focused alternative to running a full password manager (lik
   - **WSL2 → Windows:** `keygate-ssh` wraps Windows `ssh.exe`, `scp.exe`, and `sftp.exe` in WSL and attaches a single-use Ed25519 session proof (`-o Tag=…`) from an in-memory, non-dumpable session helper.
   - **Linux (experimental):** `keygate-linux` identifies native callers directly over the Unix domain socket (`SO_PEERCRED`/`SO_PEERPIDFD`) — no SSH wrapper needed. *(macOS currently supports one-time approvals only.)*
 - **SSH logins only:** Verifies `session-bind@openssh.com` host-key signatures and refuses forwarded agent connections and non-login signing requests.
-- **Optional Android companion app (Windows host):** Connects to `keygate-bridge.exe` over Tailscale or any private network / VPN (`endpoints.txt` supporting IPv4, IPv6, and DNS hostnames with staggered failover) using pinned TLS 1.3. Both the PC and the phone independently verify the SSH login, server host key, and session proof. Official builds wake the phone automatically via a stateless push relay that sees zero SSH metadata.
+- **Optional Android companion app (Windows host):** Connects to `keygate-bridge.exe` over your Private Wi-Fi/Ethernet (with mDNS `<hostname>.local` DHCP resilience), Tailscale, WireGuard, ZeroTier, or a custom address using pinned TLS 1.3 and staggered multi-endpoint failover. Both the PC and the phone independently verify the SSH login, server host key, and session proof. Official builds wake the phone automatically via a stateless push relay that sees zero SSH metadata.
 - **Formally verified approval rules:** The core approval state machine (`keygate-core`, `#![forbid(unsafe_code)]`) is specified and exhaustively model-checked in Quint/TLC (`formal/SPEC.md`, `formal/keygate.qnt`).
 
 ## Architecture
@@ -47,7 +47,7 @@ Keygate started as a focused alternative to running a full password manager (lik
 | `keygate-win` | `crates/keygate-win` | Windows agent (`keygate.exe` / `keygate-agent.exe`), Windows Hello, named pipe server, Win32 prompt/UI |
 | `keygate-linux` | `crates/keygate-linux` | Linux agent (`keygate-linux`), FIDO2 `hmac-secret` gate, `systemd-logind` fail-closed lock detection |
 | `keygate-mac` | `crates/keygate-mac` | Experimental macOS agent (`keygate-mac`), FIDO2 `hmac-secret` gate, Darwin console lock detection |
-| `keygate-bridge` | `crates/keygate-bridge` | Delivery-only loopback TLS 1.3 + optional wake-up push bridge (Windows & Unix) |
+| `keygate-bridge` | `crates/keygate-bridge` | Delivery-only Private LAN/VPN & loopback TLS 1.3 + optional wake-up push bridge (Windows & Unix) |
 | `keygate-ssh` | `crates/keygate-ssh` | WSL wrapper and per-session proof helper |
 | `keygate-app` & `android/` | `crates/keygate-app`, `android/` | Android companion app (Kotlin UI + Rust JNI verification core) |
 | `relay/` | `relay/` | Stateless Cloudflare Worker push relay (forwards opaque wake-up pings to FCM; zero SSH metadata) |
@@ -60,7 +60,7 @@ Detailed specs and docs: [formal/SPEC.md](formal/SPEC.md), [docs/VAULT.md](docs/
 - **WSL2 (optional):** For per-session proofs from WSL to the Windows agent via `keygate-ssh`.
 - **Linux:** A FIDO2 security key with `hmac-secret` support (`fido2-tools` / `libfido2`) and `systemd-logind` for screen-lock detection (unknown lock states fail closed).
 - **macOS (experimental):** A FIDO2 security key (`brew install libfido2`).
-- **Android 13+ / API 33+ (optional):** StrongBox or TEE hardware keystore and a private network path to your PC (Tailscale, WireGuard, ZeroTier, SSH tunnel, etc.).
+- **Android 13+ / API 33+ (optional):** StrongBox or TEE hardware keystore and a private network path to your PC (same Private Wi-Fi/LAN, Tailscale, WireGuard, ZeroTier, or custom tunnel).
 
 ## Install & Update
 
@@ -80,19 +80,17 @@ Detailed specs and docs: [formal/SPEC.md](formal/SPEC.md), [docs/VAULT.md](docs/
 ### Android (optional, for phone approval with Windows)
 > Phone pairing is currently supported by the Windows agent.
 
-1. Expose the loopback bridge (`127.0.0.1:7390`) over your private network or VPN (never public Funnel):
-   - **With Tailscale (automatic):**
-     ```powershell
-     tailscale serve --bg --tcp=7390 tcp://127.0.0.1:7390
-     ```
-   - **Without Tailscale (WireGuard, ZeroTier, SSH tunnel, or any TCP pass-through forwarder):**
-     Create `endpoints.txt` in `%LOCALAPPDATA%\keygate` with 1–4 endpoints (`IPv4:port`, `[IPv6]:port`, or `hostname:port`), one per line. The bridge stays on `127.0.0.1:7390` and advertises those endpoints without requiring Tailscale.
-2. **Install & auto-update with [Obtainium](https://github.com/ImranR98/Obtainium):**
+1. **Install & auto-update with [Obtainium](https://github.com/ImranR98/Obtainium):**
    - Open Obtainium → **Add App** → enter `https://github.com/universal-software-org/keygate` → **Add** → **Install**.
    - Obtainium tracks GitHub Releases and installs `keygate.apk` updates in place (no re-pairing needed).
    - *(Or download `keygate.apk` directly from Releases and install with `adb install -r keygate.apk`.)*
    - Official APK signing certificate SHA-256: `3002764d49f9e2c181b0a88fa0232100d36ee4414d4c233ca76e38a434c54007`
-3. In Keygate on the PC, unlock the vault, click **Pair a phone**, scan the QR code in the app, and compare the 12-character code before confirming.
+2. In Keygate on the PC, unlock the vault and click **Pair a phone**:
+   - **Step 1 — Choose connection mode** (saved in `bridge-mode.txt`):
+     - **Automatic (Private Wi-Fi + VPN)** *(recommended)*: automatically binds your Private Wi-Fi/Ethernet (with mDNS `<hostname>.local`) and active Private VPNs (Tailscale, WireGuard, ZeroTier). Public and Domain/work networks stay blocked by both the bridge and the installer's Private-only Windows Firewall rule.
+     - **VPN only**: never binds LAN interfaces or registers mDNS; uses only your Private VPN tunnel (coexists seamlessly with `tailscale serve --bg --tcp=7390 tcp://127.0.0.1:7390` if already configured, or binds Tailscale's `100.x` IP directly).
+     - **Custom address**: enter an IP or `hostname[:port]` (saved to `endpoints.txt` in `%LOCALAPPDATA%\keygate`) for a manual VPN or port forward.
+   - **Step 2 — Scan QR code:** scan the QR code in the Android app and compare the 12-character code before confirming with Windows Hello. Paired phones automatically refresh endpoint hints on authenticated fetches to survive DHCP IP changes.
 
 > **Note on push notifications:** Official Play Store (`.aab`) and GitHub Release / Obtainium (`.apk`) builds include Firebase config and wake up automatically via the stateless Keygate Push Relay (`https://push.keygate.universalsoftware.org/v1/wake`), which forwards only an opaque `{"keygate":"waiting"}` ping with zero SSH metadata. To self-host, drop your own `push-service-account.json` (direct to Google) or `push-relay.txt` (custom `https://` URL, or `off` to disable push) in Keygate's data directory. See [PRIVACY.md](PRIVACY.md) and [docs/PLAY_STORE.md](docs/PLAY_STORE.md).
 

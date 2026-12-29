@@ -8,7 +8,8 @@ use std::process::{Command, Stdio};
 use std::rc::Rc;
 
 use keygate_win::broker::{Clock, MAX_KEY_NAME, Msg};
-use keygate_win::forms::{Cancel, Copied, Kind, Note, Open, Sheet};
+use keygate_win::forms::{Cancel, Copied, Kind, Note, Open, ScanStep, Sheet};
+use keygate_wire::ipc::ConnectMode;
 use keygate_win::style::Rgb;
 use keygate_win::text::{scan_words, time_label};
 use qrcodegen::{QrCode, QrCodeEcc};
@@ -45,6 +46,14 @@ const ID_MESSAGE: usize = 610;
 const ID_TIME: usize = 612;
 /// The command the user is to run, on the QR code's page.
 const ID_COMMAND: usize = 613;
+/// Optional manual IP/hostname[:port] override on Step 1 of pairing.
+const ID_MANUAL: usize = 614;
+/// Step 1 connection mode radios and navigation buttons.
+const ID_MODE_AUTO: usize = 615;
+const ID_MODE_VPN: usize = 616;
+const ID_MODE_CUSTOM: usize = 617;
+const ID_SHOW_QR: usize = 618;
+const ID_CHANGE_CONN: usize = 619;
 /// Test builds only: the QR code's text, which a test cannot read off the picture.
 #[cfg(feature = "fake-hello")]
 const ID_QR_TEXT: usize = 690;
@@ -200,13 +209,15 @@ pub fn open(what: Open) {
     }
 }
 
-/// "Pair a phone": the broker makes a secret, and the form comes with its first word. A form that is
-/// still in use comes to the front instead.
+/// "Pair a phone": opens Step 1 (connection mode chooser) without starting the bridge yet;
+/// the bridge starts once the user clicks "Show QR code".
 pub fn pair_phone() {
-    if state(|s| s.forms.room_to_pair()) == Some(false) {
-        open(Open::Scan);
-    } else {
-        tell(Msg::StartPairing);
+    open(Open::Scan);
+    if let Some(dir) = state(|s| s.dir.clone()) {
+        let mode = keygate_win::files::load_connect_mode(&dir);
+        let custom = keygate_win::files::load_first_endpoint(&dir);
+        state(|s| s.forms.init_scan_mode(mode, custom));
+        rebuild();
     }
 }
 
@@ -420,14 +431,44 @@ unsafe fn build() {
             }
             Kind::Restore => {}
             Kind::Scan => {
-                let (words, command) = scan_words(&scan);
-                text(&words, Look::Plain);
-                if let Some(command) = command {
-                    edit(ID_COMMAND, &command, ES_READONLY as u32);
-                    button(ID_COPY, "Copy");
+                let (step, mode, custom) = sheet(|s| (s.scan_step, s.scan_mode, s.scan_custom.clone()))
+                    .unwrap_or((ScanStep::Choose, ConnectMode::Auto, String::new()));
+                match step {
+                    ScanStep::Choose => {
+                        text("Choose how your phone will reach this PC. Public and work networks stay blocked.", Look::Faint);
+                        let radio = |id: usize, label: &str, selected: bool| {
+                            let style = WS_TABSTOP.0 | BS_AUTORADIOBUTTON as u32;
+                            let h = child(window, w!("BUTTON"), label, style, WINDOW_EX_STYLE(0), id);
+                            if selected && let Some(h) = h {
+                                SendMessageW(h, BM_SETCHECK, Some(WPARAM(BST_CHECKED.0 as usize)), None);
+                            }
+                        };
+                        radio(ID_MODE_AUTO, "Automatic (Private Wi-Fi + VPN) — Recommended", mode == ConnectMode::Auto);
+                        text("Fast on home Wi-Fi, automatic failover to Tailscale, WireGuard, or ZeroTier away from home.", Look::Faint);
+                        radio(ID_MODE_VPN, "VPN only (Tailscale / WireGuard / ZeroTier)", mode == ConnectMode::VpnOnly);
+                        text("Never listens on LAN. Reaches this PC only over your private VPN tunnel.", Look::Faint);
+                        radio(ID_MODE_CUSTOM, "Custom address", mode == ConnectMode::Custom);
+                        text("Enter an IP or hostname[:port] for a manual VPN or port forward.", Look::Faint);
+                        if mode == ConnectMode::Custom {
+                            edit(ID_MANUAL, &custom, 0);
+                        }
+                        if let Some(err) = &scan.manual_error {
+                            text(err, Look::Plain);
+                        }
+                        button(ID_SHOW_QR, "Show QR code");
+                    }
+                    ScanStep::Qr => {
+                        let (words, command) = scan_words(&scan);
+                        text(&words, Look::Plain);
+                        if let Some(command) = command {
+                            edit(ID_COMMAND, &command, ES_READONLY as u32);
+                            button(ID_COPY, "Copy");
+                        }
+                        button(ID_CHANGE_CONN, "Change connection");
+                        #[cfg(feature = "fake-hello")]
+                        child(window, w!("STATIC"), scan.qr.as_deref().unwrap_or_default(), 0, WINDOW_EX_STYLE(0), ID_QR_TEXT);
+                    }
                 }
-                #[cfg(feature = "fake-hello")]
-                child(window, w!("STATIC"), scan.qr.as_deref().unwrap_or_default(), 0, WINDOW_EX_STYLE(0), ID_QR_TEXT);
             }
             Kind::Pair => {
                 text(&code, Look::Code);
@@ -591,15 +632,46 @@ fn layout(centre: bool) {
             Kind::Remove | Kind::Unpair => text(&mut y, &mut placed, 0),
             Kind::Restore => {}
             Kind::Scan => {
-                if sheet(|s| s.scan.qr.is_some()) == Some(true) {
-                    let (side, x) = (px(CODE, dpi), left + (inner - px(CODE, dpi)) / 2);
-                    code = Some(RECT { left: x, top: y, right: x + side, bottom: y + side });
-                    y += side + px(12, dpi);
-                }
-                text(&mut y, &mut placed, 10);
-                if control(view.window, ID_COMMAND).is_some() {
-                    side(&mut placed, ID_COPY, y, px(96, dpi));
-                    edit(&mut y, &mut placed, &mut boxes, ID_COMMAND, inner - px(104, dpi));
+                let step = sheet(|s| s.scan_step).unwrap_or(ScanStep::Choose);
+                match step {
+                    ScanStep::Choose => {
+                        text(&mut y, &mut placed, 12);
+                        for id in [ID_MODE_AUTO, ID_MODE_VPN, ID_MODE_CUSTOM] {
+                            if let Some(btn) = control(view.window, id) {
+                                placed.push((btn, left, y, inner, px(24, dpi)));
+                                y += px(24, dpi);
+                            }
+                            text(&mut y, &mut placed, 10);
+                        }
+                        if control(view.window, ID_MANUAL).is_some() {
+                            edit(&mut y, &mut placed, &mut boxes, ID_MANUAL, inner);
+                        }
+                        if sheet(|s| s.scan.manual_error.is_some()) == Some(true) {
+                            text(&mut y, &mut placed, 8);
+                        }
+                        if let Some(show_btn) = control(view.window, ID_SHOW_QR) {
+                            y += px(8, dpi);
+                            placed.push((show_btn, left, y, px(136, dpi), px(BOX, dpi)));
+                            y += px(BOX, dpi);
+                        }
+                    }
+                    ScanStep::Qr => {
+                        if sheet(|s| s.scan.qr.is_some()) == Some(true) {
+                            let (side, x) = (px(CODE, dpi), left + (inner - px(CODE, dpi)) / 2);
+                            code = Some(RECT { left: x, top: y, right: x + side, bottom: y + side });
+                            y += side + px(12, dpi);
+                        }
+                        text(&mut y, &mut placed, 10);
+                        if control(view.window, ID_COMMAND).is_some() {
+                            side(&mut placed, ID_COPY, y, px(96, dpi));
+                            edit(&mut y, &mut placed, &mut boxes, ID_COMMAND, inner - px(104, dpi));
+                        }
+                        if let Some(chg_btn) = control(view.window, ID_CHANGE_CONN) {
+                            y += px(8, dpi);
+                            placed.push((chg_btn, left, y, px(150, dpi), px(BOX, dpi)));
+                            y += px(BOX, dpi);
+                        }
+                    }
                 }
             }
             Kind::Pair => {
@@ -926,6 +998,39 @@ fn command(id: usize, code: u32) {
                 with_view(|v| v.copied.set(key, now));
             }
         }
+        (ID_MANUAL, EN_CHANGE) => {
+            if let Some(box_w) = control(view.window, ID_MANUAL) {
+                let raw = read_text(box_w);
+                state(|s| s.forms.set_scan_custom(&raw));
+            }
+        }
+        (ID_MODE_AUTO, BN_CLICKED) => {
+            state(|s| s.forms.set_scan_mode(ConnectMode::Auto));
+            rebuild();
+            return;
+        }
+        (ID_MODE_VPN, BN_CLICKED) => {
+            state(|s| s.forms.set_scan_mode(ConnectMode::VpnOnly));
+            rebuild();
+            return;
+        }
+        (ID_MODE_CUSTOM, BN_CLICKED) => {
+            state(|s| s.forms.set_scan_mode(ConnectMode::Custom));
+            rebuild();
+            return;
+        }
+        (ID_SHOW_QR, BN_CLICKED | BN_DOUBLECLICKED) => {
+            if let Some((mode, custom)) = sheet(|s| (s.scan_mode, s.scan_custom.clone())) {
+                let custom_opt = (mode == ConnectMode::Custom).then_some(custom);
+                tell(Msg::ApplyConnectMode { mode, custom: custom_opt });
+            }
+        }
+        (ID_CHANGE_CONN, BN_CLICKED | BN_DOUBLECLICKED) => {
+            tell(Msg::CancelPairing);
+            state(|s| s.forms.back_to_choose());
+            rebuild();
+            return;
+        }
         (id, BN_CLICKED | BN_DOUBLECLICKED) if id == IDCANCEL.0 as usize => return cancel(),
         _ => return,
     }
@@ -1062,7 +1167,7 @@ fn colours(dc: HDC, control: HWND) -> Option<LRESULT> {
     let theme = draw::theme(view.dark);
     // SAFETY: asks for the id of our own control.
     let id = unsafe { GetDlgCtrlID(control) } as usize;
-    let edit = matches!(id, ID_NAME | ID_PATH | ID_PUBLIC | ID_COMMAND);
+    let edit = matches!(id, ID_NAME | ID_PATH | ID_PUBLIC | ID_COMMAND | ID_MANUAL);
     let colour = match view.texts.iter().find(|t| t.0 == control) {
         _ if id == ID_MESSAGE => match sheet(|s| s.note.clone()) {
             Some(Note::Error(_)) => theme.warn,

@@ -12,6 +12,9 @@ const PREFIX_V2: &str = "keygate-pair-2";
 
 pub const MAX_ENDPOINTS: usize = 4;
 pub const MAX_HOST: usize = 253;
+/// Maximum formatted length of the comma-separated endpoint list so a `keygate-pair-2` QR stays within 512 bytes
+/// (`keygate-pair-2|` = 15, two `|` = 2, two 32-byte base64url fields = 86; 512 - 103 = 409).
+pub const MAX_ADDRESS_LIST: usize = 409;
 
 #[derive(Clone, Debug, PartialEq, Eq, Hash)]
 pub struct Endpoint {
@@ -102,7 +105,10 @@ pub fn parse_endpoints(text: &str) -> Option<Vec<Endpoint>> {
             out.push(ep);
         }
     }
-    (!out.is_empty()).then_some(out)
+    if out.is_empty() || format_endpoints(&out).len() > MAX_ADDRESS_LIST {
+        return None;
+    }
+    Some(out)
 }
 
 pub fn format_endpoints(endpoints: &[Endpoint]) -> String {

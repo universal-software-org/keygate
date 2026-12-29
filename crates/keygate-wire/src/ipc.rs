@@ -7,7 +7,7 @@ pub use keygate_core::pairing::Attempt;
 
 use crate::{WireError, frame};
 
-pub const VERSION: u8 = 1;
+pub const VERSION: u8 = 2;
 /// The bridge's files in keygate's folder: its certificate and key, and the phone's push token. keygate deletes them.
 pub const CERT_FILE: &str = "bridge-cert";
 pub const TOKEN_FILE: &str = "push-token";
@@ -27,6 +27,8 @@ pub const MAX_NAME: usize = 256;
 const MAX_HOST_KEY: usize = 1024;
 const MAX_PATH: usize = 4096;
 const MAX_ADDRESS: usize = 512;
+const MAX_TRANSPORTS: usize = 8;
+const MAX_HINTS: usize = 8;
 /// A DER signature of P-256 is at most 72 bytes.
 const MAX_SIGNATURE: usize = 80;
 const MAX_POINT: usize = 65;
@@ -114,24 +116,68 @@ pub enum ToBridge {
 /// Whether the phone can reach the bridge.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum Reach {
-    /// `tailscale serve` forwards the port here.
-    Forwarded,
-    /// The PC has a Tailscale address, but nothing forwards to the bridge.
-    NotForwarded,
-    NoTailscale,
-    /// Something else listens on the bridge's port.
+    /// At least one usable endpoint is bound/forwarded and ready for pairing.
+    Ready,
+    /// No usable endpoint yet (e.g. only Public/Domain network, or no active network).
+    NeedsSetup,
+    /// Something else listens on `127.0.0.1:7390`.
     PortTaken,
+    /// `endpoints.txt` exists but is unreadable or invalid; auto-discovery is paused.
+    ManualInvalid,
 }
 
-const REACH: [Reach; 4] = [Reach::Forwarded, Reach::NotForwarded, Reach::NoTailscale, Reach::PortTaken];
+const REACH: [Reach; 4] = [Reach::Ready, Reach::NeedsSetup, Reach::PortTaken, Reach::ManualInvalid];
+
+/// Active transport included in the advertised endpoints.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Transport {
+    Lan,
+    Tailscale,
+    Vpn,
+    Mdns,
+    Manual,
+}
+
+/// User-selected connection scope persisted in `bridge-mode.txt`.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub enum ConnectMode {
+    /// Private LAN (Wi-Fi/Ethernet + mDNS) plus Private VPNs (Tailscale, WireGuard, ZeroTier).
+    #[default]
+    Auto,
+    /// Private VPN tunnels only; never binds LAN interfaces or registers mDNS.
+    VpnOnly,
+    /// User-supplied address(es) in `endpoints.txt`.
+    Custom,
+}
+
+const TRANSPORT: [Transport; 5] = [Transport::Lan, Transport::Tailscale, Transport::Vpn, Transport::Mdns, Transport::Manual];
+
+/// Structured diagnostic hint for the pairing UI (never raw untrusted strings).
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum NetHint {
+    /// A Wi-Fi or Ethernet interface is set to Public in Windows.
+    PublicLan,
+    /// A Wi-Fi or Ethernet interface is on a Domain (corporate) network.
+    DomainLan,
+    /// A VPN tunnel (WireGuard, ZeroTier, Tailscale) is set to Public in Windows.
+    PublicVpn { if_index: u32 },
+    /// `tailscale serve` on port 7390 forwards elsewhere or terminates TLS.
+    TailscaleConflict,
+    /// `endpoints.txt` is unreadable or invalid at `line` (1-based; 0 = file-level).
+    ManualInvalid { line: u32 },
+    /// More than 4 endpoints were discovered and some were omitted.
+    EndpointsTruncated,
+}
 
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub enum FromBridge {
-    /// While pairing, at first and whenever it changes: what goes into the QR code. `address` is `ip:port`, or empty.
+    /// While pairing, at first and whenever it changes: what goes into the QR code. `address` is comma-separated endpoints, or empty.
     Listening {
         fingerprint: [u8; 32],
         address: String,
         reach: Reach,
+        transports: Vec<Transport>,
+        hints: Vec<NetHint>,
     },
     /// A phone that sent the secret.
     Pair(Attempt),
@@ -366,11 +412,32 @@ impl FromBridge {
     /// The whole frame.
     pub fn encode(&self) -> Result<Vec<u8>, WireError> {
         let w = match self {
-            FromBridge::Listening { fingerprint, address, reach } => {
+            FromBridge::Listening { fingerprint, address, reach, transports, hints } => {
                 let mut w = Writer::new(1);
                 w.fixed(fingerprint);
                 w.bytes(address.as_bytes(), MAX_ADDRESS);
                 w.u8(REACH.iter().position(|r| r == reach).unwrap_or_default() as u8);
+                w.count(transports.len(), MAX_TRANSPORTS);
+                for t in transports.iter().take(MAX_TRANSPORTS) {
+                    w.u8(TRANSPORT.iter().position(|x| x == t).unwrap_or_default() as u8);
+                }
+                w.count(hints.len(), MAX_HINTS);
+                for h in hints.iter().take(MAX_HINTS) {
+                    match *h {
+                        NetHint::PublicLan => w.u8(0),
+                        NetHint::DomainLan => w.u8(1),
+                        NetHint::PublicVpn { if_index } => {
+                            w.u8(2);
+                            w.u32(if_index);
+                        }
+                        NetHint::TailscaleConflict => w.u8(3),
+                        NetHint::ManualInvalid { line } => {
+                            w.u8(4);
+                            w.u32(line);
+                        }
+                        NetHint::EndpointsTruncated => w.u8(5),
+                    }
+                }
                 w
             }
             FromBridge::Pair(a) => {
@@ -412,6 +479,18 @@ impl FromBridge {
                 fingerprint: r.array()?,
                 address: r.text(MAX_ADDRESS)?,
                 reach: *REACH.get(usize::from(r.u8()?)).ok_or(WireError::Format)?,
+                transports: r.list(MAX_TRANSPORTS, |r| {
+                    TRANSPORT.get(usize::from(r.u8()?)).copied().ok_or(WireError::Format)
+                })?,
+                hints: r.list(MAX_HINTS, |r| match r.u8()? {
+                    0 => Ok(NetHint::PublicLan),
+                    1 => Ok(NetHint::DomainLan),
+                    2 => Ok(NetHint::PublicVpn { if_index: r.u32()? }),
+                    3 => Ok(NetHint::TailscaleConflict),
+                    4 => Ok(NetHint::ManualInvalid { line: r.u32()? }),
+                    5 => Ok(NetHint::EndpointsTruncated),
+                    _ => Err(WireError::Format),
+                })?,
             },
             2 => FromBridge::Pair(Attempt {
                 secret: r.bytes(MAX_SECRET)?,

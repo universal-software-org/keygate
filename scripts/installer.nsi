@@ -113,6 +113,8 @@ Section "Install"
   !insertmacro StopProcess "keygate-bridge.exe"
   !insertmacro StopProcess "keygate.exe"
 
+  nsExec::Exec '"$SYSDIR\netsh.exe" advfirewall firewall delete rule name="Keygate Phone Bridge"'
+
   ClearErrors
   File "${SRCDIR}\keygate.exe"
   File "${SRCDIR}\keygate-agent.exe"
@@ -135,6 +137,14 @@ Section "Install"
   CreateShortcut "$SMPROGRAMS\Keygate.lnk" "$INSTDIR\keygate-agent.exe" "run --pipe openssh-ssh-agent" "$INSTDIR\keygate-agent.exe" 0
   CreateShortcut "$SMSTARTUP\Keygate.lnk" "$INSTDIR\keygate-agent.exe" "run --pipe openssh-ssh-agent" "$INSTDIR\keygate-agent.exe" 0
 
+  ; Allow inbound TCP 7390 to keygate-bridge.exe on Private networks only (Public/Domain stay blocked).
+  nsExec::Exec '"$SYSDIR\netsh.exe" advfirewall firewall delete rule name="Keygate Phone Bridge"'
+  nsExec::Exec '"$SYSDIR\netsh.exe" advfirewall firewall add rule name="Keygate Phone Bridge" dir=in action=allow program="$INSTDIR\keygate-bridge.exe" protocol=TCP localport=7390 profile=private edge=no remoteip=LocalSubnet,10.0.0.0/8,172.16.0.0/12,192.168.0.0/16,100.64.0.0/10'
+  Pop $R4
+  ${If} $R4 != 0
+    DetailPrint "Note: could not configure Windows Firewall rule for keygate-bridge.exe (exit $R4)."
+  ${EndIf}
+
   ; Register in Windows Installed Apps / Add or Remove Programs.
   WriteRegStr HKLM "${UNINST_KEY}" "DisplayName" "Keygate"
   WriteRegStr HKLM "${UNINST_KEY}" "DisplayVersion" "${VERSION}"
@@ -155,6 +165,8 @@ Section "Uninstall"
   !insertmacro StopProcess "keygate-agent.exe"
   !insertmacro StopProcess "keygate-bridge.exe"
   !insertmacro StopProcess "keygate.exe"
+
+  nsExec::Exec '"$SYSDIR\netsh.exe" advfirewall firewall delete rule name="Keygate Phone Bridge"'
 
   SetShellVarContext current
   Delete "$SMPROGRAMS\Keygate.lnk"

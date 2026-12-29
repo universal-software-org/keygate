@@ -1,6 +1,7 @@
 package org.universalsoftware.keygate.net
 
 import org.json.JSONArray
+import org.json.JSONException
 import org.json.JSONObject
 import org.universalsoftware.keygate.Core
 import org.universalsoftware.keygate.model.Clock
@@ -62,13 +63,16 @@ class Link(
             throw PcException(if (wrong) Trouble.WRONG_CERTIFICATE else Trouble.UNREACHABLE, e)
         } catch (e: IllegalArgumentException) {
             throw PcException(Trouble.UNREADABLE, e)
+        } catch (e: JSONException) {
+            throw PcException(Trouble.UNREADABLE, e)
         }
     }
 
     /**
      * Connects to the first reachable endpoint whose certificate matches `fingerprint`.
      * Multiple endpoints are raced with RFC 8305 staggering (connections only; `talk` runs once on the single winner).
-     * A wrong-certificate host fails over to remaining endpoints and raises `WRONG_CERTIFICATE` only if none succeed.
+     * A wrong-certificate host fails over to remaining endpoints; if all fail, `WRONG_CERTIFICATE` is raised only when
+     * no other endpoint failed as unreachable (avoiding false MITM alarms on reused private IPs).
      */
     private fun <T> connectAny(endpoints: List<Endpoint>, fingerprint: ByteArray, talk: (Talk) -> T): T {
         val list = endpoints.ifEmpty { throw PcException(Trouble.UNREACHABLE) }
@@ -115,6 +119,8 @@ class Link(
                 } catch (e: PcException) {
                     if (e.trouble == Trouble.WRONG_CERTIFICATE) wrongCert.compareAndSet(null, e)
                     else firstError.compareAndSet(null, e)
+                } catch (e: Exception) {
+                    firstError.compareAndSet(null, PcException(Trouble.UNREADABLE, e))
                 } finally {
                     remaining.countDown()
                     if (remaining.count == 0L) done.countDown()
@@ -124,7 +130,8 @@ class Link(
 
         done.await(timeouts.totalMs.toLong(), TimeUnit.MILLISECONDS)
         winner.get()?.let { return it }
-        throw wrongCert.get() ?: firstError.get() ?: PcException(Trouble.UNREACHABLE)
+        // Avoid false MITM alarms when a reused private IP hits an unrelated host while other endpoints were unreachable.
+        throw firstError.get() ?: wrongCert.get() ?: PcException(Trouble.UNREACHABLE)
     }
 
     private fun reply(payload: ByteArray): JSONObject {

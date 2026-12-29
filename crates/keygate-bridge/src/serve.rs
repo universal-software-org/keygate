@@ -1,13 +1,13 @@
-//! The listener, and one connection of the phone.
+//! The per-interface listener pool, and one connection of the phone.
 //!
-//! Everything arrives from 127.0.0.1, as `tailscale serve` forwards it, so no device can be told from another by its
-//! address. Instead: only a few connections that have not proven anything are kept, the oldest giving way to a new one, so
-//! that a crowd cannot keep the phone out; every connection has one deadline for all of it; and once failures pile up, each
-//! is answered late. A success is never made to wait.
+//! `127.0.0.1` is always bound (for `tailscale serve` and local tests), plus each approved Private LAN/VPN IPv4.
+//! Unproven connections are bounded in separate loopback and direct pools (with a per-IP cap for direct peers) so
+//! a hostile host on the LAN cannot evict the phone's handshake; every connection has a tight handshake deadline and
+//! a bounded overall deadline; and once failures pile up, each is answered late. A success is never made to wait.
 
-use std::collections::VecDeque;
+use std::collections::{BTreeMap, VecDeque};
 use std::io::{self, Read, Write};
-use std::net::{Ipv4Addr, Shutdown, TcpListener, TcpStream};
+use std::net::{IpAddr, Ipv4Addr, Shutdown, TcpListener, TcpStream};
 use std::sync::{Arc, Mutex};
 use std::time::{Duration, Instant};
 
@@ -19,8 +19,10 @@ use rustls::{ServerConnection, StreamOwned};
 
 use crate::state::{Candidate, Shared, State};
 
-/// Connections that have not proven who they are.
+/// Unproven connections per pool (loopback vs direct LAN/VPN).
 const STRANGERS: usize = 8;
+/// Max concurrent unproven connections from a single non-loopback IP (matches MAX_ENDPOINTS so a phone's race never self-evicts).
+const PER_IP_STRANGERS: usize = 4;
 /// Connections of the phone.
 const PHONES: usize = 4;
 /// What one connection may ask after it has.
@@ -29,10 +31,15 @@ const REQUESTS: usize = 8;
 const FREE_FAILURES: usize = 5;
 const LATE: usize = 8;
 const MINUTE: Duration = Duration::from_secs(60);
+/// Shorter deadline before authentication completes.
+const HANDSHAKE_CAP: Duration = Duration::from_secs(5);
+/// Non-blocking accept poll cadence when listening.
+const POLL_TICK: Duration = Duration::from_millis(20);
 
 struct Slot {
     id: u64,
     stream: Arc<TcpStream>,
+    peer_ip: Option<IpAddr>,
     proven: bool,
 }
 
@@ -46,11 +53,41 @@ struct Table {
 }
 
 impl Table {
-    /// Closes the oldest of its kind until there is room for one more.
-    fn make_room(&mut self, proven: bool) {
-        let limit = if proven { PHONES } else { STRANGERS };
-        while self.slots.iter().filter(|s| s.proven == proven).count() >= limit {
-            let Some(at) = self.slots.iter().position(|s| s.proven == proven) else { return };
+    /// Closes the oldest matching slot until there is room for one more.
+    fn make_room(&mut self, proven: bool, peer_ip: Option<IpAddr>) {
+        if proven {
+            while self.slots.iter().filter(|s| s.proven).count() >= PHONES {
+                let Some(at) = self.slots.iter().position(|s| s.proven) else { return };
+                if let Some(slot) = self.slots.remove(at) {
+                    let _ = slot.stream.shutdown(Shutdown::Both);
+                }
+            }
+            return;
+        }
+        let is_loopback = peer_ip.is_none_or(|ip| ip.is_loopback());
+        // Direct non-loopback peers are capped per source IP so one LAN host cannot starve the phone.
+        if !is_loopback && let Some(ip) = peer_ip {
+            while self.slots.iter().filter(|s| !s.proven && s.peer_ip == Some(ip)).count() >= PER_IP_STRANGERS {
+                let Some(at) = self.slots.iter().position(|s| !s.proven && s.peer_ip == Some(ip)) else { break };
+                if let Some(slot) = self.slots.remove(at) {
+                    let _ = slot.stream.shutdown(Shutdown::Both);
+                }
+            }
+        }
+        while self
+            .slots
+            .iter()
+            .filter(|s| !s.proven && s.peer_ip.is_none_or(|ip| ip.is_loopback()) == is_loopback)
+            .count()
+            >= STRANGERS
+        {
+            let Some(at) = self
+                .slots
+                .iter()
+                .position(|s| !s.proven && s.peer_ip.is_none_or(|ip| ip.is_loopback()) == is_loopback)
+            else {
+                return;
+            };
             if let Some(slot) = self.slots.remove(at) {
                 let _ = slot.stream.shutdown(Shutdown::Both);
             }
@@ -66,18 +103,18 @@ impl Connections {
         self.0.lock().unwrap_or_else(|e| e.into_inner())
     }
 
-    fn add(&self, stream: Arc<TcpStream>) -> u64 {
+    fn add(&self, stream: Arc<TcpStream>, peer_ip: Option<IpAddr>) -> u64 {
         let mut table = self.table();
-        table.make_room(false);
+        table.make_room(false, peer_ip);
         table.next += 1;
         let id = table.next;
-        table.slots.push_back(Slot { id, stream, proven: false });
+        table.slots.push_back(Slot { id, stream, peer_ip, proven: false });
         id
     }
 
     fn proven(&self, id: u64) {
         let mut table = self.table();
-        table.make_room(true);
+        table.make_room(true, None);
         if let Some(slot) = table.slots.iter_mut().find(|s| s.id == id) {
             slot.proven = true;
         }
@@ -149,36 +186,112 @@ impl Write for Timed {
 
 type Tls = StreamOwned<ServerConnection, Timed>;
 
-/// Accepts until the bridge stops. `listener`: `None` while the port is taken, which is tried again.
-pub fn listen(shared: &Arc<Shared>, mut listener: Option<TcpListener>, port: u16) {
+/// Accepts until the bridge stops. Always keeps `127.0.0.1:port` bound plus each approved Private LAN/VPN IPv4.
+pub fn listen(shared: &Arc<Shared>, mut initial_loopback: Option<TcpListener>, port: u16) {
+    let mut listeners: BTreeMap<Ipv4Addr, TcpListener> = BTreeMap::new();
+    let mut seen = shared.state().poke_gen;
+    let mut last_desired: Vec<Ipv4Addr> = Vec::new();
+    let mut last_reconcile = Instant::now() - Duration::from_secs(60);
+
     while !shared.stopping() {
-        let Some(bound) = listener.take().or_else(|| TcpListener::bind((Ipv4Addr::LOCALHOST, port)).ok()) else {
-            shared.sleep(shared.limits.tick);
-            continue;
-        };
-        shared.state().port = bound.local_addr().ok().map(|a| a.port());
-        shared.poke();
-        for stream in bound.incoming() {
-            if shared.stopping() {
-                return;
+        // Ensure loopback listener is bound.
+        if !listeners.contains_key(&Ipv4Addr::LOCALHOST) {
+            let bound = initial_loopback
+                .take()
+                .or_else(|| TcpListener::bind((Ipv4Addr::LOCALHOST, port)).ok());
+            match bound {
+                Some(l) => {
+                    let _ = l.set_nonblocking(true);
+                    let bound_port = l.local_addr().ok().map(|a| a.port());
+                    listeners.insert(Ipv4Addr::LOCALHOST, l);
+                    shared.state().port = bound_port;
+                    shared.poke();
+                }
+                None => {
+                    shared.state().port = None;
+                    shared.sleep_since(&mut seen, shared.limits.tick);
+                    continue;
+                }
             }
-            let Ok(stream) = stream else { continue };
-            let stream = Arc::new(stream);
-            let id = shared.connections.add(stream.clone());
-            let shared_by = shared.clone();
-            let thread = std::thread::Builder::new().spawn(move || {
-                connection(&shared_by, id, stream);
-                shared_by.connections.remove(id);
-            });
-            if thread.is_err() {
-                shared.connections.remove(id);
+        }
+
+        let actual_port = listeners
+            .get(&Ipv4Addr::LOCALHOST)
+            .and_then(|l| l.local_addr().ok())
+            .map(|a| a.port())
+            .unwrap_or(port);
+
+        // Reconcile non-loopback per-interface listeners when desired IPs change or every `limits.tick`.
+        let desired = shared.desired_bind_ips();
+        let need_reconcile = desired != last_desired || last_reconcile.elapsed() >= shared.limits.tick;
+        if need_reconcile {
+            listeners.retain(|ip, _| ip.is_loopback() || desired.contains(ip));
+            for &ip in &desired {
+                if !ip.is_loopback()
+                    && !listeners.contains_key(&ip)
+                    && let Ok(l) = TcpListener::bind((ip, actual_port))
+                {
+                    let _ = l.set_nonblocking(true);
+                    listeners.insert(ip, l);
+                }
             }
+            last_desired = desired;
+            last_reconcile = Instant::now();
+        }
+
+        // Poll all bound listeners without blocking.
+        let mut accepted_any = false;
+        let mut dead: Vec<Ipv4Addr> = Vec::new();
+        for (&bind_ip, listener) in &listeners {
+            loop {
+                match listener.accept() {
+                    Ok((stream, peer)) => {
+                        accepted_any = true;
+                        let _ = stream.set_nonblocking(false);
+                        // Verify local address is still approved (closes Private -> Public transition race).
+                        if !bind_ip.is_loopback() && !shared.desired_bind_ips().contains(&bind_ip) {
+                            let _ = stream.shutdown(Shutdown::Both);
+                            continue;
+                        }
+                        let stream = Arc::new(stream);
+                        let id = shared.connections.add(stream.clone(), Some(peer.ip()));
+                        let shared_by = shared.clone();
+                        let thread = std::thread::Builder::new().spawn(move || {
+                            connection(&shared_by, id, stream);
+                            shared_by.connections.remove(id);
+                        });
+                        if thread.is_err() {
+                            shared.connections.remove(id);
+                        }
+                    }
+                    Err(e) if e.kind() == io::ErrorKind::WouldBlock => break,
+                    Err(e)
+                        if matches!(
+                            e.kind(),
+                            io::ErrorKind::ConnectionReset | io::ErrorKind::ConnectionAborted | io::ErrorKind::Interrupted
+                        ) =>
+                    {
+                        continue;
+                    }
+                    Err(_) => {
+                        // Adapter disappeared or socket errored; drop and let next reconcile retry cleanly.
+                        dead.push(bind_ip);
+                        break;
+                    }
+                }
+            }
+        }
+        for ip in dead {
+            listeners.remove(&ip);
+        }
+        if !accepted_any {
+            shared.sleep_since(&mut seen, POLL_TICK);
         }
     }
 }
 
 fn connection(shared: &Shared, id: u64, stream: Arc<TcpStream>) {
-    let until = Instant::now() + shared.limits.connection;
+    let until = Instant::now() + shared.limits.connection.min(HANDSHAKE_CAP);
     let Some(identity) = shared.state().identity.clone() else { return };
     let Ok(server) = ServerConnection::new(identity.tls) else { return };
     let mut tls = StreamOwned::new(server, Timed { stream, until });
@@ -230,6 +343,7 @@ fn converse(shared: &Shared, id: u64, tls: &mut Tls, fingerprint: &[u8; 32]) {
             match known {
                 Some(phone) => {
                     shared.connections.proven(id);
+                    tls.sock.until = Instant::now() + shared.limits.connection;
                     if send(tls, &ServerMessage::Ok {}) {
                         serve_phone(shared, tls, &phone.pairing);
                     }
@@ -287,8 +401,8 @@ fn pair(
         open.map(|pairing| {
             pairing.used = true;
             *candidate = Some(Candidate { connection: point, state: PairState::Waiting, pairing: [0; 16] });
-            let (fingerprint, address) = (fingerprint.to_vec(), address.clone());
-            Attempt { secret, fingerprint, address, approval, connection, name }
+            let frozen = pairing.frozen_address.clone().unwrap_or_else(|| address.clone());
+            Attempt { secret, fingerprint: fingerprint.to_vec(), address: frozen, approval, connection, name }
         })
     };
     let Some(attempt) = attempt else { return deny(shared, tls) };
@@ -352,5 +466,6 @@ fn list(state: &State) -> ServerMessage {
             locked,
             seconds_ago: now.duration_since(at).as_secs() as u32,
         }),
+        endpoints: (!state.advertised_endpoints.is_empty()).then(|| state.advertised_endpoints.clone()),
     }
 }

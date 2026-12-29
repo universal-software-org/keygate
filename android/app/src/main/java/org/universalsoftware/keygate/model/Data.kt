@@ -55,11 +55,18 @@ data class Snapshot(
     val changes: List<String>,
     /** A request waits at the PC for the unlock: the seconds that is still so. */
     val unlockAsked: Int? = null,
+    /** Refreshed endpoints advertised by the bridge on this authenticated fetch. */
+    val endpoints: List<Endpoint> = emptyList(),
 ) {
     companion object {
         fun parse(text: String): Snapshot {
             val json = JSONObject(text)
             val refused = json.optJSONObject("refused")
+            val eps = json.optJSONArray("endpoints")?.objects()?.mapNotNull { obj ->
+                val host = obj.optString("host", "")
+                val port = obj.optInt("port", 0)
+                if (host.isNotEmpty() && port in 1..65535) Endpoint(host, port) else null
+            } ?: emptyList()
             return Snapshot(
                 json.intOrNull("unlocked_seconds"),
                 json.getInt("missing"),
@@ -68,6 +75,7 @@ data class Snapshot(
                 json.getString("list"),
                 json.getJSONArray("changes").strings(),
                 json.intOrNull("unlock_seconds"),
+                eps,
             )
         }
 

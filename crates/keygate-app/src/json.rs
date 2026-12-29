@@ -70,7 +70,7 @@ fn request(shown: &Shown) -> Value {
 
 pub fn state(state: &State) -> Value {
     let refused = state.refused.as_ref();
-    json!({
+    let mut out = json!({
         "unlocked_seconds": state.unlocked_seconds,
         "missing": state.missing,
         "unlock_seconds": state.unlock_seconds,
@@ -78,5 +78,11 @@ pub fn state(state: &State) -> Value {
         "refused": refused.map(|r| json!({"key": r.key, "locked": r.locked, "seconds_ago": r.seconds_ago})),
         "list": state.list,
         "changes": state.changes,
-    })
+    });
+    if !state.endpoints.is_empty() {
+        out["endpoints"] = json!(
+            state.endpoints.iter().map(|e| json!({"host": e.host, "port": e.port})).collect::<Vec<_>>()
+        );
+    }
+    out
 }

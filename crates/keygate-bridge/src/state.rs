@@ -2,7 +2,8 @@
 
 use std::collections::{BTreeMap, VecDeque};
 use std::io::Write;
-use std::path::{Path, PathBuf};
+use std::net::Ipv4Addr;
+use std::path::PathBuf;
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::mpsc::SyncSender;
 use std::sync::{Arc, Condvar, Mutex, MutexGuard};
@@ -15,13 +16,13 @@ use rustls::pki_types::{CertificateDer, PrivateKeyDer, PrivatePkcs8KeyDer};
 use zeroize::Zeroizing;
 
 use crate::Limits;
+use crate::endpoints;
 use crate::files::{self, CERTIFICATE, PUSH_TOKEN, Protect};
+use crate::net;
 use crate::push::{self, Job};
 use crate::serve::Connections;
-use keygate_wire::qr::format_endpoints;
-
-use crate::endpoints;
 use crate::tailscale::Network;
+use keygate_wire::qr::format_endpoints;
 
 /// Requests and their ends that are remembered at most. keygate has 16 rows.
 const REMEMBERED: usize = 64;
@@ -47,6 +48,9 @@ pub struct Pairing {
     pub secret: [u8; 32],
     pub until: Instant,
     pub used: bool,
+    /// First usable address advertised for this pairing secret, frozen so mid-pairing network churn
+    /// cannot cause a pairing-code hash mismatch.
+    pub frozen_address: Option<String>,
 }
 
 /// The phone that sent the secret, and what keygate made of it.
@@ -85,12 +89,16 @@ pub struct State {
     pub token: Option<String>,
     /// True when the push route rejected the current token (e.g. wrong Firebase project).
     pub push_rejected: bool,
-    /// The port the listener has.
+    /// The port the loopback listener has.
     pub port: Option<u16>,
-    /// `ip:port` as last told for the QR code, which the pairing code covers.
+    /// Non-loopback Private LAN/VPN IPv4 addresses the bridge should directly bind on `port`.
+    pub bind_ips: Vec<Ipv4Addr>,
+    /// Current advertised endpoints (for authenticated `state` replies so paired phones survive DHCP).
+    pub advertised_endpoints: Vec<String>,
+    /// `ip:port` list as last told for the QR code, which the pairing code covers.
     pub address: String,
-    /// Something the watcher reports may have changed.
-    poked: bool,
+    /// Monotonic counter incremented on every poke so multiple waiters never steal each other's wakeups.
+    pub poke_gen: u64,
 }
 
 pub struct Shared {
@@ -158,22 +166,26 @@ impl Shared {
         self.stopping.store(true, Ordering::SeqCst);
         self.poke();
         self.connections.close_all();
-        // Wakes the accept loop.
-        if let Some(port) = self.state().port {
-            let _ = std::net::TcpStream::connect((std::net::Ipv4Addr::LOCALHOST, port));
-        }
     }
 
     pub fn poke(&self) {
-        self.state().poked = true;
+        let mut s = self.state();
+        s.poke_gen = s.poke_gen.wrapping_add(1);
+        drop(s);
         self.changed.notify_all();
     }
 
-    /// Waits that long, or until poked.
-    pub fn sleep(&self, time: Duration) {
+    pub fn desired_bind_ips(&self) -> Vec<Ipv4Addr> {
+        self.state().bind_ips.clone()
+    }
+
+    /// Waits up to `time`, or until `poke_gen` advances past `*seen` or `stopping()` is set.
+    pub fn sleep_since(&self, seen: &mut u64, time: Duration) {
         let state = self.state();
-        let wait = self.changed.wait_timeout_while(state, time, |s| !s.poked && !self.stopping());
-        wait.unwrap_or_else(|e| e.into_inner()).0.poked = false;
+        let target = *seen;
+        let wait = self.changed.wait_timeout_while(state, time, |s| s.poke_gen == target && !self.stopping());
+        let guard = wait.unwrap_or_else(|e| e.into_inner()).0;
+        *seen = guard.poke_gen;
     }
 
     /// A message that cannot be written is one that keygate would not take.
@@ -274,7 +286,7 @@ impl Shared {
             files::delete(&self.dir, PUSH_TOKEN);
             (state.phone, state.token, state.candidate) = (None, None, None);
             state.requests.clear();
-            state.poked = true;
+            state.poke_gen = state.poke_gen.wrapping_add(1);
             return;
         };
         if let Some(candidate) = state.candidate.as_mut().filter(|c| c.connection == phone.connection) {
@@ -285,7 +297,7 @@ impl Shared {
         }
         state.token = self.load_token(&phone.pairing);
         state.phone = Some(phone);
-        state.poked = true;
+        state.poke_gen = state.poke_gen.wrapping_add(1);
     }
 
     fn load_identity(&self) -> Option<Identity> {
@@ -321,7 +333,7 @@ impl Shared {
         files::save(&self.dir, PUSH_TOKEN, self.protect.as_ref(), &stored);
         state.token = Some(encoded);
         state.push_rejected = false;
-        state.poked = true;
+        state.poke_gen = state.poke_gen.wrapping_add(1);
         drop(state);
         self.changed.notify_all();
         true
@@ -334,7 +346,7 @@ impl Shared {
             state.token = None;
             state.push_rejected = false;
             files::delete(&self.dir, PUSH_TOKEN);
-            state.poked = true;
+            state.poke_gen = state.poke_gen.wrapping_add(1);
         }
         drop(state);
         self.changed.notify_all();
@@ -345,7 +357,7 @@ impl Shared {
         let mut state = self.state();
         if state.token.as_deref() == Some(token) {
             state.push_rejected = true;
-            state.poked = true;
+            state.poke_gen = state.poke_gen.wrapping_add(1);
         }
         drop(state);
         self.changed.notify_all();
@@ -405,9 +417,14 @@ impl Shared {
         let identity = self.make_identity();
         let mut state = self.state();
         state.identity = identity;
-        state.pairing = Some(Pairing { secret, until: Instant::now() + Duration::from_millis(left_ms.into()), used: false });
+        state.pairing = Some(Pairing {
+            secret,
+            until: Instant::now() + Duration::from_millis(left_ms.into()),
+            used: false,
+            frozen_address: None,
+        });
         state.candidate = None;
-        state.poked = true;
+        state.poke_gen = state.poke_gen.wrapping_add(1);
     }
 
     fn end_pairing(&self) {
@@ -422,9 +439,13 @@ impl Shared {
     }
 }
 
-/// Tells keygate what changes outside: whether pushes can be sent, and while pairing, how the phone can reach this PC.
+/// Tells keygate what changes outside: whether pushes can be sent, reconciles bound interfaces & mDNS,
+/// and while pairing, reports how the phone can reach this PC.
 pub fn watch(shared: &Shared, mut network: Box<dyn Network>, endpoints: push::Endpoints) {
     let (mut ready, mut told, mut last_route) = (None, None, None);
+    let mut mdns_guard: Option<Box<dyn Send>> = None;
+    let mut mdns_port: Option<u16> = None;
+    let mut seen = shared.state().poke_gen;
     while !shared.stopping() {
         let route = push::route_key(&shared.dir, &endpoints);
         let (token, rejected, pairing, port, fingerprint) = {
@@ -439,13 +460,70 @@ pub fn watch(shared: &Shared, mut network: Box<dyn Network>, endpoints: push::En
         if ready.replace(can) != Some(can) {
             shared.tell(&FromBridge::Push { ready: can });
         }
+
+        // Continuously reconcile adapters, bind IPs, advertised endpoints, and mDNS even when not pairing.
+        let plan = port.map(|p| {
+            let mode = endpoints::load_mode(&shared.dir);
+            let manual = endpoints::load(&shared.dir);
+            let snap = network.snapshot(p, p);
+            net::plan(&snap, p, &manual, mode)
+        });
+        if let Some(ref plan) = plan {
+            let new_eps: Vec<String> = plan.endpoints.iter().map(|e| e.format()).collect();
+            let mut s = shared.state();
+            let binds_changed = s.bind_ips != plan.bind_ips;
+            if binds_changed {
+                s.bind_ips.clone_from(&plan.bind_ips);
+                s.poke_gen = s.poke_gen.wrapping_add(1);
+            }
+            if s.advertised_endpoints != new_eps {
+                s.advertised_endpoints = new_eps;
+            }
+            drop(s);
+            if binds_changed {
+                shared.changed.notify_all();
+            }
+            if plan.register_mdns && mdns_port != port {
+                mdns_guard = port.and_then(|p| network.register_mdns(p));
+                mdns_port = if mdns_guard.is_some() { port } else { None };
+            } else if !plan.register_mdns && mdns_guard.is_some() {
+                mdns_guard = None;
+                mdns_port = None;
+            }
+        } else if mdns_guard.is_some() {
+            mdns_guard = None;
+            mdns_port = None;
+        }
+
         match fingerprint.filter(|_| pairing) {
             None => told = None,
             Some(fingerprint) => {
-                let listening = listening(&shared.dir, network.as_mut(), port, fingerprint);
+                let listening = match plan {
+                    None => FromBridge::Listening {
+                        fingerprint,
+                        address: String::new(),
+                        reach: Reach::PortTaken,
+                        transports: Vec::new(),
+                        hints: Vec::new(),
+                    },
+                    Some(plan) => FromBridge::Listening {
+                        fingerprint,
+                        address: format_endpoints(&plan.endpoints),
+                        reach: plan.reach,
+                        transports: plan.transports,
+                        hints: plan.hints,
+                    },
+                };
                 if told.as_ref() != Some(&listening) {
-                    if let FromBridge::Listening { address, .. } = &listening {
-                        shared.state().address.clone_from(address);
+                    if let FromBridge::Listening { address, reach, .. } = &listening {
+                        let mut s = shared.state();
+                        s.address.clone_from(address);
+                        if *reach == Reach::Ready
+                            && let Some(p) = s.pairing.as_mut()
+                            && p.frozen_address.is_none()
+                        {
+                            p.frozen_address = Some(address.clone());
+                        }
                     }
                     shared.tell(&listening);
                     told = Some(listening);
@@ -453,24 +531,7 @@ pub fn watch(shared: &Shared, mut network: Box<dyn Network>, endpoints: push::En
             }
         }
         // Only a pairing, with the user in front of it, is worth looking often.
-        shared.sleep(if pairing { shared.limits.tick } else { shared.limits.tick * IDLE });
+        shared.sleep_since(&mut seen, if pairing { shared.limits.tick } else { shared.limits.tick * IDLE });
     }
-}
-
-fn listening(dir: &Path, network: &mut dyn Network, port: Option<u16>, fingerprint: [u8; 32]) -> FromBridge {
-    if port.is_none() {
-        return FromBridge::Listening { fingerprint, address: String::new(), reach: Reach::PortTaken };
-    }
-    if let Some(configured) = endpoints::load(dir) {
-        return FromBridge::Listening { fingerprint, address: format_endpoints(&configured), reach: Reach::Forwarded };
-    }
-    let port = port.unwrap();
-    let (address, reach) = match network.address() {
-        None => (String::new(), Reach::NoTailscale),
-        Some(ip) => {
-            let forwarded = network.forwards(port, port);
-            (format!("{ip}:{port}"), if forwarded { Reach::Forwarded } else { Reach::NotForwarded })
-        }
-    };
-    FromBridge::Listening { fingerprint, address, reach }
+    drop(mdns_guard);
 }

@@ -305,6 +305,19 @@ class Model(
                 until = it.unlockedSeconds?.let { seconds -> clock.timeOfDay(asked + seconds * 1000L) }
                 problem = null
                 danger = false
+                if (it.endpoints.isNotEmpty()) {
+                    val current = store.pairing
+                    if (current != null && current.id.contentEquals(paired.id)) {
+                        val merged = mergeEndpoints(it.endpoints, current.endpoints)
+                        if (merged != current.endpoints) {
+                            store.pairing = current.copy(
+                                address = merged[0].host,
+                                port = merged[0].port,
+                                endpoints = merged,
+                            )
+                        }
+                    }
+                }
                 heard(it)
             }.onFailure {
                 problem = words(it)
@@ -604,6 +617,32 @@ class Model(
         private const val PAIR_MS = 240_000L
         private const val ASK_EVERY_MS = 1000L
         const val NO_CAMERA = "Keygate needs the camera to scan the code. Allow it in Android settings."
+
+        /**
+         * Merges freshly advertised endpoints with previously stored ones (up to 4), so a temporary VPN outage at home
+         * never drops the phone's remote Tailscale/VPN/hostname route. When over 4, old RFC1918 LAN IPs are evicted first.
+         */
+        internal fun mergeEndpoints(fresh: List<Endpoint>, old: List<Endpoint>): List<Endpoint> {
+            val out = ArrayList<Endpoint>(4)
+            for (ep in fresh) {
+                if (ep !in out && out.size < 4) out.add(ep)
+            }
+            val remaining = old.filter { it !in out }
+            val (oldLan, oldRemote) = remaining.partition { isRfc1918(it.host) }
+            for (ep in oldRemote + oldLan) {
+                if (out.size >= 4) break
+                out.add(ep)
+            }
+            return out
+        }
+
+        private fun isRfc1918(host: String): Boolean {
+            val parts = host.split('.')
+            if (parts.size != 4) return false
+            val a = parts[0].toIntOrNull() ?: return false
+            val b = parts[1].toIntOrNull() ?: return false
+            return a == 10 || (a == 172 && b in 16..31) || (a == 192 && b == 168)
+        }
         const val CODE_REFUSED = "The PC did not take this code. It may be old: press \"Pair a phone\" again."
         const val KEYS_GONE =
             "This phone's approval key is gone or no longer works (a fingerprint was added or removed). " +

@@ -588,10 +588,9 @@ fn run_commands(window: HWND) {
                 }
             }
             Some(UiCommand::Scan(view)) => {
-                // The first word of a new pairing opens the form; a later one only fills it.
-                if view.as_ref().is_some_and(|v| v.reach.is_none()) {
+                // Open the form if not already open for Scan (e.g. direct broker StartPairing).
+                if view.is_some() && state(|s| s.forms.sheet().is_some_and(|f| f.kind == Kind::Scan)) != Some(true) {
                     form::open(Open::Scan);
-                    // Another form is in the way.
                     if state(|s| s.forms.sheet().is_some_and(|f| f.kind == Kind::Scan)) != Some(true) {
                         tell(Msg::CancelPairing);
                     }

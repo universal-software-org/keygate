@@ -5,6 +5,7 @@ use std::path::PathBuf;
 use std::time::Duration;
 
 use keygate_core::machine::WindowTime;
+use keygate_wire::ipc::ConnectMode;
 
 use crate::broker::{Did, Form, Job, KeysView, MAX_KEY_NAME, Msg, News, ScanView, ServerView};
 use crate::waiting::DEAF;
@@ -79,6 +80,14 @@ pub struct Outcome {
     pub deleted: bool,
 }
 
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum ScanStep {
+    /// Step 1: user picks how the phone connects (`Auto`, `VpnOnly`, or `Custom`).
+    Choose,
+    /// Step 2: QR code and live bridge status.
+    Qr,
+}
+
 #[derive(Debug)]
 pub struct Sheet {
     pub kind: Kind,
@@ -97,6 +106,14 @@ pub struct Sheet {
     pub code: String,
     /// What the QR code's page shows.
     pub scan: ScanView,
+    /// Current step of the pairing dialog (`Choose` -> `Qr`).
+    pub scan_step: ScanStep,
+    /// Selected connection mode on Step 1.
+    pub scan_mode: ConnectMode,
+    /// Typed custom address on Step 1.
+    pub scan_custom: String,
+    /// True after clicking "Change connection" so the resulting `Scan(None)` doesn't show "pairing ended".
+    scan_returning: bool,
     /// The pairing is not waiting any more.
     ended: bool,
     open: Open,
@@ -201,7 +218,11 @@ impl Forms {
             note: Note::None,
             outcome: None,
             code: String::new(),
-            scan: ScanView { qr: None, reach: None },
+            scan: ScanView::starting(),
+            scan_step: ScanStep::Choose,
+            scan_mode: ConnectMode::Auto,
+            scan_custom: String::new(),
+            scan_returning: false,
             ended: false,
             open: open.clone(),
             downloads: if home.starts_with('/') {
@@ -359,11 +380,51 @@ impl Forms {
     pub fn scan(&mut self, view: Option<ScanView>) {
         let Some(s) = self.sheet.as_mut().filter(|s| s.kind == Kind::Scan) else { return };
         match view {
-            Some(view) => (s.scan, s.ended, s.note) = (view, false, Note::None),
+            Some(view) => {
+                s.scan_returning = false;
+                if view.manual_error.is_none() {
+                    s.scan_step = ScanStep::Qr;
+                }
+                (s.scan, s.ended, s.note) = (view, false, Note::None);
+            }
             None => {
-                (s.scan, s.ended) = (ScanView { qr: None, reach: None }, true);
+                if s.scan_returning {
+                    s.scan_returning = false;
+                    return;
+                }
+                (s.scan, s.ended) = (ScanView::starting(), true);
                 s.note = Note::Error(ENDED.into());
             }
+        }
+    }
+
+    pub fn init_scan_mode(&mut self, mode: ConnectMode, custom: String) {
+        if let Some(s) = self.sheet.as_mut().filter(|s| s.kind == Kind::Scan) {
+            s.scan_mode = mode;
+            s.scan_custom = custom;
+        }
+    }
+
+    pub fn set_scan_mode(&mut self, mode: ConnectMode) {
+        if let Some(s) = self.sheet.as_mut().filter(|s| s.kind == Kind::Scan) {
+            s.scan_mode = mode;
+            s.scan.manual_error = None;
+        }
+    }
+
+    pub fn set_scan_custom(&mut self, text: &str) {
+        if let Some(s) = self.sheet.as_mut().filter(|s| s.kind == Kind::Scan) {
+            s.scan_custom = text.to_owned();
+        }
+    }
+
+    pub fn back_to_choose(&mut self) {
+        if let Some(s) = self.sheet.as_mut().filter(|s| s.kind == Kind::Scan) {
+            s.scan_step = ScanStep::Choose;
+            s.scan_returning = true;
+            s.scan = ScanView::starting();
+            s.ended = false;
+            s.note = Note::None;
         }
     }
 

@@ -10,8 +10,8 @@ use std::io::Read;
 
 use keygate_core::approval;
 use keygate_core::machine::VaultTime;
-use keygate_wire::ipc::Reach;
-use keygate_wire::qr::{Qr, format_endpoints, parse_endpoints};
+use keygate_wire::ipc::{ConnectMode, NetHint, Reach, Transport};
+use keygate_wire::qr::{Endpoint, Qr, format_endpoints, parse_endpoints};
 
 use super::keys::Step;
 use super::*;
@@ -122,11 +122,13 @@ pub enum FromPhone {
     },
     /// A phone that scanned the QR code.
     Pair(Attempt),
-    /// While pairing: what goes into the QR code, with `address` as `ip:port`.
+    /// While pairing: what goes into the QR code, with `address` as comma-separated endpoints.
     Listening {
         fingerprint: [u8; 32],
         address: String,
         reach: Reach,
+        transports: Vec<Transport>,
+        hints: Vec<NetHint>,
     },
     /// Whether pushes can be sent.
     Push(bool),
@@ -161,6 +163,18 @@ pub struct ScanView {
     pub qr: Option<String>,
     /// `None`: the bridge has not said.
     pub reach: Option<Reach>,
+    /// Active transports included in the QR code.
+    pub transports: Vec<Transport>,
+    /// Structured network diagnostics (e.g. Public Wi-Fi, Public VPN index, invalid `endpoints.txt`).
+    pub hints: Vec<NetHint>,
+    /// Validation or I/O error from the inline manual endpoint field.
+    pub manual_error: Option<String>,
+}
+
+impl ScanView {
+    pub fn starting() -> Self {
+        ScanView { qr: None, reach: None, transports: Vec::new(), hints: Vec::new(), manual_error: None }
+    }
 }
 
 /// A pairing to confirm.
@@ -193,6 +207,8 @@ pub(super) struct Scan {
     pub(super) until: Duration,
     /// The certificate's fingerprint and the address, once they are in the code.
     shown: Option<([u8; 32], String)>,
+    /// Last published view, preserved so a typo in the custom address box never blanks a working QR or reset button.
+    last_view: ScanView,
 }
 
 impl Scan {
@@ -284,7 +300,9 @@ impl<H: Hello, D: Desktop, C: Clock> Broker<H, D, C> {
                 }
             }
             FromPhone::Pair(attempt) => self.offer_pairing(&attempt),
-            FromPhone::Listening { fingerprint, address, reach } => self.listening(fingerprint, &address, reach),
+            FromPhone::Listening { fingerprint, address, reach, transports, hints } => {
+                self.listening(fingerprint, &address, reach, transports, hints);
+            }
             FromPhone::Push(ready) => self.notifications = ready,
         }
     }
@@ -301,24 +319,118 @@ impl<H: Hello, D: Desktop, C: Clock> Broker<H, D, C> {
         if busy || !self.pairable() {
             return;
         }
+        self.begin_scan();
+    }
+
+    /// Starts (or restarts) a scan with a fresh secret.
+    fn begin_scan(&mut self) {
+        if !self.pairable() {
+            return;
+        }
         let mut secret = [0; 32];
         if getrandom::fill(&mut secret).is_err() {
             return;
         }
         let until = self.clock.now() + SCAN_WAIT;
-        self.scan = Some(Scan { secret, until, shown: None });
+        let initial = ScanView::starting();
+        self.scan = Some(Scan { secret, until, shown: None, last_view: initial.clone() });
         self.pairing_open = true;
         self.link.start_pairing(secret, until);
-        self.desktop.scan(Some(ScanView { qr: None, reach: None }));
+        self.desktop.scan(Some(initial));
     }
 
-    fn listening(&mut self, fingerprint: [u8; 32], address: &str, reach: Reach) {
+    fn listening(&mut self, fingerprint: [u8; 32], address: &str, reach: Reach, transports: Vec<Transport>, hints: Vec<NetHint>) {
         let Some(scan) = &mut self.scan else { return };
-        let usable = matches!(reach, Reach::Forwarded | Reach::NotForwarded);
-        let parsed = if usable { parse_endpoints(address) } else { None };
-        scan.shown = parsed.as_ref().map(|eps| (fingerprint, format_endpoints(eps)));
+        let parsed = (reach == Reach::Ready).then(|| parse_endpoints(address)).flatten();
+        let formatted = parsed.as_ref().map(|eps| format_endpoints(eps));
+
+        // Freeze endpoints per pairing: if the address changes after a QR was already shown, restart with a new secret
+        // so the phone and PC can never hash different address strings for the pairing code.
+        if let Some((old_fp, old_addr)) = &scan.shown {
+            let unchanged = formatted.as_deref() == Some(old_addr.as_str()) && fingerprint == *old_fp;
+            if !unchanged {
+                self.begin_scan();
+                return;
+            }
+        } else if let Some(addr) = formatted {
+            scan.shown = Some((fingerprint, addr));
+        }
+
         let qr = parsed.map(|endpoints| Qr { endpoints, fingerprint, secret: scan.secret }.text());
-        self.desktop.scan(Some(ScanView { qr, reach: Some(reach) }));
+        let view = ScanView { qr, reach: Some(reach), transports, hints, manual_error: None };
+        scan.last_view = view.clone();
+        self.desktop.scan(Some(view));
+    }
+
+    pub(super) fn apply_connect_mode(&mut self, mode: ConnectMode, custom: Option<&str>) {
+        self.event(Event::Tick);
+        let busy = self.phone.is_some() || self.offer.is_some() || self.managing.is_some();
+        if busy || !self.pairable() {
+            return;
+        }
+        let base = self.scan.as_ref().map_or_else(ScanView::starting, |s| s.last_view.clone());
+        if mode == ConnectMode::Custom {
+            let Some(ep) = custom.and_then(normalize_manual_endpoint).and_then(|s| Endpoint::parse(&s)) else {
+                self.desktop.scan(Some(ScanView {
+                    manual_error: Some("Enter IP:port or hostname:port (e.g. 192.168.1.10 or pc.local:7390).".into()),
+                    ..base
+                }));
+                return;
+            };
+            if let Err(e) = files::save_endpoints(&self.dir, &format!("{}\n", ep.format())) {
+                self.desktop.scan(Some(ScanView {
+                    manual_error: Some(format!("Could not save endpoints.txt: {e}")),
+                    ..base
+                }));
+                return;
+            }
+        }
+        if let Err(e) = files::save_connect_mode(&self.dir, mode) {
+            self.desktop.scan(Some(ScanView {
+                manual_error: Some(format!("Could not save bridge-mode.txt: {e}")),
+                ..base
+            }));
+            return;
+        }
+        self.begin_scan();
+    }
+
+    pub(super) fn set_manual_endpoint(&mut self, raw: &str) {
+        let Some(base) = self.scan.as_ref().map(|s| s.last_view.clone()) else {
+            return;
+        };
+        let normalized = normalize_manual_endpoint(raw);
+        let Some(ep) = normalized.and_then(|s| Endpoint::parse(&s)) else {
+            self.desktop.scan(Some(ScanView {
+                manual_error: Some("Enter IP:port or hostname:port (e.g. 192.168.1.10 or pc.local:7390).".into()),
+                ..base
+            }));
+            return;
+        };
+        if let Err(e) = files::save_endpoints(&self.dir, &format!("{}\n", ep.format())) {
+            self.desktop.scan(Some(ScanView {
+                manual_error: Some(format!("Could not save endpoints.txt: {e}")),
+                ..base
+            }));
+            return;
+        }
+        let _ = files::save_connect_mode(&self.dir, ConnectMode::Custom);
+        self.begin_scan();
+    }
+
+    pub(super) fn clear_manual_endpoint(&mut self) {
+        let Some(base) = self.scan.as_ref().map(|s| s.last_view.clone()) else {
+            return;
+        };
+        if let Err(e) = files::backup_endpoints(&self.dir) {
+            self.desktop.scan(Some(ScanView {
+                manual_error: Some(format!("Could not reset endpoints.txt: {e}")),
+                ..base
+            }));
+            return;
+        }
+        let _ = files::save_connect_mode(&self.dir, ConnectMode::Auto);
+        self.begin_scan();
     }
 
     /// The QR code goes, and with it its secret.
@@ -751,4 +863,21 @@ impl<H: Hello, D: Desktop, C: Clock> Broker<H, D, C> {
             self.desktop.vault(view);
         }
     }
+}
+
+/// Normalizes user input from the manual address box: defaults port to `keygate_wire::PORT` (7390)
+/// and brackets bare IPv6 addresses.
+fn normalize_manual_endpoint(raw: &str) -> Option<String> {
+    let s = raw.trim();
+    if s.is_empty() {
+        return None;
+    }
+    let port = keygate_wire::PORT;
+    if s.starts_with('[') {
+        return if s.contains("]:") { Some(s.to_owned()) } else { Some(format!("{s}:{port}")) };
+    }
+    if s.parse::<std::net::Ipv6Addr>().is_ok() {
+        return Some(format!("[{s}]:{port}"));
+    }
+    if s.contains(':') { Some(s.to_owned()) } else { Some(format!("{s}:{port}")) }
 }

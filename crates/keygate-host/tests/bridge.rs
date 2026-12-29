@@ -347,7 +347,13 @@ fn a_pairing_runs_the_bridge_and_its_end_stops_it() {
         _ => None,
     });
     assert_eq!(secret.1, 120_000);
-    end.say(FromBridge::Listening { fingerprint: [1; 32], address: "100.64.0.1:7390".into(), reach: Reach::Forwarded });
+    end.say(FromBridge::Listening {
+        fingerprint: [1; 32],
+        address: "100.64.0.1:7390".into(),
+        reach: Reach::Ready,
+        transports: vec![keygate_wire::ipc::Transport::Tailscale],
+        hints: Vec::new(),
+    });
     test.until(|w| w.scans.last().is_some_and(|s| s.as_ref().is_some_and(|s| s.qr.is_some())));
     test.rig.send(keygate_host::broker::Msg::CancelPairing);
     end.until(|m| (m == ToBridge::EndPairing).then_some(()));

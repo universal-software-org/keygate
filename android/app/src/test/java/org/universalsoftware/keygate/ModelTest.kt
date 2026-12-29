@@ -387,4 +387,21 @@ class ModelTest {
         w.model.refresh()
         assertFalse(w.home.unlock)
     }
+
+    @Test
+    fun authenticatedStateRefreshesStoredEndpointsAndPreservesRemoteRoute() {
+        val w = World()
+        val tailscale = Endpoint("100.82.101.53", 7390)
+        val oldLan = Endpoint("192.168.51.14", 7390)
+        w.store.pairing = w.store.pairing!!.copy(endpoints = listOf(oldLan, tailscale))
+
+        // Fetch at home while Tailscale is temporarily down: fresh LAN IP is promoted, but Tailscale 100.x is preserved.
+        val newLan = Endpoint("192.168.51.99", 7390)
+        val mdns = Endpoint("normandy.local", 7390)
+        w.pc.next = snapshot().copy(endpoints = listOf(newLan, mdns))
+        w.model.resumed()
+        assertEquals(listOf(newLan, mdns, tailscale, oldLan), w.store.pairing?.endpoints)
+        assertEquals("192.168.51.99", w.store.pairing?.address)
+        assertEquals(7390, w.store.pairing?.port)
+    }
 }

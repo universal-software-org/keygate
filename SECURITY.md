@@ -21,4 +21,4 @@ Out of scope (documented limitations in `README.md` and `formal/SPEC.md`):
 - Administrator/SYSTEM-level attackers on the Windows host
 - Malware running inside an already-approved session during an active window
 - Same-user Windows Hello prompt phishing
-- Availability DoS from a peer able to reach the configured TCP forwarder (e.g., `tailscale serve`, WireGuard, or SSH tunnel); `keygate-bridge` binds `127.0.0.1` by default and should not be exposed directly to untrusted networks (~10 unauthenticated connections/s can starve high-RTT clients against the 8-slot limit)
+- Availability DoS from a peer able to reach a bound Private LAN/VPN interface or configured TCP forwarder (e.g., `tailscale serve`, WireGuard, or SSH tunnel); `keygate-bridge` binds only `127.0.0.1` plus Private-profile LAN/VPN IPv4 interfaces (Public and Domain networks are excluded and blocked by Windows Firewall), caps direct unproven connections at 4 per source IP (with a separate loopback pool and 5 s handshake deadline), and should not be exposed to untrusted networks

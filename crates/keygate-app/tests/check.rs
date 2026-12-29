@@ -275,6 +275,7 @@ fn the_ask_to_unlock_is_passed_on_and_never_longer_than_a_row() {
             keys: keys(),
             refused: None,
             unlock_seconds: said,
+            endpoints: None,
         };
         let state = check::state(&payload(&message), &known(), &phone(), CLOCK).unwrap();
         assert_eq!(state.unlock_seconds, shown);

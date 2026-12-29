@@ -6,6 +6,7 @@ import java.io.Closeable
 import java.io.DataInputStream
 import java.io.IOException
 import java.io.InputStream
+import java.net.Inet4Address
 import java.net.InetAddress
 import java.net.InetSocketAddress
 import java.net.Socket
@@ -88,9 +89,9 @@ class Bridge private constructor(private val socket: SSLSocket, private val alar
             Thread(task, "dns").apply { isDaemon = true }
         }
 
-        private fun resolveBounded(host: String, timeoutMs: Int): InetAddress {
-            val future = dnsPool.submit<InetAddress> { InetAddress.getByName(host) }
-            return try {
+        private fun resolveAllBounded(host: String, timeoutMs: Int): List<InetAddress> {
+            val future = dnsPool.submit<List<InetAddress>> { InetAddress.getAllByName(host).toList() }
+            val all = try {
                 future.get(timeoutMs.toLong(), TimeUnit.MILLISECONDS)
             } catch (e: java.util.concurrent.TimeoutException) {
                 future.cancel(true)
@@ -98,26 +99,37 @@ class Bridge private constructor(private val socket: SSLSocket, private val alar
             } catch (e: java.util.concurrent.ExecutionException) {
                 throw (e.cause as? IOException) ?: IOException("DNS lookup failed", e.cause)
             }
+            // Prefer IPv4 (bridge listens on IPv4) and skip un-scoped link-local IPv6 addresses returned by mDNS.
+            val ipv4 = all.filterIsInstance<Inet4Address>()
+            val ipv6 = all.filter { it !is Inet4Address && !it.isLinkLocalAddress }
+            return (ipv4 + ipv6).ifEmpty { all }
         }
 
         fun open(address: String, port: Int, fingerprint: ByteArray, connectMs: Int, totalMs: Int): Bridge {
-            val plain = Socket()
-            val alarm = timer.schedule({ plain.close() }, totalMs.toLong(), TimeUnit.MILLISECONDS)
-            try {
-                val resolved = resolveBounded(address, connectMs)
-                plain.connect(InetSocketAddress(resolved, port), connectMs)
-                plain.soTimeout = totalMs
-                val context = SSLContext.getInstance("TLSv1.3")
-                context.init(null, arrayOf(Pinned(fingerprint)), null)
-                val socket = context.socketFactory.createSocket(plain, "keygate", port, true) as SSLSocket
-                socket.enabledProtocols = arrayOf("TLSv1.3")
-                socket.startHandshake()
-                return Bridge(socket) { alarm.cancel(false) }
-            } catch (e: Exception) {
-                alarm.cancel(false)
-                plain.close()
-                throw e
+            val deadlineNs = System.nanoTime() + TimeUnit.MILLISECONDS.toNanos(totalMs.toLong())
+            val candidates = resolveAllBounded(address, connectMs)
+            var lastError: Exception? = null
+            for (resolved in candidates) {
+                val leftMs = TimeUnit.NANOSECONDS.toMillis(deadlineNs - System.nanoTime()).toInt()
+                if (leftMs <= 0) break
+                val plain = Socket()
+                val alarm = timer.schedule({ plain.close() }, leftMs.toLong(), TimeUnit.MILLISECONDS)
+                try {
+                    plain.connect(InetSocketAddress(resolved, port), minOf(connectMs, leftMs))
+                    plain.soTimeout = leftMs
+                    val context = SSLContext.getInstance("TLSv1.3")
+                    context.init(null, arrayOf(Pinned(fingerprint)), null)
+                    val socket = context.socketFactory.createSocket(plain, "keygate", port, true) as SSLSocket
+                    socket.enabledProtocols = arrayOf("TLSv1.3")
+                    socket.startHandshake()
+                    return Bridge(socket) { alarm.cancel(false) }
+                } catch (e: Exception) {
+                    alarm.cancel(false)
+                    plain.close()
+                    lastError = e
+                }
             }
+            throw lastError ?: SocketTimeoutException("connection timed out")
         }
     }
 }

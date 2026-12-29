@@ -223,6 +223,10 @@ pub enum ServerMessage {
         /// A request waits at the PC for the vault to be unlocked: how long that is still so. Nothing is said about the
         /// request. An app from before this field ignores it, and a bridge from before it leaves it out.
         unlock_seconds: Option<u32>,
+        /// Current advertised endpoints of the bridge, so paired phones can refresh their hints after DHCP/IP changes.
+        /// Omitted when empty or unknown; older apps ignore unknown fields.
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        endpoints: Option<Vec<String>>,
     },
     Result {
         outcome: Outcome,

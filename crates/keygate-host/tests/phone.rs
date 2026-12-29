@@ -215,13 +215,13 @@ fn attempt() -> Attempt {
 /// What a bridge says once it listens for the phone.
 fn listening(reach: Reach) -> Msg {
     let address = "100.64.0.1:4000".into();
-    Msg::Phone(FromPhone::Listening { fingerprint: [2; 32], address, reach })
+    Msg::Phone(FromPhone::Listening { fingerprint: [2; 32], address, reach, transports: Vec::new(), hints: Vec::new() })
 }
 
 /// The user clicks "Pair a phone" and the QR code comes up.
 fn start_pairing(rig: &mut Rig) {
     rig.send(Msg::StartPairing);
-    rig.send(listening(Reach::Forwarded));
+    rig.send(listening(Reach::Ready));
 }
 
 /// What a phone that scanned the latest QR code sends.
@@ -1426,26 +1426,44 @@ fn a_pairing_gives_the_bridge_a_new_secret_and_shows_the_qr_code_once_it_listens
     rig.send(Msg::StartPairing);
     let (secret, until) = rig.world(|w| w.secrets[0]);
     assert_eq!(until, rig.fake.now() + Duration::from_secs(120));
-    assert_eq!(scan(&rig), Some(ScanView { qr: None, reach: None }));
+    assert_eq!(scan(&rig), Some(ScanView::starting()));
     // A second click starts nothing new.
     rig.send(Msg::StartPairing);
     assert_eq!(rig.world(|w| w.secrets.len()), 1);
 
-    rig.send(listening(Reach::NotForwarded));
+    for reach in [Reach::NeedsSetup, Reach::PortTaken, Reach::ManualInvalid] {
+        rig.send(listening(reach));
+        assert_eq!(scan(&rig), Some(ScanView { reach: Some(reach), ..ScanView::starting() }));
+    }
+    // What is not an address makes no code.
+    let address = "tower:1|x".into();
+    rig.send(Msg::Phone(FromPhone::Listening {
+        fingerprint: [2; 32],
+        address,
+        reach: Reach::Ready,
+        transports: Vec::new(),
+        hints: Vec::new(),
+    }));
+    assert_eq!(scan(&rig).unwrap().qr, None);
+
+    rig.send(listening(Reach::Ready));
     let qr = Qr {
         endpoints: vec![keygate_wire::qr::Endpoint::parse("100.64.0.1:4000").unwrap()],
         fingerprint: [2; 32],
         secret,
     };
-    assert_eq!(scan(&rig), Some(ScanView { qr: Some(qr.text()), reach: Some(Reach::NotForwarded) }));
-    for reach in [Reach::NoTailscale, Reach::PortTaken] {
-        rig.send(listening(reach));
-        assert_eq!(scan(&rig), Some(ScanView { qr: None, reach: Some(reach) }));
-    }
-    // What is not an address makes no code.
-    let address = "tower:1|x".into();
-    rig.send(Msg::Phone(FromPhone::Listening { fingerprint: [2; 32], address, reach: Reach::Forwarded }));
-    assert_eq!(scan(&rig).unwrap().qr, None);
+    assert_eq!(scan(&rig), Some(ScanView { qr: Some(qr.text()), reach: Some(Reach::Ready), ..ScanView::starting() }));
+
+    // A mid-pairing endpoint change restarts pairing with a fresh secret so the phone and PC cannot hash different addresses.
+    rig.send(Msg::Phone(FromPhone::Listening {
+        fingerprint: [2; 32],
+        address: "192.168.1.99:4000".into(),
+        reach: Reach::Ready,
+        transports: Vec::new(),
+        hints: Vec::new(),
+    }));
+    assert_eq!(rig.world(|w| w.secrets.len()), 2);
+    assert_ne!(rig.world(|w| w.secrets[1].0), secret);
 
     rig.send(Msg::CancelPairing);
     assert_eq!((scan(&rig), rig.world(|w| w.ended)), (None, 1));
@@ -1454,6 +1472,41 @@ fn a_pairing_gives_the_bridge_a_new_secret_and_shows_the_qr_code_once_it_listens
     other.send(Msg::StartPairing);
     assert_ne!(other.world(|w| w.secrets[0].0), secret);
     assert_ne!(secret, [0; 32]);
+}
+
+#[test]
+fn manual_endpoint_override_persists_and_clears_with_fresh_secret() {
+    let (mut rig, dir) = unpaired("scan-manual");
+    rig.unlock(VaultTime::Hours20);
+    rig.send(Msg::StartPairing);
+    rig.send(listening(Reach::Ready));
+    let qr_before = scan(&rig).unwrap().qr;
+    assert!(qr_before.is_some());
+    assert_eq!(rig.world(|w| w.secrets.len()), 1);
+
+    // Invalid input shows an error while preserving the working QR code and does not touch endpoints.txt.
+    rig.send(Msg::SetManualEndpoint("bad host name".into()));
+    let after_err = scan(&rig).unwrap();
+    assert!(after_err.manual_error.is_some());
+    assert_eq!(after_err.qr, qr_before);
+    assert!(!dir.join("endpoints.txt").exists());
+    assert_eq!(rig.world(|w| w.secrets.len()), 1);
+
+    // Bare IP defaults to port 7390, writes endpoints.txt, and restarts pairing with a new secret.
+    rig.send(Msg::SetManualEndpoint("192.168.1.42".into()));
+    assert_eq!(std::fs::read_to_string(dir.join("endpoints.txt")).unwrap(), "192.168.1.42:7390\n");
+    assert_eq!(rig.world(|w| w.secrets.len()), 2);
+
+    // "Use automatic" backs up endpoints.txt to endpoints.txt.bak and restarts pairing again.
+    rig.send(Msg::ClearManualEndpoint);
+    assert!(!dir.join("endpoints.txt").exists());
+    assert_eq!(std::fs::read_to_string(dir.join("endpoints.txt.bak")).unwrap(), "192.168.1.42:7390\n");
+    assert_eq!(rig.world(|w| w.secrets.len()), 3);
+
+    // Step 1 ApplyConnectMode persists bridge-mode.txt and starts pairing for VpnOnly / Custom.
+    rig.send(Msg::ApplyConnectMode { mode: keygate_wire::ipc::ConnectMode::VpnOnly, custom: None });
+    assert_eq!(std::fs::read_to_string(dir.join("bridge-mode.txt")).unwrap(), "vpn\n");
+    assert_eq!(rig.world(|w| w.secrets.len()), 4);
 }
 
 #[test]
@@ -1467,7 +1520,7 @@ fn only_a_phone_that_scanned_the_code_that_is_shown_is_offered() {
     rig.send(Msg::StartPairing);
     let early = scanned(&rig);
     rig.send(Msg::Phone(FromPhone::Pair(early)));
-    rig.send(listening(Reach::Forwarded));
+    rig.send(listening(Reach::Ready));
     let good = scanned(&rig);
     let wrong: [fn(&mut Attempt); 5] = [
         |a| a.secret[31] ^= 1,

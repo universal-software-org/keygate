@@ -187,7 +187,13 @@ impl PhoneLink for FakePhone {
     fn start_pairing(&self, secret: [u8; 32], _: Duration) {
         let (fingerprint, address) = ([2; 32], "100.64.0.1:4000");
         self.write(&format!("pairing {} {} {address}", hex(&secret), hex(&fingerprint)));
-        let listening = FromPhone::Listening { fingerprint, address: address.into(), reach: Reach::Forwarded };
+        let listening = FromPhone::Listening {
+            fingerprint,
+            address: address.into(),
+            reach: Reach::Ready,
+            transports: vec![keygate_wire::ipc::Transport::Lan],
+            hints: Vec::new(),
+        };
         let _ = self.sender.send(Msg::Phone(listening));
     }
     fn end_pairing(&self) {

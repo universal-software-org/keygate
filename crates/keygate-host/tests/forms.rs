@@ -374,13 +374,13 @@ fn a_pairing_that_ran_out_says_so_and_makes_room_for_the_next() {
 }
 
 fn scan_view(qr: &str) -> ScanView {
-    ScanView { qr: Some(qr.into()), reach: Some(Reach::Forwarded) }
+    ScanView { qr: Some(qr.into()), reach: Some(Reach::Ready), ..ScanView::starting() }
 }
 
 #[test]
 fn the_qr_code_shows_as_the_bridge_reports_and_closing_it_ends_the_pairing() {
     let mut f = opened(Open::Scan);
-    assert_eq!((sheet(&f).kind, sheet(&f).scan.clone()), (Kind::Scan, ScanView { qr: None, reach: None }));
+    assert_eq!((sheet(&f).kind, sheet(&f).scan.clone()), (Kind::Scan, ScanView::starting()));
     assert!(f.submit(DEAF).is_none(), "there is nothing to confirm");
     f.scan(Some(scan_view("code")));
     assert_eq!(sheet(&f).scan, scan_view("code"));

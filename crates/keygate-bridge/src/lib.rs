@@ -7,6 +7,7 @@
 
 mod endpoints;
 mod files;
+pub mod net;
 mod push;
 mod serve;
 mod state;
@@ -23,8 +24,9 @@ use keygate_wire::ipc::{MAX_FRAME, ToBridge};
 use keygate_wire::read_frame;
 
 pub use files::{Plain, Protect};
+pub use net::{AdapterInfo, AdapterKind, NetSnapshot, NetworkCategory, ServeStatus};
 pub use push::Endpoints;
-pub use tailscale::{Network, forwards_to, parse_address};
+pub use tailscale::{Network, forwards_to, parse_address, serve_status_from_json};
 
 /// Pushes that may wait to be sent.
 const PUSH_QUEUE: usize = 16;

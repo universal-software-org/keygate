@@ -444,7 +444,9 @@ impl Shared {
             return false;
         }
         let from = match message {
-            FromBridge::Listening { fingerprint, address, reach } => Some(FromPhone::Listening { fingerprint, address, reach }),
+            FromBridge::Listening { fingerprint, address, reach, transports, hints } => {
+                Some(FromPhone::Listening { fingerprint, address, reach, transports, hints })
+            }
             FromBridge::Pair(attempt) => {
                 state.offered = true;
                 Some(FromPhone::Pair(attempt))

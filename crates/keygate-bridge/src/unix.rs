@@ -6,7 +6,7 @@ use std::path::PathBuf;
 use std::process::{Command, Stdio};
 use std::time::{Duration, Instant};
 
-use keygate_bridge::{Network, Protect, forwards_to, parse_address};
+use keygate_bridge::{Network, Protect, ServeStatus, forwards_to, parse_address, serve_status_from_json};
 use zeroize::Zeroizing;
 
 /// Hardens the bridge process against core dumps and same-user memory inspection.
@@ -94,5 +94,10 @@ impl Network for Tailscale {
 
     fn forwards(&mut self, tailnet_port: u16, local_port: u16) -> bool {
         tailscale(&["serve", "status", "--json"]).is_some_and(|s| forwards_to(&s, tailnet_port, local_port))
+    }
+
+    fn serve_status(&mut self, tailnet_port: u16, local_port: u16) -> ServeStatus {
+        tailscale(&["serve", "status", "--json"])
+            .map_or(ServeStatus::None, |s| serve_status_from_json(&s, tailnet_port, local_port))
     }
 }

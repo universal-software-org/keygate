@@ -50,10 +50,34 @@ fn from_bridge() -> Vec<FromBridge> {
         name: "Pixel".into(),
     };
     vec![
-        FromBridge::Listening { fingerprint: [2; 32], address: "100.64.0.1:7390".into(), reach: Reach::Forwarded },
-        FromBridge::Listening { fingerprint: [0; 32], address: String::new(), reach: Reach::NoTailscale },
-        FromBridge::Listening { fingerprint: [2; 32], address: "100.64.0.1:7390".into(), reach: Reach::NotForwarded },
-        FromBridge::Listening { fingerprint: [0; 32], address: String::new(), reach: Reach::PortTaken },
+        FromBridge::Listening {
+            fingerprint: [2; 32],
+            address: "192.168.1.10:7390,pc.local:7390".into(),
+            reach: Reach::Ready,
+            transports: vec![Transport::Lan, Transport::Mdns],
+            hints: vec![NetHint::EndpointsTruncated],
+        },
+        FromBridge::Listening {
+            fingerprint: [0; 32],
+            address: String::new(),
+            reach: Reach::NeedsSetup,
+            transports: vec![],
+            hints: vec![NetHint::PublicLan, NetHint::DomainLan, NetHint::PublicVpn { if_index: 23 }],
+        },
+        FromBridge::Listening {
+            fingerprint: [2; 32],
+            address: String::new(),
+            reach: Reach::ManualInvalid,
+            transports: vec![],
+            hints: vec![NetHint::ManualInvalid { line: 2 }, NetHint::TailscaleConflict],
+        },
+        FromBridge::Listening {
+            fingerprint: [0; 32],
+            address: String::new(),
+            reach: Reach::PortTaken,
+            transports: vec![],
+            hints: vec![],
+        },
         FromBridge::Pair(attempt),
         FromBridge::Approve { id: [1; 16], choice: 900, signature: vec![3; 71] },
         FromBridge::Deny { id: [1; 16] },
@@ -99,7 +123,7 @@ fn every_truncation_and_extension_is_refused() {
 fn another_version_and_an_unknown_type_are_refused() {
     let frame = ToBridge::EndPairing.encode().unwrap();
     let mut other = payload(&frame).to_vec();
-    other[0] = 2;
+    other[0] = VERSION + 1;
     assert_eq!(ToBridge::decode(&other), Err(WireError::Version));
     assert_eq!(FromBridge::decode(&[VERSION, 200]), Err(WireError::Format));
     assert_eq!(ToBridge::decode(&[VERSION, 200]), Err(WireError::Format));

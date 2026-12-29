@@ -209,6 +209,15 @@ pub enum Msg {
     StartPairing,
     /// The user closed the QR code.
     CancelPairing,
+    /// User chose a connection mode on Step 1 of pairing; persists `bridge-mode.txt` (and `endpoints.txt` for Custom) and starts pairing.
+    ApplyConnectMode {
+        mode: keygate_wire::ipc::ConnectMode,
+        custom: Option<String>,
+    },
+    /// User entered a manual IP/hostname[:port] in the pairing sheet; persists to `endpoints.txt` and restarts pairing.
+    SetManualEndpoint(String),
+    /// User clicked "Use automatic" in the pairing sheet; backs up `endpoints.txt` and restarts pairing.
+    ClearManualEndpoint,
     /// "Lock now".
     LockVault,
     /// The user did not confirm this pairing.
@@ -417,6 +426,9 @@ impl<H: Hello, D: Desktop, C: Clock> Broker<H, D, C> {
             Msg::Phone(from) => self.phone_says(from),
             Msg::StartPairing => self.start_pairing(),
             Msg::CancelPairing => self.drop_scan(),
+            Msg::ApplyConnectMode { mode, custom } => self.apply_connect_mode(mode, custom.as_deref()),
+            Msg::SetManualEndpoint(raw) => self.set_manual_endpoint(&raw),
+            Msg::ClearManualEndpoint => self.clear_manual_endpoint(),
             Msg::LockVault => self.lock_now(),
             Msg::RefusePairing { offer } => self.refuse_pairing(offer),
             Msg::Lock | Msg::Suspend => {

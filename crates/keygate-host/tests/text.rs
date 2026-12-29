@@ -256,16 +256,49 @@ fn the_notices() {
 
 #[test]
 fn the_qr_page_says_what_is_missing_and_gives_the_one_command_to_run() {
-    let words = |qr: bool, reach| scan_words(&ScanView { qr: qr.then(|| "code".into()), reach });
-    let command = "tailscale serve --bg --tcp=7390 tcp://127.0.0.1:7390";
-    assert_eq!(words(false, None), ("Starting the phone bridge...".into(), None));
-    let (text, run) = words(true, Some(Reach::Forwarded));
-    assert!(text.contains("Scan") && text.contains("two minutes") && run.is_none(), "{text}");
-    let (text, run) = words(true, Some(Reach::NotForwarded));
-    assert!(text.contains("does not forward"), "{text}");
-    assert_eq!(run.as_deref(), Some(command));
-    let (text, run) = words(false, Some(Reach::NoTailscale));
-    assert!(text.contains("no Tailscale address") && run.is_none(), "{text}");
-    let (text, run) = words(false, Some(Reach::PortTaken));
+    use keygate_wire::ipc::{NetHint, Transport};
+    assert_eq!(scan_words(&ScanView::starting()), ("Starting the phone bridge...".into(), None));
+
+    let ready = ScanView {
+        qr: Some("code".into()),
+        reach: Some(Reach::Ready),
+        transports: vec![Transport::Lan, Transport::Tailscale],
+        hints: vec![],
+        manual_error: None,
+    };
+    let (text, run) = scan_words(&ready);
+    assert!(text.contains("Listening on Local network + Tailscale") && text.contains("Scan") && run.is_none(), "{text}");
+
+    let public_vpn = ScanView {
+        qr: None,
+        reach: Some(Reach::NeedsSetup),
+        transports: vec![],
+        hints: vec![NetHint::PublicVpn { if_index: 23 }],
+        manual_error: None,
+    };
+    let (text, run) = scan_words(&public_vpn);
+    assert!(text.contains("Public"), "{text}");
+    assert_eq!(run.as_deref(), Some("Set-NetConnectionProfile -InterfaceIndex 23 -NetworkCategory Private"));
+
+    let public_lan = ScanView { hints: vec![NetHint::PublicLan], ..public_vpn.clone() };
+    let (text, run) = scan_words(&public_lan);
+    assert!(text.contains("Public") && text.contains("Private") && run.is_none(), "{text}");
+
+    let domain_lan = ScanView { hints: vec![NetHint::DomainLan], ..public_vpn.clone() };
+    let (text, run) = scan_words(&domain_lan);
+    assert!(text.contains("Domain") && run.is_none(), "{text}");
+
+    let bad_manual = ScanView {
+        qr: None,
+        reach: Some(Reach::ManualInvalid),
+        transports: vec![],
+        hints: vec![NetHint::ManualInvalid { line: 4 }],
+        manual_error: None,
+    };
+    let (text, run) = scan_words(&bad_manual);
+    assert!(text.contains("line 4") && run.is_none(), "{text}");
+
+    let taken = ScanView { reach: Some(Reach::PortTaken), ..ScanView::starting() };
+    let (text, run) = scan_words(&taken);
     assert!(text.contains("127.0.0.1:7390") && run.is_none(), "{text}");
 }

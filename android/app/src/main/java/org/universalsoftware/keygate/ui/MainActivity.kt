@@ -7,6 +7,7 @@ import android.content.Intent
 import android.content.pm.PackageManager
 import android.content.res.Configuration
 import android.net.Uri
+import android.os.Build
 import android.os.Bundle
 import android.os.Handler
 import android.os.Looper
@@ -213,8 +214,18 @@ class MainActivity : Activity(), Actions {
     private fun notificationsAllowed() = getSystemService(NotificationManager::class.java).areNotificationsEnabled()
 
     override fun pair() {
-        if (checkSelfPermission(Manifest.permission.CAMERA) == PackageManager.PERMISSION_GRANTED) model.startScan()
-        else requestPermissions(arrayOf(Manifest.permission.CAMERA), CAMERA)
+        val needed = buildList {
+            if (checkSelfPermission(Manifest.permission.CAMERA) != PackageManager.PERMISSION_GRANTED) {
+                add(Manifest.permission.CAMERA)
+            }
+            if (Build.VERSION.SDK_INT >= 37 &&
+                checkSelfPermission("android.permission.ACCESS_LOCAL_NETWORK") != PackageManager.PERMISSION_GRANTED
+            ) {
+                add("android.permission.ACCESS_LOCAL_NETWORK")
+            }
+        }
+        if (needed.isEmpty()) model.startScan()
+        else requestPermissions(needed.toTypedArray(), CAMERA)
     }
 
     override fun allowNotifications() {
@@ -230,9 +241,10 @@ class MainActivity : Activity(), Actions {
     }
 
     override fun onRequestPermissionsResult(requestCode: Int, permissions: Array<out String>, grantResults: IntArray) {
+        val cameraGranted = checkSelfPermission(Manifest.permission.CAMERA) == PackageManager.PERMISSION_GRANTED
         val granted = grantResults.firstOrNull() == PackageManager.PERMISSION_GRANTED
         when {
-            requestCode == CAMERA && granted -> model.startScan()
+            requestCode == CAMERA && cameraGranted -> model.startScan()
             requestCode == CAMERA -> model.cameraDenied()
             requestCode == NOTIFY -> {
                 shown = null

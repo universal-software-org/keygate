@@ -8,15 +8,15 @@ Code: `crates/keygate-bridge` (the bridge), `crates/keygate-wire` (both formats 
 
 ## Reaching the PC
 
-The bridge listens on `127.0.0.1:7390` and nowhere else. The user makes it reachable over a private network or VPN (never public Funnel):
+The bridge always binds `127.0.0.1:7390` (for `tailscale serve` and local tests) and, on Windows, automatically binds each eligible **Private-profile** LAN or VPN IPv4 interface directly (never `0.0.0.0`, and never Public or Domain networks):
 
-- **Tailscale (automatic when `endpoints.txt` is absent):**
-  ```
-  tailscale serve --bg --tcp=7390 tcp://127.0.0.1:7390
-  ```
-  keygate shows that command while pairing if nothing forwards yet; it never runs it. Tailscale forwards bytes, so TLS is between the phone and the bridge.
-- **Any private network / VPN (`endpoints.txt`):**
-  Create `endpoints.txt` in Keygate's data directory with 1–4 endpoints (`IPv4:port`, `[IPv6]:port`, or `hostname:port`, one per line; `#` comments allowed). When present and valid, the bridge advertises those endpoints without invoking Tailscale (if missing, unreadable, or malformed, the bridge falls back to Tailscale).
+- **Automatic Private LAN / VPN (default when `endpoints.txt` is absent):**
+  - Discovers active Private Wi-Fi/Ethernet adapters and Private VPN tunnels (Tailscale, WireGuard/Wintun, ZeroTier, OpenVPN) via `GetAdaptersAddresses`, `GetIfEntry2`, and `INetworkListManager`, excluding loopback, APIPA, Bluetooth PAN, and host-only/WSL/Hyper-V/Docker/VMware/VirtualBox virtual switches.
+  - Registers `_keygate._tcp.local` via Win32 `DnsServiceRegister` while a Private LAN is active and advertises up to 4 endpoints in `keygate-pair-2` (primary Private LAN IP, Tailscale/VPN IP, `<hostname>.local:7390`, secondary LAN IP).
+  - **Tailscale coexistence:** if `tailscale serve --bg --tcp=7390 tcp://127.0.0.1:7390` is already active, the bridge leaves the Tailscale IP to `tailscaled` and serves it via `127.0.0.1:7390`. If `tailscale serve` is not configured and the Tailscale adapter is Private, the bridge binds the `100.x` address directly.
+  - **Windows Firewall:** the Windows installer adds a Private-profile-only inbound rule for `keygate-bridge.exe` on TCP 7390 restricted to private/CGNAT subnets (`edge=no`). Public and Domain networks remain blocked; if Windows classifies a home Wi-Fi or VPN tunnel as Public, Keygate shows actionable guidance.
+- **Custom address / manual override (`endpoints.txt` or in-UI custom address field):**
+  Enter an IP or `hostname[:port]` in Keygate's pairing dialog (or edit `endpoints.txt` in Keygate's data directory with 1–4 endpoints, one per line; `#` comments and UTF-8 BOM are handled). When valid, the bridge advertises those endpoints directly and stays loopback-only unless the list names an eligible Private local interface IP. When present but invalid or unreadable, auto-discovery is paused and the error line is shown (click **Use automatic** to back up `endpoints.txt` to `endpoints.txt.bak` and resume auto-discovery).
 
 keygate starts the bridge only while a phone is paired or a pairing is open. A pairing needs the unlocked vault and takes one Windows Hello touch (phone pairing is currently supported by the Windows agent), which writes the phone into the vault file (`VAULT.md`).
 
@@ -154,8 +154,11 @@ by the approval key.
  "requests":[{"id":"…","nonce":"…","bind":"…","sign":"…","proof":"kg1.…","command":"ssh.exe host","window":3600,"seconds_left":93}],
  "keys":[{"public":"<32 bytes>","name":"github","servers":[{"name":"github.com","key":"…"}]}],
  "refused":{"key":"<32 bytes>","locked":true,"seconds_ago":12},
- "unlock_seconds":null}
+ "unlock_seconds":null,
+ "endpoints":["192.168.1.10:7390","pc.local:7390"]}
 ```
+
+- `endpoints`: optional list of up to 4 currently advertised endpoints (`IPv4:port`, `[IPv6]:port`, or `hostname:port`). Paired phones update their saved endpoint hints on authenticated fetches so DHCP or manual address changes propagate without re-pairing (the pinned certificate fingerprint never changes). Omitted when empty; older apps ignore unknown fields.
 
 - `vault.unlocked_seconds`: `null` while locked. `missing`: keys the open vault does not offer.
 - `requests[]`: `id` 16 bytes, random, the only name of the request. `nonce`, `bind` (the `session-bind@openssh.com` message,
@@ -184,10 +187,8 @@ the one in `bind` with a valid signature; the proof verifies. It builds the sign
 more; the connection ends. `"bad"`: a message that cannot be read ends the connection too; one that is read but does not
 belong there, or a token that cannot be one, gets `bad` and an authenticated connection goes on.
 
-- 8 connections that have not authenticated and 4 that have. A new one closes the oldest of its kind.
-- After 5 denials in a minute, each further one is answered a second late. A success is never delayed. Everything arrives
-  from 127.0.0.1, so devices cannot be told apart: a hostile device on the tailnet that opens connections faster than the
-  phone can finish one can keep the phone out. It learns and approves nothing.
+- 8 unproven connections in the loopback pool (`127.0.0.1`, e.g. `tailscale serve`), 8 unproven connections in the direct LAN/VPN pool (capped at 4 per source IP so a single LAN host cannot starve the phone), and 4 authenticated phone connections. A new one closes the oldest of its kind.
+- Unproven connections have a 5-second handshake deadline; authenticated connections get 15 seconds. After 5 denials in a minute, each further one is answered a second late. A success is never delayed.
 
 ## Push
 
@@ -226,14 +227,15 @@ app/project; everything else works without push.
 | `push-token` | Pairing id and FCM token | DPAPI, this user. Deleted with the phone or when FCM says it is gone |
 | `push-service-account.json` | Optional Google credential for direct self-hosted FCM | None. Overrides the default relay (fails closed if invalid) |
 | `push-relay.txt` | Optional custom `https://` relay URL or `off` | None. Overrides the default relay when `push-service-account.json` is absent |
-| `endpoints.txt` | Optional 1–4 advertised endpoints (`IPv4:port`, `[IPv6]:port`, `hostname:port`) | None. Overrides Tailscale discovery when valid; falls back to Tailscale if invalid |
+| `endpoints.txt` | Optional 1–4 advertised endpoints (`IPv4:port`, `[IPv6]:port`, `hostname:port`) | None. Used when `bridge-mode.txt` is `custom` (or absent with `endpoints.txt` present); pauses auto-discovery with an error if invalid |
+| `bridge-mode.txt` | Persisted connection mode (`auto`, `vpn`, or `custom`) chosen in Step 1 of pairing | None. Enforces LAN+VPN, VPN-only (no LAN bind or mDNS), or custom address across restarts |
 
 The QR code's secret is never written or logged.
 
 ## Between keygate and the bridge
 
 The child's stdin and stdout: anonymous pipes that no other program can name. The bridge gets those handles and no other of
-keygate's, and a job object ends it with keygate. A frame is a 4-byte length, a version byte (1), a message type and fields
+keygate's, and a job object ends it with keygate. A frame is a 4-byte length, a version byte (2), a message type and fields
 (`crates/keygate-wire/src/ipc.rs`), with limits on every one. keygate believes nothing it reads there: unknown request ids
 are ignored, messages are taken at most 50 a second, and a bridge that breaks the format or stops reading is ended and
 started again after 1, 2, 4 … 60 seconds.

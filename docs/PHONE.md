@@ -73,7 +73,7 @@ ends every open window. Several phones are possible later; the rules are checked
 | `keygate-core` | Parser and rules, plus the approval format. Also used in the app | – |
 | Android app | Small native app: screens, keys, fingerprint, push | Its own two keys |
 
-- The bridge listens on 127.0.0.1. `tailscale serve --tcp` makes it reachable from the tailnet only. TLS with the certificate from the QR code.
+- The bridge always binds `127.0.0.1:7390` (coexisting with `tailscale serve --tcp`) and, on Windows, directly binds eligible Private-profile LAN and VPN IPv4 interfaces per the user's chosen `bridge-mode.txt` (`auto`, `vpn`, or `custom`), never exposing Public or Domain networks. TLS uses the pinned certificate from the QR code.
 - The credential for sending pushes is on the PC, where an agent could read it. It allows pushes to the app, and so false alarms, nothing else.
 - The app shows a request only after fetching and checking it.
 

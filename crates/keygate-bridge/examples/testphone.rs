@@ -73,7 +73,7 @@ fn pair(dir: &Path, text: &str) -> Result<(), String> {
 }
 
 fn list(phone: &Phone) -> Result<(), String> {
-    let Some(ServerMessage::State { vault, requests, keys, refused, unlock_seconds }) = phone.list() else {
+    let Some(ServerMessage::State { vault, requests, keys, refused, unlock_seconds, .. }) = phone.list() else {
         return Err("no answer".into());
     };
     let open = if vault.unlocked_seconds.is_some() { "open" } else { "closed" };

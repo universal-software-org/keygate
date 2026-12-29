@@ -107,7 +107,7 @@ fn main() -> std::process::ExitCode {
     }
     #[allow(unused_mut)]
     let (mut port, mut network, mut endpoints): (u16, Box<dyn Network>, Endpoints) =
-        (keygate_wire::PORT, Box::new(win::Tailscale), Endpoints::google());
+        (keygate_wire::PORT, Box::new(win::Tailscale::default()), Endpoints::google());
     #[cfg(feature = "test-net")]
     test::redirect(&mut port, &mut network, &mut endpoints);
     let config = Config { port, network, endpoints, protect: Arc::new(win::Dpapi), limits: Limits::default() };
