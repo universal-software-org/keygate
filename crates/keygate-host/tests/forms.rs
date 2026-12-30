@@ -25,6 +25,7 @@ fn view() -> KeysView {
         servers,
         time: if n == 2 { WindowTime::Hours20 } else { WindowTime::Hour },
         end_on_lock: n == 2,
+        shared: n == 2,
     };
     KeysView {
         // "gone" has left known_hosts; "tower" is there under another name.
@@ -115,6 +116,7 @@ fn the_form_becomes_the_job_with_counting_tickets() {
         name: "laptop".into(),
         time: WindowTime::Hour,
         end_on_lock: true,
+        shared: false,
         servers: vec![vec![2; 4]],
     };
     assert_eq!(got, Job::New { form, backup: None });
@@ -202,6 +204,25 @@ fn editing_shows_the_keys_own_servers_ticked_by_host_key() {
     let Job::Edit { key, form } = got else { panic!() };
     assert_eq!(key, [2; 32]);
     assert_eq!(form.servers, [vec![1; 4], vec![2; 4], vec![9; 4]]);
+}
+
+#[test]
+fn sharing_is_kept_on_edit_and_needs_a_ticked_server() {
+    let mut f = opened(Open::Edit([2; 32]));
+    assert!(sheet(&f).shared && sheet(&f).shareable());
+    for at in [0, 2] {
+        f.tick(at, false);
+    }
+    assert!(!sheet(&f).shareable());
+    let Job::Edit { form, .. } = job(f.submit(DEAF)).1 else { panic!() };
+    assert!(!form.shared && form.servers.is_empty());
+
+    let mut f = opened(Open::Edit([1; 32]));
+    assert!(!sheet(&f).shared && !sheet(&f).shareable());
+    f.tick(0, true);
+    f.set_shared(true);
+    let Job::Edit { form, .. } = job(f.submit(DEAF)).1 else { panic!() };
+    assert!(form.shared);
 }
 
 #[test]

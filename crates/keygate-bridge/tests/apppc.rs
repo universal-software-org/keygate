@@ -160,6 +160,7 @@ fn named_record(k: u8, name: &str, server_name: &str) -> Record {
         comment: name.into(),
         time: WindowTime::Hour,
         end_on_lock: false,
+        shared: false,
         pinned: vec![Pinned { name: server_name.into(), key: server(k) }],
     };
     Record::seal(&user_key(k).to_bytes(), settings, challenge, &hello_signature(&hello_message(&challenge))).unwrap()
@@ -225,11 +226,11 @@ impl Pc {
         });
     }
 
-    fn login(&mut self, k: u8, h: u8, proof: bool) {
+    fn login(&mut self, k: u8, h: u8, proof: bool, session: u8) {
         self.logins += 1;
         let n = self.logins;
         let (request, raw) = messages(k, h, n);
-        let tag = proof.then(|| tag(0, n, self.clock.wall()));
+        let tag = proof.then(|| tag(session, n, self.clock.wall()));
         let (reply, answer) = channel();
         let command = format!("ssh.exe git@{} git-upload-pack 'example/repo.git'", if h == 0 { "github.com" } else { "tower" });
         self.broker.handle(Msg::Sign { conn: n.into(), request, raw, tag, command, reply });
@@ -253,12 +254,33 @@ impl Pc {
                     name: words.get(1).copied().unwrap_or("renamed").into(),
                     time: WindowTime::Hour,
                     end_on_lock: false,
+                    shared: false,
                     servers: vec![server(0)],
                 };
                 manage(Job::Edit { key: user_key(0).verifying_key().to_bytes(), form })
             }
-            // login [key] [server] [noproof]
-            "login" => return self.login(number(1), number(2), words.get(3) != Some(&"noproof")),
+            // share KEY yes|no
+            "share" => {
+                let k = number(1);
+                let shared = match words.get(2).copied() {
+                    Some("yes") => true,
+                    Some("no") => false,
+                    _ => return println!("usage: share KEY yes|no"),
+                };
+                let name = if k == 0 { "github" } else { "tower" };
+                let form =
+                    Form { name: name.into(), time: WindowTime::Hour, end_on_lock: false, shared, servers: vec![server(k)] };
+                manage(Job::Edit { key: user_key(k).verifying_key().to_bytes(), form })
+            }
+            // login [key] [server] [noproof|session]
+            "login" => {
+                let (proof, session) = match words.get(3).copied() {
+                    Some("noproof") => (false, 0),
+                    Some(s) => (true, s.parse::<u8>().unwrap_or(0)),
+                    None => (true, 0),
+                };
+                return self.login(number(1), number(2), proof, session);
+            }
             "tamper" => {
                 *self.tamper.lock().unwrap() = match words.get(1).copied() {
                     Some("session") => Tamper::Session,

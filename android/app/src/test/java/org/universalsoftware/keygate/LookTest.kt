@@ -38,6 +38,8 @@ class LookTest {
     @Test
     fun whatATimeIsForIsSaidOnlyWhereOneIsOffered() {
         assertTrue(World().reading(request()).approval.covers!!.contains("this session to this server with this key"))
+        val shared = World().reading(request(shared = true)).approval.covers!!
+        assertTrue(shared, shared.contains("every session on your PC that logs in to this server with this key"))
         for (without in listOf(request(window = null), request(server = null), request(invalid = "No."))) {
             assertNull(World().reading(without).approval.covers)
         }

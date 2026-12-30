@@ -34,11 +34,14 @@ pub fn pinned(k: usize) -> Vec<HostKey> {
     if k == 2 { vec![host_id(2), host_id(0)] } else { vec![host_id(k)] }
 }
 
+/// Whether each key is shared: its windows cover every session.
+pub const SHARED: [bool; 3] = [false, true, false];
+
 pub fn policies() -> BTreeMap<KeyId, KeyPolicy> {
     SETTINGS
         .iter()
         .enumerate()
-        .map(|(k, &(time, end_on_lock))| (key_id(k), KeyPolicy { pinned: pinned(k), time, end_on_lock }))
+        .map(|(k, &(time, end_on_lock))| (key_id(k), KeyPolicy { pinned: pinned(k), time, end_on_lock, shared: SHARED[k] }))
         .collect()
 }
 
@@ -98,6 +101,15 @@ pub fn phone(n: u8) -> Phone {
 /// What phone `n` sends after a fingerprint.
 pub fn phone_signs(n: u8, request: &Request, choice: Option<WindowTime>) -> Vec<u8> {
     let signature: DerSignature = approval_key(n).sign(&request.signed_bytes(choice));
+    signature.as_bytes().to_vec()
+}
+
+/// As [`phone_signs`], in version 1 of `docs/APPROVAL.md`, as an older app: another prefix and no byte for sharing.
+pub fn old_phone_signs(n: u8, request: &Request, choice: Option<WindowTime>) -> Vec<u8> {
+    let v2 = request.signed_bytes(choice);
+    let (head, seconds) = v2.split_at(v2.len() - 4);
+    let v1 = [b"keygate-phone-approval-v1\0", &head[26..head.len() - 1], seconds].concat();
+    let signature: DerSignature = approval_key(n).sign(&v1);
     signature.as_bytes().to_vec()
 }
 

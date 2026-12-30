@@ -214,6 +214,7 @@ pub fn record(k: u8) -> Record {
         comment: format!("key {k}"),
         time: WindowTime::Hour,
         end_on_lock: false,
+        shared: false,
         pinned: vec![Pinned { name: format!("server{k}"), key: blob(&signing_key(20 + k)) }],
     };
     let seed = user_key(k).to_bytes();

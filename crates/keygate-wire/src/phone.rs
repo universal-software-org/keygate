@@ -171,6 +171,9 @@ pub struct Request {
     pub command: String,
     /// The window to offer first. `None`: Once only.
     pub window: Option<u32>,
+    /// Whether the key is shared: a window covers every session. An older bridge does not say, and has no shared keys.
+    #[serde(default)]
+    pub shared: bool,
     pub seconds_left: u32,
 }
 

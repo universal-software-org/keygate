@@ -148,7 +148,7 @@ fn desktop_enforces_500ms_guard_on_approvals_but_allows_immediate_deny() {
     // Obtain two real opaque RequestIds from the state machine
     let key = KeyId::new(vec![1, 2, 3]);
     let mut policies = std::collections::BTreeMap::new();
-    policies.insert(key.clone(), KeyPolicy { pinned: vec![], time: WindowTime::Hour, end_on_lock: false });
+    policies.insert(key.clone(), KeyPolicy { pinned: vec![], time: WindowTime::Hour, end_on_lock: false, shared: false });
     let mut machine = Machine::new(policies, Duration::ZERO, false);
     let mut msg = vec![13u8]; // SSH_AGENTC_SIGN_REQUEST
     msg.extend_from_slice(&(key.blob().len() as u32).to_be_bytes());
@@ -168,6 +168,7 @@ fn desktop_enforces_500ms_guard_on_approvals_but_allows_immediate_deny() {
         session: Some("bash [01020304]".into()),
         command: "ssh prod".into(),
         window: Some(WindowTime::Hour),
+        shared: false,
         until: Duration::from_secs(60),
     };
 

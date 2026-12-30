@@ -24,6 +24,8 @@ pub struct Settings {
     /// The time its approval button offers.
     pub time: WindowTime,
     pub end_on_lock: bool,
+    /// A window allowed for this key covers every session on the PC, not only the one that asked.
+    pub shared: bool,
     pub pinned: Vec<Pinned>,
 }
 
@@ -48,6 +50,9 @@ pub enum StoreError {
 
 const MAGIC: &[u8] = b"keygate-key";
 const VERSION: u8 = 1;
+/// The same for a shared key. Only such a key gets it, so that an older keygate refuses it rather than take it for one that is
+/// not shared. Like everything in the header, it is authenticated.
+const VERSION_SHARED: u8 = 2;
 /// Larger than any key file keygate writes.
 pub const MAX_FILE: usize = 64 * 1024;
 const CHALLENGE_DOMAIN: &[u8] = b"keygate-hello-challenge-v1\0";
@@ -150,7 +155,7 @@ impl Record {
     fn header(&self) -> Vec<u8> {
         let s = &self.settings;
         let mut out = MAGIC.to_vec();
-        out.push(VERSION);
+        out.push(if s.shared { VERSION_SHARED } else { VERSION });
         out.extend(self.public);
         put(&mut out, s.comment.as_bytes());
         // The first two were the only ones once.
@@ -180,7 +185,11 @@ impl Record {
 
     pub fn decode(bytes: &[u8]) -> Result<Record, StoreError> {
         let mut r = Reader(bytes);
-        if bytes.len() > MAX_FILE || r.take(MAGIC.len())? != MAGIC || r.byte()? != VERSION {
+        if bytes.len() > MAX_FILE || r.take(MAGIC.len())? != MAGIC {
+            return Err(StoreError::Format);
+        }
+        let version = r.byte()?;
+        if ![VERSION, VERSION_SHARED].contains(&version) {
             return Err(StoreError::Format);
         }
         let public = r.array()?;
@@ -198,13 +207,14 @@ impl Record {
             1 => true,
             _ => return Err(StoreError::Format),
         };
+        let shared = version == VERSION_SHARED;
         let mut pinned = vec![];
         for _ in 0..r.count()? {
             pinned.push(Pinned { name: r.text()?, key: r.string()?.to_vec() });
         }
         let record = Record {
             public,
-            settings: Settings { comment, time, end_on_lock, pinned },
+            settings: Settings { comment, time, end_on_lock, shared, pinned },
             challenge: r.array()?,
             nonce: r.array()?,
             sealed: r.array()?,

@@ -215,7 +215,8 @@ impl Phone {
         let choice = WindowTime::ALL.into_iter().find(|t| t.duration().as_secs() == u64::from(choice));
         let nonce = request.nonce[..].try_into().map_err(|_| "nonce")?;
         let (data, server) = (login.data(), login.server());
-        Ok(approval::Request { pairing: self.pairing, nonce, data, key: login.key(), server, session }.signed_bytes(choice))
+        Ok(approval::Request { pairing: self.pairing, nonce, data, key: login.key(), server, session, shared: request.shared }
+            .signed_bytes(choice))
     }
 
     pub fn approval(&self, request: &Request, choice: u32, wall: u64) -> Result<ClientMessage, String> {

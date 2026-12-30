@@ -7,7 +7,7 @@ pub use keygate_core::pairing::Attempt;
 
 use crate::{WireError, frame};
 
-pub const VERSION: u8 = 2;
+pub const VERSION: u8 = 3;
 /// The bridge's files in keygate's folder: its certificate and key, and the phone's push token. keygate deletes them.
 pub const CERT_FILE: &str = "bridge-cert";
 pub const TOKEN_FILE: &str = "push-token";
@@ -54,6 +54,8 @@ pub struct Ask {
     pub command: String,
     /// The window to offer first, in seconds. 0: Once only.
     pub window: u32,
+    /// Whether the key is shared: a window covers every session.
+    pub shared: bool,
     /// How long it still waits.
     pub left_ms: u32,
 }
@@ -320,6 +322,7 @@ impl ToBridge {
                 w.option(&ask.proof, |w, p| w.bytes(p.as_bytes(), MAX_PROOF));
                 w.bytes(ask.command.as_bytes(), MAX_COMMAND);
                 w.u32(ask.window);
+                w.u8(ask.shared.into());
                 w.u32(ask.left_ms);
                 w
             }
@@ -387,6 +390,7 @@ impl ToBridge {
                 proof: r.option(|r| r.text(MAX_PROOF))?,
                 command: r.text(MAX_COMMAND)?,
                 window: r.u32()?,
+                shared: r.bool()?,
                 left_ms: r.u32()?,
             }),
             4 => ToBridge::Closed { id: r.array()?, signed: r.bool()? },

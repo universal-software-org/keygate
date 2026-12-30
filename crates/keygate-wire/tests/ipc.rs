@@ -13,6 +13,7 @@ fn ask() -> Ask {
         proof: Some("kg1.a.b".into()),
         command: "ssh.exe tower".into(),
         window: 3600,
+        shared: true,
         left_ms: 99_000,
     }
 }
@@ -24,7 +25,7 @@ fn to_bridge() -> Vec<ToBridge> {
         ToBridge::Phone(None),
         ToBridge::Phone(Some(Phone { pairing: [6; 16], connection: [4; 65] })),
         ToBridge::Ask(ask()),
-        ToBridge::Ask(Ask { bind: None, proof: None, window: 0, ..ask() }),
+        ToBridge::Ask(Ask { bind: None, proof: None, window: 0, shared: false, ..ask() }),
         ToBridge::Closed { id: [1; 16], signed: true },
         ToBridge::Closed { id: [1; 16], signed: false },
         ToBridge::NotAccepted { id: [1; 16] },

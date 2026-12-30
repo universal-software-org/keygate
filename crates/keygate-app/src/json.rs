@@ -63,6 +63,7 @@ fn request(shown: &Shown) -> Value {
             out["command"] = json!(view.command);
             out["choices"] = json!(view.choices);
             out["window"] = json!(view.window);
+            out["shared"] = json!(view.shared);
         }
     }
     out

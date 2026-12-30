@@ -141,7 +141,7 @@ proptest! {
         let phone = p256::ecdsa::SigningKey::from_slice(&[5; 32]).unwrap();
         let key = PhoneKey::from_sec1(phone.verifying_key().to_sec1_point(false).as_bytes()).unwrap();
         let ssh = KeyId::new(vec![1]);
-        let request = Request { pairing: [1; 16], nonce: [2; 32], data: b"data", key: &ssh, server: None, session: None };
+        let request = Request { pairing: [1; 16], nonce: [2; 32], data: b"data", key: &ssh, server: None, session: None, shared: false };
         let good: p256::ecdsa::DerSignature = phone.sign(&request.signed_bytes(None));
         let good = good.as_bytes().to_vec();
         let mut signature = good.clone();

@@ -41,6 +41,7 @@ fn a_good_login_is_shown_with_what_was_checked() {
     assert_eq!(view.command, "ssh.exe git@github.com git-upload-pack");
     assert_eq!(view.choices, [&[0][..], &WINDOWS].concat());
     assert_eq!(view.window, Some(3600));
+    assert!(!view.shared);
 }
 
 /// What keygate would build from its own row, from the same messages.
@@ -55,6 +56,7 @@ fn pc_accepts(request: &Request, session: Option<[u8; 32]>, choice: u32, signatu
         key: login.key(),
         server: login.server(),
         session,
+        shared: request.shared,
     };
     let key = PhoneKey::from_sec1(&phone().approval).unwrap();
     let choice = WindowTime::ALL.into_iter().find(|t| t.duration().as_secs() == u64::from(choice));
@@ -73,6 +75,18 @@ fn what_is_signed_for_every_choice_is_what_keygate_accepts() {
         let message: ClientMessage = decode(&frame[4..]).unwrap();
         assert_eq!(message, ClientMessage::Approve { id: request.id.clone(), choice, signature });
     }
+}
+
+#[test]
+fn a_shared_keys_request_says_so_and_is_signed_as_shared() {
+    let request = Request { id: vec![9; 16], shared: true, ..request(0, 0) };
+    let session = *keygate_core::proof::verify(request.proof.as_ref().unwrap(), WALL).unwrap().session().as_bytes();
+    let (handle, view) = view(request.clone());
+    assert!(view.shared);
+    let signature = sign(&check::signed_bytes(handle, 3600, NOW).unwrap());
+    assert!(pc_accepts(&request, Some(session), 3600, &signature));
+    let unshared = Request { shared: false, ..request };
+    assert!(!pc_accepts(&unshared, Some(session), 3600, &signature));
 }
 
 #[test]

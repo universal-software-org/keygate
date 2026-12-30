@@ -36,8 +36,12 @@ impl T {
         self.unlock_for(keys, VaultTime::Hours20)
     }
     fn proof(&mut self) -> Proof {
+        self.proof_of(0)
+    }
+    /// A fresh proof by session `s`.
+    fn proof_of(&mut self, s: usize) -> Proof {
         self.n += 1;
-        proof::verify(&tag(0, self.n as u8, WALL), WALL).unwrap()
+        proof::verify(&tag(s, self.n as u8, WALL), WALL).unwrap()
     }
     fn arrive(&mut self, k: usize, proof: Option<Proof>) -> (RequestId, Vec<Action>) {
         self.n += 1;
@@ -119,7 +123,7 @@ fn removing_a_key_refuses_its_requests_and_ends_its_windows() {
 fn a_changed_key_follows_its_new_settings() {
     let mut t = T::new();
     t.window(0);
-    let policy = KeyPolicy { pinned: vec![host_id(1)], time: WindowTime::Hours20, end_on_lock: false };
+    let policy = KeyPolicy { pinned: vec![host_id(1)], time: WindowTime::Hours20, end_on_lock: false, shared: false };
     assert_eq!(t.on(set(0, Some(policy))), [Action::WipeKey(key_id(0)), Action::DropKey(key_id(0))]);
     t.row(0);
     let row = t.m.rows().next().unwrap();
@@ -240,6 +244,22 @@ fn a_window_is_for_one_row_and_lets_the_same_through() {
     assert!(served.contains(&Action::CloseRow(same)));
     assert_eq!(t.on(Event::ServeNext), []);
     assert_eq!(t.on_screen(), [other, unknown]);
+}
+
+#[test]
+fn a_shared_keys_window_covers_every_session_with_a_proof_and_another_only_its_own() {
+    for k in [0, 1] {
+        let shared = SHARED[k];
+        let mut t = T::new();
+        t.window(k);
+        let p = t.proof_of(1);
+        let (other, _) = t.arrive(k, Some(p));
+        let by_window = signed(&t.on(Event::ServeNext)) == [(other, Approval::Window)];
+        assert_eq!(by_window, shared, "key {k}: another session's request");
+        let (unknown, _) = t.arrive(k, None);
+        assert_eq!(signed(&t.on(Event::ServeNext)), [], "key {k}: a request without a proof");
+        assert!(t.on_screen().contains(&unknown));
+    }
 }
 
 #[test]
@@ -923,6 +943,25 @@ fn an_approval_from_anyone_but_the_paired_phone_counts_for_nothing() {
         assert_eq!(t.send(id, &approval), []);
     }
     assert_eq!(t.on_screen(), [id]);
+}
+
+#[test]
+fn an_older_apps_approval_counts_only_for_a_key_that_is_not_shared() {
+    let mut t = away();
+    let plain = t.ask(0);
+    let request = t.m.phone_request(plain).unwrap();
+    let old = approval::verify(&phone(1).key, &request, None, &old_phone_signs(1, &request, None)).unwrap();
+    assert_eq!(signed(&t.send(plain, &old)), [(plain, Approval::PhoneOnce)]);
+    // For a shared key, even an approval checked against a request that claims otherwise, as a bridge could send it.
+    let shared = t.ask(1);
+    let request = t.m.phone_request(shared).unwrap();
+    assert!(request.shared);
+    let unshared = Request { shared: false, ..request };
+    let old = approval::verify(&phone(1).key, &unshared, None, &old_phone_signs(1, &unshared, None)).unwrap();
+    let claims_unshared = approval::verify(&phone(1).key, &unshared, None, &phone_signs(1, &unshared, None)).unwrap();
+    assert_eq!(t.send(shared, &old), []);
+    assert_eq!(t.send(shared, &claims_unshared), []);
+    assert_eq!(t.on_screen(), [shared]);
 }
 
 #[test]

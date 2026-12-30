@@ -236,6 +236,7 @@ impl PhoneLink for Bridge {
             proof: ask.proof.filter(|p| p.len() <= MAX_PROOF),
             command: cut(&ask.command, MAX_COMMAND),
             window: ask.window.map_or(0, |t| t.duration().as_secs() as u32),
+            shared: ask.shared,
             left_ms: 0,
         };
         self.change(|state, now| {

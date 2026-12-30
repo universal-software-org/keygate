@@ -59,7 +59,7 @@ fn latest(dir: &Path) -> Result<Vec<String>, String> {
 
 /// The signature over what the phone itself reads from the request.
 fn sign(fields: &[String], choice: Option<WindowTime>, seed: u8) -> Result<Vec<u8>, String> {
-    let [_, pairing, nonce, bind, request, tag] = fields else { return Err("not a request".into()) };
+    let [_, pairing, nonce, bind, request, tag, shared] = fields else { return Err("not a request".into()) };
     let mut connection = Connection::new();
     if bind != "-" {
         connection.handle(&unhex(bind)?);
@@ -80,6 +80,7 @@ fn sign(fields: &[String], choice: Option<WindowTime>, seed: u8) -> Result<Vec<u
         key: request.key(),
         server: request.server(),
         session,
+        shared: shared == "shared",
     }
     .signed_bytes(choice);
     let signature: DerSignature = key(seed).sign(&signed);

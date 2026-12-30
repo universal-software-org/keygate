@@ -161,6 +161,7 @@ fn approval_of(ask: &PhoneAsk, wall: u64, choice: Option<WindowTime>, signer: u8
         key: request.key(),
         server: request.server(),
         session,
+        shared: ask.shared,
     }
     .signed_bytes(choice);
     let signature: p256::ecdsa::DerSignature = phone_key(signer).sign(&signed);
@@ -587,7 +588,7 @@ fn a_cancelled_touch_for_a_key_leaves_it_out_of_the_vault() {
 #[test]
 fn a_cancelled_touch_for_a_changed_key_does_not_keep_the_old_copy() {
     let (mut rig, dir) = unlocked("stale-skip");
-    let form = Form { name: "renamed".into(), time: WindowTime::Hour, end_on_lock: false, servers: vec![] };
+    let form = Form { name: "renamed".into(), time: WindowTime::Hour, end_on_lock: false, shared: false, servers: vec![] };
     rig.manage(Job::Edit { key: public(0), form });
     rig.answer(None);
     rig.send(Msg::LockVault);
@@ -1010,7 +1011,7 @@ fn a_key_changed_after_the_unlock_does_not_sign_for_the_phone() {
 #[test]
 fn managing_a_key_takes_it_out_of_the_vault_until_the_next_touch() {
     let (mut rig, dir) = unlocked("manage");
-    let form = Form { name: "renamed".into(), time: WindowTime::Hour, end_on_lock: false, servers: vec![] };
+    let form = Form { name: "renamed".into(), time: WindowTime::Hour, end_on_lock: false, shared: false, servers: vec![] };
     rig.manage(Job::Edit { key: public(0), form });
     rig.answer(None);
     assert_eq!(rig.broker.vault_keys(), 1);
@@ -1051,7 +1052,7 @@ fn managing_a_key_takes_it_out_of_the_vault_until_the_next_touch() {
 fn keys_cannot_be_changed_while_the_vault_is_locked() {
     let (mut rig, dir) = paired("manage-locked");
     let before = hash_of(&dir, 0);
-    let form = Form { name: "renamed".into(), time: WindowTime::Hour, end_on_lock: false, servers: vec![] };
+    let form = Form { name: "renamed".into(), time: WindowTime::Hour, end_on_lock: false, shared: false, servers: vec![] };
     let jobs = [
         Job::Edit { key: public(0), form: form.clone() },
         Job::Remove { key: public(0) },
@@ -1658,7 +1659,7 @@ fn the_link_is_given_the_keys_and_the_vaults_state() {
     rig.press_unlock();
     rig.answer(None);
     assert_eq!(rig.world(|w| w.link_vault), Some((Some(rig.fake.now() + 20 * HOUR), 0)));
-    let form = Form { name: "renamed".into(), time: WindowTime::Hour, end_on_lock: false, servers: vec![] };
+    let form = Form { name: "renamed".into(), time: WindowTime::Hour, end_on_lock: false, shared: false, servers: vec![] };
     rig.manage(Job::Edit { key: public(0), form });
     rig.answer(None);
     assert!(rig.world(|w| w.link_keys.iter().any(|k| k.name == "renamed")));

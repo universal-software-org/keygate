@@ -438,6 +438,7 @@ fn list(state: &State) -> ServerMessage {
         proof: w.ask.proof.clone(),
         command: w.ask.command.clone(),
         window: (w.ask.window > 0).then_some(w.ask.window),
+        shared: w.ask.shared,
         seconds_left: seconds(w.until),
     });
     let keys = state.keys.iter().map(|k| {

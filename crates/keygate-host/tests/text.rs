@@ -29,6 +29,8 @@ fn a_request_is_a_sentence() {
     assert!(said.contains("wants to log in to server0 with the key key 0."), "{said}");
     assert!(said.ends_with("Command, as the program reports it: ssh.exe host"), "{said}");
     assert!(sentence(&view(), Some(LOCKED_REQUEST)).ends_with(LOCKED_REQUEST));
+    assert_eq!(covers(&view()), TIME_COVERS);
+    assert_eq!(covers(&RowView { shared: true, ..view() }), SHARED_COVERS);
 }
 
 #[test]
@@ -73,12 +75,17 @@ fn a_row_of_the_list() {
 
 #[test]
 fn tray_rows_and_times() {
-    let row = WindowRow { session: "t [1]".into(), key: "k".into(), server: "tower".into(), until: Duration::from_secs(5000) };
+    let until = Duration::from_secs(5000);
+    let row = WindowRow { session: "t [1]".into(), key: "k".into(), server: "tower".into(), until, shared: None };
     // The tray menu is short; "Allowed now" says the rest.
     assert_eq!(menu_row(&row, Duration::from_secs(1400)), "tower, 1 h left");
     assert_eq!(window_row(&row, Duration::from_secs(1400)), "t [1] \u{b7} key k \u{b7} 1 h left");
     assert_eq!(window_row(&row, Duration::from_secs(4990)), "t [1] \u{b7} key k \u{b7} 1 min left");
     assert_eq!(window_row(&row, Duration::from_secs(1)), "t [1] \u{b7} key k \u{b7} 1 h 24 min left");
+    let shared = |times, sessions| WindowRow { shared: Some(Uses { times, sessions }), ..row.clone() };
+    let at = Duration::from_secs(1400);
+    assert_eq!(window_row(&shared(1, 1), at), "All sessions \u{b7} key k \u{b7} used once by 1 session \u{b7} 1 h left");
+    assert_eq!(window_row(&shared(3, 2), at), "All sessions \u{b7} key k \u{b7} used 3 times by 2 sessions \u{b7} 1 h left");
     assert_eq!(utc(0), "1970-01-01T00:00:00Z");
     assert_eq!(utc(1_800_000_000), "2027-01-15T08:00:00Z");
     assert_eq!(utc(951_827_696), "2000-02-29T12:34:56Z");
@@ -91,6 +98,7 @@ fn the_notification_of_a_time_that_started() {
         key: "GitHub".into(),
         server: "github.com".into(),
         until: Duration::from_secs(secs),
+        shared: None,
     };
     let (title, body) = allowed_notice(&row(4 * 3600), Duration::from_millis(200));
     assert_eq!(title, "Allowed for 4 hours");
@@ -98,6 +106,8 @@ fn the_notification_of_a_time_that_started() {
     assert_eq!(allowed_notice(&row(900), Duration::ZERO).0, "Allowed for 15 min");
     // Cut short, for example by the vault locking: say what is left.
     assert_eq!(allowed_notice(&row(5000), Duration::ZERO).0, "Allowed for 1 h 24 min");
+    let shared = WindowRow { shared: Some(Uses::default()), ..row(900) };
+    assert_eq!(allowed_notice(&shared, Duration::ZERO).1, "github.com, for all sessions, with the key GitHub");
 }
 
 #[test]
@@ -122,6 +132,7 @@ fn history_says_in_words_what_the_log_recorded() {
         ("signed, new window", "Allowed for a time"),
         ("signed, new window, from the phone", "Allowed for a time, on the phone"),
         ("signed, open window", "Allowed by an earlier choice"),
+        ("signed, shared window", "Allowed by a shared time"),
         ("denied", "Denied"),
         ("denied from the phone", "Denied on the phone"),
         ("no answer in time", "No answer in time"),
@@ -185,13 +196,17 @@ fn the_keys_list_in_words() {
         servers: vec![server("tower"), server("faye")],
         time: WindowTime::Hours4,
         end_on_lock: false,
+        shared: false,
     });
     view.removed.push(RemovedView { file: "f".into(), name: "old".into(), fingerprint: "SHA256:o".into(), until: 1 });
     assert_eq!(
         keys_listed(&view, day),
         "laptop | tower, faye \u{b7} 4 hours | SHA256:k\r\nRecently removed | old | Will be deleted on 2027-01-23"
     );
-    assert_eq!(key_servers(&[], WindowTime::Hour), "No server \u{b7} can only be allowed once at a time");
+    view.keys[0].shared = true;
+    assert_eq!(key_servers(&view.keys[0]), "tower, faye \u{b7} 4 hours \u{b7} shared");
+    view.keys[0].servers.clear();
+    assert_eq!(key_servers(&view.keys[0]), "No server \u{b7} can only be allowed once at a time");
 }
 
 fn vault() -> VaultView {

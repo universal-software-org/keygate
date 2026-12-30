@@ -6,6 +6,8 @@ module keygate {
   pure val KEYS = Set("w", "r")
   pure val SERVERS = Set("hw", "hr")
   pure def pin(k) = if (k == "w") "hw" else "hr"
+  // Key "w" is shared: its windows cover every session. Key "r" is not: only the session that asked.
+  pure def shared(k) = k == "w"
   // The times the user can pick for a window. 0 = Once: no window.
   pure val TIMES = Set(0, 1, 2)
   // Single-use proofs, signed by a session's private key. 0 = no valid proof.
@@ -64,7 +66,7 @@ module keygate {
   // Whether the phone can be asked about key k at time t.
   def usable(k, t) = vault.paired and vault.keys.contains(k) and t < vault.until
   val isOpen = now < vault.until
-  def covered(r) = isOpen and trusted(r) and windows.exists(w => w.s == r.s and w.k == r.k and w.h == r.h and now < w.until)
+  def covered(r) = isOpen and trusted(r) and windows.exists(w => (w.s == r.s or shared(r.k)) and w.k == r.k and w.h == r.h and now < w.until)
 
   // The time of a click is forgotten with the last request in it.
   pure def ofClick(left, time) = if (left == 0) 0 else time
@@ -420,10 +422,10 @@ module keygate {
     last.signed != Set() implies Set("approved", "phone", "window").contains(last.how),
     last.signed.forall(w => not(queue.exists(r => r.id == w.r.id)) and not(rows.exists(v => v.r.id == w.r.id))),
   }
-  // 2. A signature without a click needs a window the user opened for exactly that session, key and server, still within the
-  //    time picked for it, and not ended by End all, by the vault locking or by the lock setting.
+  // 2. A signature without a click needs a window the user opened for exactly that key and server, and that session unless the
+  //    key is shared, still within the time picked for it, and not ended by End all, by the vault locking or by the lock setting.
   val windowBacked = last.how == "window" implies last.signed.forall(w =>
-    grants.exists(g => g.s == w.r.s and g.k == w.r.k and g.h == w.r.h and now < g.at + g.time))
+    grants.exists(g => (g.s == w.r.s or shared(w.r.k)) and g.k == w.r.k and g.h == w.r.h and now < g.at + g.time))
   // 3. No window lasts longer than the time the user picked for it, counted from the approval; using it never extends it.
   val windowBounded = windows.forall(w =>
     grants.exists(g => g.s == w.s and g.k == w.k and g.h == w.h and w.until <= g.at + g.time))
@@ -499,5 +501,7 @@ module keygate {
   val neverWaitsForUnlock = not(vault.until == 0 and rows != Set())
   val neverUnlockedInTime = not(last.how == "approved" and last.signed.exists(w => w.shown < real.touch))      // it waited for the vault
   val neverPhoneWindow = not(last.how == "phone" and last.opened and locked)
+  val neverSharedUse = not(last.how == "window" and last.signed.exists(w =>                   // a window opened by another session
+    not(grants.exists(g => g.s == w.r.s and g.k == w.r.k and g.h == w.r.h))))
   val neverRowByWindow = not(last.how == "window" and last.signed.exists(w => w.until > now)) // a waiting row let through
 }

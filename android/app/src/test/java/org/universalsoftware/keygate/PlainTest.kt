@@ -44,6 +44,8 @@ class PlainTest {
         assertEquals("key 0", good.key)
         assertEquals(listOf(0, 900, 3600, 14400, 28800, 72000), good.choices)
         assertEquals(3600, good.window)
+        assertTrue(good.shared)
+        assertFalse(unknown.shared)
         assertEquals(16, good.id.size)
         assertNull(good.invalid)
         assertNull(unknown.server)

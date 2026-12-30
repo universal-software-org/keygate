@@ -39,6 +39,8 @@ data class Request(
     val command: String = "",
     val choices: List<Int> = emptyList(),
     val window: Int? = null,
+    /** A time allowed covers every session on the PC, not only the one that asked. */
+    val shared: Boolean = false,
 ) {
     val name: String get() = Base64.getEncoder().encodeToString(id)
 }
@@ -94,6 +96,7 @@ data class Snapshot(
                 command = json.getString("command"),
                 choices = List(choices.length()) { choices.getInt(it) },
                 window = json.intOrNull("window"),
+                shared = json.optBoolean("shared", false),
             )
         }
     }

@@ -59,6 +59,8 @@ pub struct PhoneAsk {
     pub command: String,
     /// The time to offer first. `None`: Once only.
     pub window: Option<WindowTime>,
+    /// Whether the key is shared: the phone signs it, and shows that a window covers every session.
+    pub shared: bool,
     /// When it is refused if nobody answers, on the [`Clock::now`] scale.
     pub until: Duration,
 }
@@ -764,6 +766,7 @@ impl<H: Hello, D: Desktop, C: Clock> Broker<H, D, C> {
             proof: waiting.tag.clone().filter(|_| request.session.is_some()),
             command: waiting.command.clone(),
             window: self.machine.phone_window(id),
+            shared: request.shared,
             until,
         };
         if !self.link.ask(ask) {

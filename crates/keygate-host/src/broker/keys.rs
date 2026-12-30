@@ -16,6 +16,7 @@ use crate::files::{self, KEEP_REMOVED};
 use crate::hosts;
 use crate::import::{ImportError, openssh_from_seed, seed_from_openssh};
 use crate::store::{Pinned, Settings, new_challenge, new_seed};
+use crate::text::NOT_SHARED;
 use crate::vault;
 use crate::vault::PairedPhone;
 
@@ -37,6 +38,8 @@ pub struct Form {
     /// The time its approval button offers.
     pub time: WindowTime,
     pub end_on_lock: bool,
+    /// A time allowed covers every session on the PC. Only for a key with a server.
+    pub shared: bool,
     /// The host keys of its servers, from [`KeysView::servers`] or the key's own.
     pub servers: Vec<Vec<u8>>,
 }
@@ -120,6 +123,7 @@ pub struct KeyView {
     pub servers: Vec<ServerView>,
     pub time: WindowTime,
     pub end_on_lock: bool,
+    pub shared: bool,
 }
 
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -200,7 +204,7 @@ impl Did {
 pub(super) fn policy(record: &Record) -> KeyPolicy {
     let s = &record.settings;
     let pinned = s.pinned.iter().map(|p| HostKey::new(p.key.clone())).collect();
-    KeyPolicy { pinned, time: s.time, end_on_lock: s.end_on_lock }
+    KeyPolicy { pinned, time: s.time, end_on_lock: s.end_on_lock, shared: s.shared }
 }
 
 fn read_seed(file: &Path) -> Result<Zeroizing<[u8; 32]>, String> {
@@ -280,6 +284,7 @@ impl<H: Hello, D: Desktop, C: Clock> Broker<H, D, C> {
                 .collect(),
             time: r.settings.time,
             end_on_lock: r.settings.end_on_lock,
+            shared: r.settings.shared,
         });
         let removed = files::removed(&self.dir).into_iter().map(|r| RemovedView {
             name: clean(&r.record.settings.comment),
@@ -419,7 +424,10 @@ impl<H: Hello, D: Desktop, C: Clock> Broker<H, D, C> {
             let server = had.iter().find(|p| p.key == *key).cloned().or(known);
             pinned.push(server.ok_or("One of the servers is not in known_hosts any more.")?);
         }
-        Ok(Settings { comment: name, time: form.time, end_on_lock: form.end_on_lock, pinned })
+        if form.shared && pinned.is_empty() {
+            return Err(NOT_SHARED.into());
+        }
+        Ok(Settings { comment: name, time: form.time, end_on_lock: form.end_on_lock, shared: form.shared, pinned })
     }
 
     /// Whether the result belonged to a job.

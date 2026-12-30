@@ -151,7 +151,7 @@ by the approval key.
 ```json
 {"v":1,"type":"state",
  "vault":{"unlocked_seconds":71000,"missing":0},
- "requests":[{"id":"…","nonce":"…","bind":"…","sign":"…","proof":"kg1.…","command":"ssh.exe host","window":3600,"seconds_left":93}],
+ "requests":[{"id":"…","nonce":"…","bind":"…","sign":"…","proof":"kg1.…","command":"ssh.exe host","window":3600,"shared":false,"seconds_left":93}],
  "keys":[{"public":"<32 bytes>","name":"github","servers":[{"name":"github.com","key":"…"}]}],
  "refused":{"key":"<32 bytes>","locked":true,"seconds_ago":12},
  "unlock_seconds":null,
@@ -164,7 +164,9 @@ by the approval key.
 - `requests[]`: `id` 16 bytes, random, the only name of the request. `nonce`, `bind` (the `session-bind@openssh.com` message,
   or `null`) and `sign` (the SSH agent's sign request) as keygate received them. `proof`: the session tag, or `null` if keygate
   did not take one (none, too old or used before).
-  `command`: what the client reported, **unverified**. `window`: the time to offer first, `null` for Once only.
+  `command`: what the client reported, **unverified**. `window`: the time to offer first, `null` for Once only. `shared`:
+  whether a window for this key covers every session on the PC; the approval signs it (`APPROVAL.md`), so the app must show
+  it. A bridge older than this field sends none, which reads as `false`.
 - `keys[]`: the keys and their pinned servers with keygate's names, so the app can name what it verified. The app keeps the
   list it got at pairing and treats a later change as worth showing.
 - `refused`: the latest request that keygate refused without asking the phone, or `null`. `locked` true: the vault and the
@@ -235,7 +237,7 @@ The QR code's secret is never written or logged.
 ## Between keygate and the bridge
 
 The child's stdin and stdout: anonymous pipes that no other program can name. The bridge gets those handles and no other of
-keygate's, and a job object ends it with keygate. A frame is a 4-byte length, a version byte (2), a message type and fields
+keygate's, and a job object ends it with keygate. A frame is a 4-byte length, a version byte (3), a message type and fields
 (`crates/keygate-wire/src/ipc.rs`), with limits on every one. keygate believes nothing it reads there: unknown request ids
 are ignored, messages are taken at most 50 a second, and a bridge that breaks the format or stops reading is ended and
 started again after 1, 2, 4 … 60 seconds.

@@ -10,6 +10,7 @@ fn settings() -> Settings {
         comment: "me@pc".into(),
         time: WindowTime::Hour,
         end_on_lock: false,
+        shared: false,
         pinned: vec![Pinned { name: "tower".into(), key: vec![1, 2, 3, 4] }],
     }
 }
@@ -58,8 +59,9 @@ fn a_changed_byte_anywhere_never_decrypts() {
 
 #[test]
 fn policy_tampering_fails() {
-    let changes: [fn(&mut Settings); 6] = [
+    let changes: [fn(&mut Settings); 7] = [
         |s| s.time = WindowTime::Hours20,
+        |s| s.shared = true,
         |s| s.end_on_lock = true,
         |s| s.comment = "other".into(),
         |s| s.pinned[0].key = vec![9, 9, 9, 9],
@@ -102,4 +104,14 @@ fn every_time_is_kept_and_old_files_still_mean_the_same() {
     });
     // 0 was a write key with 1 hour, 1 a read-only key with 20 hours.
     assert_eq!(bytes, [2, 0, 3, 4, 1]);
+}
+
+#[test]
+fn a_shared_key_is_kept_and_only_it_needs_the_newer_file() {
+    let shared = Record::seal(&SEED, Settings { shared: true, ..settings() }, [5; 32], SIG).unwrap();
+    let read = Record::decode(&shared.encode()).unwrap();
+    assert!(read.settings.shared);
+    assert_eq!(*read.unlock(SIG).unwrap(), SEED);
+    // The byte after the magic is the version: an older keygate refuses the file rather than read the key as not shared.
+    assert_eq!((record().encode()[11], shared.encode()[11]), (1, 2));
 }

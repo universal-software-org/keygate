@@ -97,6 +97,8 @@ pub struct RowView {
     pub command: String,
     /// The time window to offer first, when one may be chosen.
     pub window: Option<WindowTime>,
+    /// A time allowed covers every session on the PC.
+    pub shared: bool,
     /// When it is refused if nobody answers, on the [`Clock::now`] scale.
     pub until: Duration,
 }
@@ -108,6 +110,15 @@ pub struct WindowRow {
     pub server: String,
     /// On the [`Clock::now`] scale.
     pub until: Duration,
+    /// `None`: the window is the session's own.
+    pub shared: Option<Uses>,
+}
+
+/// What a shared window signed since it opened.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub struct Uses {
+    pub times: u32,
+    pub sessions: u32,
 }
 
 /// One line of the log. It can carry no signature, proof, key material or command line.
@@ -236,6 +247,9 @@ struct Waiting {
     raw: Raw,
     tag: Option<String>,
     log: LogEntry,
+    /// The window that would cover it: of its server, and of its session if it had a valid proof.
+    host: Option<HostKey>,
+    session: Option<proof::SessionId>,
 }
 
 /// The one Hello request that is out.
@@ -277,6 +291,9 @@ pub struct Broker<H, D, C> {
     /// The private keys of open windows. Each is zeroized when dropped.
     keys: BTreeMap<KeyId, SigningKey>,
     rows: Vec<WindowRow>,
+    /// How often each shared window signed, and for which sessions, from the signature that opened it. Only in memory; it
+    /// goes with the window.
+    uses: BTreeMap<(KeyId, HostKey), (u32, BTreeSet<proof::SessionId>)>,
     /// Why the message being handled refuses requests, for the log.
     why: &'static str,
     suspended: bool,
@@ -371,6 +388,7 @@ impl<H: Hello, D: Desktop, C: Clock> Broker<H, D, C> {
             attempts: 0,
             keys: BTreeMap::new(),
             rows: vec![],
+            uses: BTreeMap::new(),
             why: TIMED_OUT,
             suspended: false,
             finished: false,
@@ -502,8 +520,9 @@ impl<H: Hello, D: Desktop, C: Clock> Broker<H, D, C> {
             let _ = reply.send(agent::failure());
             return;
         }
+        let (host, session) = (request.server().cloned(), proof.as_ref().map(|p| p.session()));
         let (id, actions) = self.machine.arrive(self.clock.now(), wall, request, proof, nonce);
-        self.waiting.insert(id, Waiting { conn, reply, command, raw, tag, log });
+        self.waiting.insert(id, Waiting { conn, reply, command, raw, tag, log, host, session });
         // Refused on arrival: not something the machine would take.
         self.why = "not allowed";
         self.apply(actions, None);
@@ -647,8 +666,12 @@ impl<H: Hello, D: Desktop, C: Clock> Broker<H, D, C> {
                         (_, Approval::NewWindow) => "signed, new window",
                         (_, Approval::PhoneOnce) => "signed once, from the phone",
                         (_, Approval::PhoneNewWindow) => "signed, new window, from the phone",
+                        (_, Approval::Window) if self.shared(&key) => "signed, shared window",
                         (_, Approval::Window) => "signed, open window",
                     };
+                    if answer.is_some() {
+                        self.count_use(id, &key, how);
+                    }
                     self.close_on_phone(id, answer.is_some());
                     self.finish(id, answer.unwrap_or_else(agent::failure), result);
                     if let (Approval::NewWindow | Approval::PhoneNewWindow, Some(signer)) = (how, signer) {
@@ -688,6 +711,22 @@ impl<H: Hello, D: Desktop, C: Clock> Broker<H, D, C> {
         if self.on_phone.remove(&id) {
             self.link.closed(id, signed);
         }
+    }
+
+    fn shared(&self, key: &KeyId) -> bool {
+        self.records.get(key).is_some_and(|r| r.settings.shared)
+    }
+
+    /// A signature by a shared key's window, or the one that opened it.
+    fn count_use(&mut self, id: RequestId, key: &KeyId, how: Approval) {
+        let Some(Waiting { host: Some(host), session: Some(session), .. }) = self.waiting.get(&id) else { return };
+        if matches!(how, Approval::Once | Approval::PhoneOnce) || !self.shared(key) {
+            return;
+        }
+        let (host, session) = (host.clone(), *session);
+        let (times, sessions) = self.uses.entry((key.clone(), host)).or_default();
+        *times = times.saturating_add(1);
+        sessions.insert(session);
     }
 
     fn finish(&mut self, id: RequestId, answer: Vec<u8>, result: &'static str) {
@@ -733,6 +772,7 @@ impl<H: Hello, D: Desktop, C: Clock> Broker<H, D, C> {
             session: row_session(&row),
             command: self.waiting.get(&row.id).map_or_else(String::new, |w| w.command.clone()),
             window: row.offer_window,
+            shared: self.shared(&row.key),
             until: row.until,
         };
         self.note_session(&row);
@@ -751,19 +791,26 @@ impl<H: Hello, D: Desktop, C: Clock> Broker<H, D, C> {
         self.tell_approving();
         self.publish_vault();
         self.check_unlock_asked();
-        let rows: Vec<WindowRow> = self
-            .machine
-            .windows()
+        let windows = self.machine.windows();
+        self.uses.retain(|(key, host), _| windows.iter().any(|w| (&w.key, &w.host) == (key, host)));
+        let rows: Vec<WindowRow> = windows
             .iter()
             .map(|w| WindowRow {
                 session: session_label(&w.name, w.session.as_bytes()),
                 key: self.records.get(&w.key).map_or_else(String::new, |r| clean(&r.settings.comment)),
                 server: self.server_name(&w.key, w.host.blob()),
                 until: w.until,
+                shared: self.shared(&w.key).then(|| {
+                    let uses = self.uses.get(&(w.key.clone(), w.host.clone()));
+                    uses.map_or_else(Uses::default, |(times, sessions)| Uses { times: *times, sessions: sessions.len() as u32 })
+                }),
             })
             .collect();
         if rows != self.rows {
-            for row in rows.iter().filter(|r| !self.rows.contains(r)) {
+            // A use of a shared window is no new window.
+            let same =
+                |a: &WindowRow, b: &WindowRow| WindowRow { shared: None, ..a.clone() } == WindowRow { shared: None, ..b.clone() };
+            for row in rows.iter().filter(|r| !self.rows.iter().any(|old| same(old, r))) {
                 self.desktop.window_opened(row.clone());
             }
             self.rows = rows;

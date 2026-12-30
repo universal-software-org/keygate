@@ -71,6 +71,7 @@ BUGS = [
     ('signs-other-bytes', RULES, 'rule 1', [(M, 'data: r.data().to_vec()', 'data: r.data()[1..].to_vec()')]),
     ('approved-row-stays', RULES, 'rule 1', [(M, TAKE_APPROVED, KEEP_APPROVED)]),
     ('ignores-session', RULES, 'rule 2', [(M, '*session == w.session', 'session.as_bytes() != &[0; 32]')]),
+    ('shares-every-key', RULES, 'rule 2', [(M, 'policy.shared ||', 'true ||')]),
     ('ignores-key', RULES, 'rule 2', [(M, '&& w.key == *r.key()', '')]),
     ('ignores-server', RULES, 'rule 2', [(M, '&& Some(&w.host) == r.server()', '')]),
     ('ignores-expiry', RULES, 'rule 2', [(M, '&& self.now < w.until', ''), (M, 'self.windows.retain(|w| now < w.until);', '')]),
@@ -157,7 +158,9 @@ BUGS = [
     ('refresh-ends-windows', 'machine', 'panicked', [(M, 'keys.retain(|k| self.keys.contains_key(k));', 'keys.retain(|k| self.keys.contains_key(k));\n        self.windows.clear();')]),
     ('unlock-takes-unknown-keys', 'machine', 'panicked', [(M, 'keys.retain(|k| self.keys.contains_key(k));', '')]),
     # the approval format, caught by its example tests
-    ('approval-signature-unchecked', 'approval', 'panicked', [(F, 'key.0.verify(&signed, &signature).map_err(|_| ApprovalError::Signature)?;', 'let _ = signature;')]),
+    ('approval-signature-unchecked', 'approval', 'panicked', [(F, '.find(|signed| key.0.verify(signed, &signature).is_ok())', '.find(|_| true)')]),
+    ('old-app-for-shared', 'approval', 'panicked', [(F, '(!self.shared).then(', '(true).then(')]),
+    ('approval-without-shared', 'approval', 'panicked', [(F, 'out.push(self.shared.into());', '')]),
     ('approval-without-pairing', 'approval', 'panicked', [(F, 'out.extend(self.pairing);', '')]),
     ('approval-without-nonce', 'approval', 'panicked', [(F, 'out.extend(self.nonce);', '')]),
     ('approval-without-data', 'approval', 'panicked', [(F, 'out.extend(Sha256::digest(self.data));', '')]),

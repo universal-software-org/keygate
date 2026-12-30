@@ -8,7 +8,7 @@
 
 use keygate_core::machine::RequestId;
 use keygate_win::broker::{Clock, Job, Msg, RowView, VaultView};
-use keygate_win::text::{self, LOCKED_REQUEST, TIME_COVERS};
+use keygate_win::text::{self, LOCKED_REQUEST, SHARED_COVERS};
 use keygate_win::waiting::{Layout, Waiting};
 use windows::Win32::Foundation::{HWND, LPARAM, LRESULT, POINT, RECT, WPARAM};
 use windows::Win32::Graphics::Dwm::{DWMWA_BORDER_COLOR, DWMWA_WINDOW_CORNER_PREFERENCE, DWMWCP_ROUND, DwmSetWindowAttribute};
@@ -270,10 +270,10 @@ fn clear() {
 
 /// What is said between the request and the buttons, and the control that says it.
 fn note(shape: &Shape) -> Option<(usize, &'static str)> {
-    let timed = |id| row_view(id).is_some_and(|row| text::request(&row).allow.is_some());
+    let timed = |id| row_view(id).filter(|row| text::request(row).allow.is_some());
     match shape.layout {
         _ if shape.locked => Some((ID_LOCKED, LOCKED_REQUEST)),
-        Layout::One { id, .. } if timed(id) => Some((ID_COVERS, TIME_COVERS)),
+        Layout::One { id, .. } => timed(id).map(|row| (ID_COVERS, text::covers(&row))),
         _ => None,
     }
 }
@@ -885,6 +885,8 @@ unsafe fn draw_item(item: &DRAWITEMSTRUCT) {
             match (id, kind) {
                 (ID_TITLE, _) => text_area(dc, &fonts.heading, theme.ink, &label),
                 (ID_LOCKED, _) => text_area(dc, &fonts.body, theme.ink, &label),
+                // A shared key's stands out: it allows more than the session that asks.
+                (ID_COVERS, _) if label == SHARED_COVERS => text_area(dc, &fonts.small, theme.ink, &label),
                 (ID_COVERS, _) => text_area(dc, &fonts.small, theme.dim, &label),
                 (_, Some(TICK)) if shape.layout == Layout::List => {
                     let ticked = waiting(|w| w.rows().get((id - ID_ROWS) / 10).is_some_and(|r| r.ticked)) == Some(true);

@@ -27,6 +27,7 @@ fn ask(n: u8, left_ms: u32) -> ToBridge {
         proof: Some("kg1.a.b".into()),
         command: "ssh.exe tower".into(),
         window: 3600,
+        shared: true,
         left_ms,
     })
 }

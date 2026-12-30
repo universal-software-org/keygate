@@ -97,6 +97,8 @@ pub struct Sheet {
     /// The time its approval button offers.
     pub time: WindowTime,
     pub end_on_lock: bool,
+    /// Wanted shared; it is, once a server is ticked.
+    pub shared: bool,
     pub backup: bool,
     /// The backup file, or the file to import.
     pub path: String,
@@ -213,6 +215,7 @@ impl Forms {
             servers: view.servers.iter().map(|s| Tick { server: s.clone(), ticked: false }).collect(),
             time: WindowTime::Hour,
             end_on_lock: false,
+            shared: false,
             backup: false,
             path: String::new(),
             note: Note::None,
@@ -254,6 +257,7 @@ impl Forms {
                 sheet.name.clone_from(&key.name);
                 sheet.time = key.time;
                 sheet.end_on_lock = key.end_on_lock;
+                sheet.shared = key.shared;
                 // By host key: known_hosts may have another name for the same server.
                 for tick in &mut sheet.servers {
                     tick.ticked = key.servers.iter().any(|s| s.key == tick.server.key);
@@ -308,6 +312,12 @@ impl Forms {
     pub fn set_lock(&mut self, on: bool) {
         if let Some(s) = self.edit() {
             s.end_on_lock = on;
+        }
+    }
+
+    pub fn set_shared(&mut self, on: bool) {
+        if let Some(s) = self.edit() {
+            s.shared = on;
         }
     }
 
@@ -507,9 +517,15 @@ impl Sheet {
         }
     }
 
+    /// Whether the key can be shared: only with a server. Without one it is only ever allowed once.
+    pub fn shareable(&self) -> bool {
+        self.servers.iter().any(|t| t.ticked)
+    }
+
     fn form(&self) -> Form {
         let servers = self.servers.iter().filter(|t| t.ticked).map(|t| t.server.key.clone()).collect();
-        Form { name: self.name.clone(), time: self.time, end_on_lock: self.end_on_lock, servers }
+        let shared = self.shared && self.shareable();
+        Form { name: self.name.clone(), time: self.time, end_on_lock: self.end_on_lock, shared, servers }
     }
 
     /// `Ok(None)`: the page has no job. `Err`: what the broker cannot tell; the rest it checks itself.

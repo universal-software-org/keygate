@@ -20,6 +20,7 @@ pub struct Changes {
     pub time: Option<WindowTime>,
     pub hosts: Option<Vec<String>>,
     pub end_on_lock: Option<bool>,
+    pub shared: Option<bool>,
 }
 
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -55,7 +56,7 @@ pub const USAGE: &str = "\
 keygate run [--pipe NAME]        serve the pipe (default keygate-test; the real one is openssh-ssh-agent)
 keygate import --comment TEXT [--time TIME] [--host NAME]... [--end-on-lock] [--replace] < private-key
 keygate list
-keygate policy KEY [--comment TEXT] [--time TIME] [--host NAME]... [--no-hosts] [--end-on-lock yes|no]
+keygate policy KEY [--comment TEXT] [--time TIME] [--host NAME]... [--no-hosts] [--end-on-lock yes|no] [--shared yes|no]
                                  KEY is a comment or a SHA256: fingerprint; TIME, for the approval
                                  button, is 15m, 1h (default), 4h, 8h or 20h
 keygate check-update             check whether a newer Keygate release is available
@@ -125,13 +126,8 @@ pub fn parse(args: &[String]) -> Result<Command, String> {
                     "--time" => changes.time = Some(parse_time(value(arg, args.next())?)?),
                     "--host" => hosts.push(value(arg, args.next())?.to_owned()),
                     "--no-hosts" => no_hosts = true,
-                    "--end-on-lock" => {
-                        changes.end_on_lock = Some(match value(arg, args.next())? {
-                            "yes" => true,
-                            "no" => false,
-                            other => return Err(format!("--end-on-lock takes yes or no, not {other}")),
-                        });
-                    }
+                    "--end-on-lock" => changes.end_on_lock = Some(yes_no(arg, args.next())?),
+                    "--shared" => changes.shared = Some(yes_no(arg, args.next())?),
                     _ => return Err(unknown(arg)),
                 }
             }
@@ -186,6 +182,14 @@ pub fn parse(args: &[String]) -> Result<Command, String> {
         }
         Some(other) => Err(unknown(other)),
         None => Err("no command".into()),
+    }
+}
+
+fn yes_no(arg: &str, next: Option<&str>) -> Result<bool, String> {
+    match value(arg, next)? {
+        "yes" => Ok(true),
+        "no" => Ok(false),
+        other => Err(format!("{arg} takes yes or no, not {other}")),
     }
 }
 

@@ -899,7 +899,7 @@ fn entries(
             }
             Page::Keys => {
                 for key in &shape.keys.keys {
-                    let about = text::key_servers(&key.servers, key.time);
+                    let about = text::key_servers(key);
                     one(&mut y, (&key.name, &about), buttons_width(shape.page, false, dpi), 2);
                 }
                 if shape.keys.keys.is_empty() {

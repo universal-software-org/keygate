@@ -13,6 +13,7 @@ use keygate_host::broker::*;
 use keygate_host::files::{self, KEEP_REMOVED};
 use keygate_host::import::{openssh_from_seed, seed_from_openssh};
 use keygate_host::store::hello_message;
+use keygate_host::text::NOT_SHARED;
 
 /// Keys 0 and 1 in a folder of their own.
 struct Keys {
@@ -37,7 +38,8 @@ fn host(n: u8) -> Vec<u8> {
 }
 
 fn form(name: &str, servers: &[u8]) -> Form {
-    Form { name: name.into(), time: WindowTime::Hour, end_on_lock: false, servers: servers.iter().map(|&n| host(n)).collect() }
+    let servers = servers.iter().map(|&n| host(n)).collect();
+    Form { name: name.into(), time: WindowTime::Hour, end_on_lock: false, shared: false, servers }
 }
 
 fn cancelled() -> Option<HelloResult> {
@@ -110,6 +112,9 @@ impl Keys {
         let mut names: Vec<_> = fs::read_dir(&self.dir).unwrap().map(|e| e.unwrap().file_name().into_string().unwrap()).collect();
         names.sort();
         names
+    }
+    fn shared(&self, k: u8) -> bool {
+        self.view().keys.iter().find(|v| v.key == public(k)).unwrap().shared
     }
     fn window(&mut self, k: u8) {
         let answer = self.rig.sign(1, login(k, k, 1), Some(tag(k, 1, WALL)));
@@ -253,6 +258,27 @@ fn an_edited_key_has_new_settings_and_no_window() {
     // The session's window is gone, so it is asked again.
     let answer = t.rig.sign(3, login(0, 0, 2), Some(tag(0, 2, WALL)));
     assert!(answer.try_recv().is_err());
+}
+
+#[test]
+fn a_shared_keys_window_covers_another_session_and_needs_a_server() {
+    let mut t = Keys::new("shared");
+    let share = |servers: &[u8]| Job::Edit { key: public(0), form: Form { shared: true, ..form("key 0", servers) } };
+    assert!(t.refused(share(&[])).contains(NOT_SHARED));
+    assert_eq!(t.done(share(&[20])).0, Did::Changed);
+    assert!(t.shared(0));
+    t.window(0);
+    assert!(t.rig.world(|w| w.shown.last().unwrap().shared));
+    let other = t.rig.sign(2, login(0, 0, 2), Some(tag(1, 2, WALL)));
+    assert!(signed(&other.try_recv().unwrap(), &login(0, 0, 2)));
+    t.rig.send(Msg::Tick);
+    let (rows, opened, result) = t.rig.world(|w| (w.rows.clone(), w.opened.len(), w.log.last().unwrap().result));
+    assert_eq!((rows.len(), opened, result), (1, 1, "signed, shared window"));
+    assert_eq!(rows[0].shared, Some(Uses { times: 2, sessions: 2 }));
+    // Ending the sharing ends the window.
+    t.done(Job::Edit { key: public(0), form: form("key 0", &[20]) });
+    assert!(!t.shared(0));
+    assert!(t.rig.sign(3, login(0, 0, 3), Some(tag(1, 3, WALL))).try_recv().is_err());
 }
 
 #[test]
