@@ -17,6 +17,9 @@ sha2 = "0.10"
 ssh-key = { version = "0.6", default-features = false, features = ["alloc"] }
 zeroize = "1.8"
 
+[lints.rust]
+unexpected_cfgs = { level = "warn", check-cfg = ["cfg(kani)"] }
+
 [dev-dependencies]
 base64ct = { version = "1.6", features = ["alloc"] }
 getrandom = "0.3"

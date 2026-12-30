@@ -27,6 +27,21 @@ fn round_trip() {
     assert_eq!(*r.unlock(SIG).unwrap(), SEED);
 }
 
+/// Right in every other way, so that only the size can be what refuses it.
+#[test]
+fn a_file_is_read_up_to_the_largest_size() {
+    let bytes = record().encode();
+    // Magic, version and public key; then the comment and its length.
+    let at = 11 + 1 + 32;
+    let rest = &bytes[at + 4 + settings().comment.len()..];
+    let sized = |size: usize| {
+        let comment = size - at - 4 - rest.len();
+        [&bytes[..at], &(comment as u32).to_be_bytes(), &vec![b'x'; comment], rest].concat()
+    };
+    assert!(Record::decode(&sized(MAX_FILE)).is_ok());
+    assert_eq!(Record::decode(&sized(MAX_FILE + 1)), Err(StoreError::Format));
+}
+
 #[test]
 fn the_seed_is_not_in_the_file() {
     let bytes = record().encode();

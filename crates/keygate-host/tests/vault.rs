@@ -218,6 +218,21 @@ fn a_cut_extended_or_oversized_file_is_refused() {
     assert_eq!(Vault::seal(Some(paired_phone()), [7; 32], &many, &signature(&[7; 32])), Err(VaultError::Format));
 }
 
+/// Right in every other way, so that only the size can be what refuses it.
+#[test]
+fn a_file_is_read_up_to_the_largest_size() {
+    let bytes = sealed().encode();
+    // Magic, version, challenge, nonce, mark, pairing id and both keys; then the name and its length.
+    let at = 13 + 1 + 32 + 12 + 1 + 16 + 65 + 65;
+    let rest = &bytes[at + 4 + paired_phone().name.len()..];
+    let sized = |size: usize| {
+        let name = size - at - 4 - rest.len();
+        [&bytes[..at], &(name as u32).to_be_bytes(), &vec![b'x'; name], rest].concat()
+    };
+    assert!(Vault::decode(&sized(MAX_VAULT)).is_ok());
+    assert_eq!(Vault::decode(&sized(MAX_VAULT + 1)), Err(VaultError::Format));
+}
+
 #[test]
 fn a_new_nonce_at_every_write() {
     assert_ne!(sealed().encode(), sealed().encode());
