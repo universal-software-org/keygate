@@ -719,6 +719,7 @@ dependencies = [
  "ed25519-dalek",
  "p256",
  "proptest",
+ "serde_json",
  "sha2 0.11.3",
 ]
 
