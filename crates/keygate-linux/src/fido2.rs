@@ -41,7 +41,7 @@ pub struct CliFido2Runner;
 
 impl Fido2Runner for CliFido2Runner {
     fn devices(&self) -> Result<Vec<String>, String> {
-        let out = Command::new("fido2-token")
+        let out = Command::new(crate::system_tool("fido2-token"))
             .arg("-L")
             .output()
             .map_err(|e| format!("fido2-token not available (install fido2-tools): {e}"))?;
@@ -61,7 +61,7 @@ impl Fido2Runner for CliFido2Runner {
         let uid = Base64::encode_string(user_id);
         let input = format!("{cdh}\n{rp_id}\nkeygate\n{uid}\n");
 
-        let mut child = Command::new("fido2-cred")
+        let mut child = Command::new(crate::system_tool("fido2-cred"))
             .args(["-M", "-h", device])
             .stdin(Stdio::piped())
             .stdout(Stdio::piped())
@@ -93,7 +93,7 @@ impl Fido2Runner for CliFido2Runner {
         let salt_b64 = Base64::encode_string(salt);
         let input = format!("{cdh}\n{rp_id}\n{cid}\n{salt_b64}\n");
 
-        let mut child = Command::new("fido2-assert")
+        let mut child = Command::new(crate::system_tool("fido2-assert"))
             .args(["-G", "-h", "-t", "up=true", "-t", "uv=false", device])
             .stdin(Stdio::piped())
             .stdout(Stdio::piped())
