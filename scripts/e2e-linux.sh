@@ -6,8 +6,11 @@
 #   3. 500 ms waiting guard ignores early approval, then approves and authenticates real SSH
 set -euo pipefail
 
-export RUSTC_WRAPPER=
-export CARGO_BUILD_RUSTC_WRAPPER=
+# Skip sccache, but keep cargo-llvm-cov's wrapper when scripts/coverage.sh runs this.
+if [ -z "${CARGO_LLVM_COV:-}" ]; then
+    export RUSTC_WRAPPER=
+    export CARGO_BUILD_RUSTC_WRAPPER=
+fi
 
 ROOT="$(cd "$(dirname "$0")/.." && pwd)"
 TMP="$(mktemp -d)"
