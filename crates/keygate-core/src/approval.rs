@@ -44,7 +44,7 @@ impl Request<'_> {
         let mut out = DOMAIN.to_vec();
         out.extend(self.pairing);
         out.extend(self.nonce);
-        out.extend(Sha256::digest(self.data));
+        out.extend(digest(self.data));
         put(&mut out, self.key.blob());
         out.push(self.server.is_some().into());
         if let Some(server) = self.server {
@@ -56,6 +56,10 @@ impl Request<'_> {
         out.extend(seconds.to_be_bytes());
         out
     }
+}
+
+fn digest(data: &[u8]) -> [u8; 32] {
+    Sha256::digest(data).into()
 }
 
 fn put(out: &mut Vec<u8>, s: &[u8]) {
@@ -102,4 +106,75 @@ pub fn verify(
     let signed = request.signed_bytes(choice);
     key.0.verify(&signed, &signature).map_err(|_| ApprovalError::Signature)?;
     Ok(PhoneApproval { key: key.clone(), signed, choice })
+}
+
+#[cfg(kani)]
+mod kani_proofs {
+    use super::*;
+
+    /// The part of `s` after `n` bytes, which must be `head`.
+    fn skip<'a>(s: &'a [u8], head: &[u8]) -> &'a [u8] {
+        let (got, rest) = s.split_at(head.len());
+        assert!(got == head);
+        rest
+    }
+
+    /// Every field is there, in order and whole. SHA-256 is left out: that it is the data's hash is for the tests.
+    /// Stands in for SHA-256: bytes that are no other field's.
+    fn marked_digest(_data: &[u8]) -> [u8; 32] {
+        [0xd1; 32]
+    }
+
+    /// `with_server` and `with_session` are fixed by the caller, so that every length is known to the checker.
+    fn every_field_is_signed(with_server: bool, with_session: bool) {
+        let pairing: [u8; 16] = kani::any();
+        let nonce: [u8; 32] = kani::any();
+        let session: Option<[u8; 32]> = with_session.then(kani::any);
+        let key = KeyId::new(vec![kani::any(), kani::any()]);
+        let server = with_server.then(|| HostKey::new(vec![kani::any()]));
+        let choice = kani::any::<bool>().then(|| WindowTime::ALL[kani::any_where(|i: &usize| *i < WindowTime::ALL.len())]);
+        let request = Request { pairing, nonce, data: b"data", key: &key, server: server.as_ref(), session };
+
+        let signed = request.signed_bytes(choice);
+
+        let mut s = skip(&signed, DOMAIN);
+        s = skip(s, &pairing);
+        s = skip(s, &nonce);
+        s = skip(s, &[0xd1; 32]);
+        s = skip(s, &[0, 0, 0, 2]);
+        s = skip(s, key.blob());
+        s = skip(s, &[server.is_some().into()]);
+        if let Some(server) = &server {
+            s = skip(s, &[0, 0, 0, 1]);
+            s = skip(s, server.blob());
+        }
+        s = skip(s, &[session.is_some().into()]);
+        if let Some(session) = session {
+            s = skip(s, &session);
+        }
+        let seconds = choice.map_or(0, |time| time.duration().as_secs());
+        assert!(s.len() == 4 && u64::from(u32::from_be_bytes([s[0], s[1], s[2], s[3]])) == seconds);
+    }
+
+    #[kani::proof]
+    #[kani::stub(digest, marked_digest)]
+    #[kani::unwind(66)]
+    fn signed_bytes_with_server_and_session() {
+        every_field_is_signed(true, true);
+    }
+
+    #[kani::proof]
+    #[kani::stub(digest, marked_digest)]
+    #[kani::unwind(66)]
+    fn signed_bytes_without_server_or_session() {
+        every_field_is_signed(false, false);
+    }
+
+    /// The phone's choice is signed in 32 bits, where no offered time is cut off or taken for Once.
+    #[kani::proof]
+    fn every_window_time_fits() {
+        let time = WindowTime::ALL[kani::any_where(|i: &usize| *i < WindowTime::ALL.len())];
+        let seconds = time.duration().as_secs();
+        assert!(seconds > 0 && u32::try_from(seconds).is_ok());
+    }
 }

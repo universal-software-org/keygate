@@ -35,14 +35,35 @@ pub fn code(attempt: &Attempt) -> String {
         let digest = hash.finalize();
         move |i| digest[i]
     });
-    let bits = u64::from_be_bytes(first);
-    let characters = (0..LENGTH).map(|i| char::from(ALPHABET[(bits >> (59 - 5 * i) & 31) as usize]));
-    let mut out = String::new();
-    for (i, c) in characters.enumerate() {
-        if i > 0 && i % 4 == 0 {
-            out.push('-');
-        }
-        out.push(c);
+    grouped(u64::from_be_bytes(first)).iter().map(|&b| char::from(b)).collect()
+}
+
+/// The top 60 of `bits` as the code.
+fn grouped(bits: u64) -> [u8; 14] {
+    let mut out = [b'-'; 14];
+    for i in 0..LENGTH {
+        out[(i + i / 4) as usize] = ALPHABET[(bits >> (59 - 5 * i) & 31) as usize];
     }
     out
+}
+
+#[cfg(kani)]
+mod kani_proofs {
+    use super::*;
+
+    #[kani::proof]
+    #[kani::unwind(34)]
+    fn code_shows_the_top_60_bits() {
+        let bits: u64 = kani::any();
+        let out = grouped(bits);
+        assert!(out[4] == b'-' && out[9] == b'-');
+        let mut back = 0u64;
+        for (i, c) in out.iter().enumerate() {
+            if i != 4 && i != 9 {
+                let value = ALPHABET.iter().position(|a| a == c);
+                back = back << 5 | value.unwrap() as u64;
+            }
+        }
+        assert!(back == bits >> 4);
+    }
 }

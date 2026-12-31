@@ -53,3 +53,27 @@ pub fn frame(payload: &[u8]) -> Vec<u8> {
     out.extend_from_slice(payload);
     out
 }
+
+#[cfg(kani)]
+mod kani_proofs {
+    use super::*;
+
+    /// Any bytes from the other side: no more than `limit` is taken for a frame, and it is exactly what was announced.
+    #[kani::proof]
+    #[kani::unwind(10)]
+    fn read_frame_keeps_to_the_limit() {
+        let store: [u8; 7] = kani::any();
+        let len: usize = kani::any_where(|n: &usize| *n <= 7);
+        let limit: usize = kani::any_where(|n: &usize| *n <= 3);
+        let mut from = &store[..len];
+        match read_frame(&mut from, limit) {
+            Ok(Some(payload)) => {
+                assert!(payload.len() <= limit && from.len() == len - 4 - payload.len());
+                assert!(frame(&payload) == store[..4 + payload.len()]);
+            }
+            Ok(None) => assert!(len == 0),
+            Err(WireError::TooLarge) => assert!(u32::from_be_bytes([store[0], store[1], store[2], store[3]]) as usize > limit),
+            Err(e) => assert!(e == WireError::Format && len > 0),
+        }
+    }
+}

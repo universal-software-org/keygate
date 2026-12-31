@@ -74,18 +74,16 @@ impl Endpoint {
 }
 
 fn valid_hostname(host: &str) -> bool {
-    if host.starts_with('.') || host.ends_with('.') || host.contains("..") {
-        return false;
-    }
+    // A leading, trailing or doubled dot makes an empty label.
     let mut all_digits_or_dots = true;
-    for label in host.split('.') {
-        if label.is_empty() || label.len() > 63 || label.starts_with('-') || label.ends_with('-') {
+    for label in host.as_bytes().split(|&b| b == b'.') {
+        if label.is_empty() || label.len() > 63 || label.starts_with(b"-") || label.ends_with(b"-") {
             return false;
         }
-        if !label.bytes().all(|b| b.is_ascii_lowercase() || b.is_ascii_digit() || b == b'-') {
+        if !label.iter().all(|&b| b.is_ascii_lowercase() || b.is_ascii_digit() || b == b'-') {
             return false;
         }
-        if !label.bytes().all(|b| b.is_ascii_digit()) {
+        if !label.iter().all(u8::is_ascii_digit) {
             all_digits_or_dots = false;
         }
     }
@@ -97,18 +95,23 @@ fn valid_hostname(host: &str) -> bool {
 pub fn parse_endpoints(text: &str) -> Option<Vec<Endpoint>> {
     let mut out = Vec::new();
     for part in text.split(',') {
-        let ep = Endpoint::parse(part)?;
-        if !out.contains(&ep) {
-            if out.len() >= MAX_ENDPOINTS {
-                return None;
-            }
-            out.push(ep);
-        }
+        add_endpoint(&mut out, Endpoint::parse(part)?)?;
     }
     if out.is_empty() || format_endpoints(&out).len() > MAX_ADDRESS_LIST {
         return None;
     }
     Some(out)
+}
+
+/// Appends `ep` unless it is listed already. `None`: the list is full.
+fn add_endpoint(out: &mut Vec<Endpoint>, ep: Endpoint) -> Option<()> {
+    if !out.contains(&ep) {
+        if out.len() >= MAX_ENDPOINTS {
+            return None;
+        }
+        out.push(ep);
+    }
+    Some(())
 }
 
 pub fn format_endpoints(endpoints: &[Endpoint]) -> String {
@@ -154,5 +157,51 @@ impl Qr {
         };
         let bytes = |text: &str| <[u8; 32]>::try_from(Base64UrlUnpadded::decode_vec(text).ok()?).ok();
         Some(Qr { endpoints, fingerprint: bytes(fingerprint)?, secret: bytes(secret)? })
+    }
+}
+
+#[cfg(kani)]
+mod kani_proofs {
+    //! `Endpoint::parse`, `parse_endpoints` and `Qr::parse` on symbolic text are not here: behind each search through the
+    //! text the checker follows the address parsers and the formatter, and does not finish. The tests in `tests/` cover
+    //! them.
+
+    use super::*;
+
+    /// What would let an address break out of its place in the list or in the QR text.
+    fn delimits(b: u8) -> bool {
+        b <= 0x20 || b >= 0x7f || b == b',' || b == b'|'
+    }
+
+    #[kani::proof]
+    #[kani::unwind(6)]
+    fn hostname_keeps_to_its_alphabet() {
+        let store: [u8; 3] = kani::any_where(|b: &[u8; 3]| b.iter().all(u8::is_ascii));
+        let host = std::str::from_utf8(&store).unwrap();
+        if valid_hostname(host) {
+            assert!(store.iter().all(|&b| b.is_ascii_lowercase() || b.is_ascii_digit() || b == b'-' || b == b'.'));
+            assert!(!store.iter().all(|&b| b.is_ascii_digit() || b == b'.'));
+            assert!(store[0] != b'.' && store[0] != b'-' && store[2] != b'.' && store[2] != b'-');
+            assert!(!store.windows(2).any(|pair| pair == b".."));
+        }
+        kani::cover!(valid_hostname(host));
+    }
+
+    /// One step from a list with room for one and from a full one: it takes what is new while there is room, and nothing
+    /// else.
+    #[kani::proof]
+    #[kani::unwind(8)]
+    fn endpoint_list_is_limited() {
+        let at = |port| Endpoint { host: String::new(), port };
+        for before in [MAX_ENDPOINTS - 1, MAX_ENDPOINTS] {
+            let mut out: Vec<Endpoint> = (1..=before as u16).map(at).collect();
+            let port: u16 = kani::any();
+            let known = port >= 1 && usize::from(port) <= before;
+            let added = add_endpoint(&mut out, at(port));
+            assert!(added.is_some() == (known || before < MAX_ENDPOINTS));
+            assert!(out.len() == before + usize::from(!known && before < MAX_ENDPOINTS));
+            kani::cover!(added.is_none());
+            kani::cover!(out.len() > before);
+        }
     }
 }

@@ -282,3 +282,237 @@ pub fn signature(sig: &[u8; 64]) -> Vec<u8> {
     put(&mut out, &blob);
     out
 }
+
+#[cfg(kani)]
+mod kani_proofs {
+    use super::*;
+
+    /// Stands in for the curve math: any signature may or may not verify.
+    fn any_verify(_host: &[u8], _session_id: &[u8], _sig: &[u8]) -> bool {
+        kani::any()
+    }
+
+    fn any_connection() -> Connection {
+        let bind = match kani::any::<u8>() {
+            0 => Bind::None,
+            1 => Bind::Failed,
+            _ => Bind::Bound { host: HostKey(vec![kani::any()]), session_id: vec![kani::any()] },
+        };
+        Connection { bind, forwarded: kani::any() }
+    }
+
+    /// A slice of any length up to `N` with any content.
+    fn any_slice<const N: usize>(store: &[u8; N]) -> &[u8] {
+        let len: usize = kani::any();
+        kani::assume(len <= N);
+        &store[..len]
+    }
+
+    /// A sign request whose lengths are fixed and whose judged fields are all symbolic.
+    struct Login {
+        msg: Vec<u8>,
+        session_id: u8,
+        host: u8,
+        hostbound: bool,
+        /// Everything that does not depend on the connection is as a login needs it.
+        well_formed: bool,
+    }
+
+    /// `hostbound` is fixed by the caller, so that every length is known to the checker.
+    fn any_login(hostbound: bool) -> Login {
+        let session_id: u8 = kani::any();
+        let host: u8 = kani::any();
+        let kind: u8 = kani::any();
+        let has_signature: u8 = kani::any();
+        let service: [u8; 14] = kani::any();
+        let algorithm: [u8; 11] = kani::any();
+        let inner: u8 = kani::any();
+        let inner_asked: u8 = kani::any();
+
+        let mut key = Vec::new();
+        put(&mut key, ED25519);
+        put(&mut key, &[inner_asked]);
+        let mut key_inside = Vec::new();
+        put(&mut key_inside, ED25519);
+        put(&mut key_inside, &[inner]);
+
+        let mut data = Vec::new();
+        put(&mut data, &[session_id]);
+        data.push(kind);
+        put(&mut data, b"u");
+        put(&mut data, &service);
+        put(&mut data, if hostbound { HOSTBOUND } else { PUBLICKEY });
+        data.push(has_signature);
+        put(&mut data, &algorithm);
+        put(&mut data, &key_inside);
+        if hostbound {
+            put(&mut data, &[host]);
+        }
+
+        let mut msg = vec![SIGN_REQUEST];
+        put(&mut msg, &key);
+        put(&mut msg, &data);
+        msg.extend([0; 4]);
+
+        let well_formed = kind == USERAUTH_REQUEST
+            && service == *b"ssh-connection"
+            && has_signature == 1
+            && algorithm == *b"ssh-ed25519"
+            && inner == inner_asked;
+        Login { msg, session_id, host, hostbound, well_formed }
+    }
+
+    #[kani::proof]
+    fn frame_len_is_bounded() {
+        let prefix: [u8; 4] = kani::any();
+        let n = u32::from_be_bytes(prefix) as usize;
+        match frame_len(prefix) {
+            Some(got) => assert!(got == n && n >= 1 && n <= MAX_MESSAGE),
+            None => assert!(n == 0 || n > MAX_MESSAGE),
+        }
+    }
+
+    #[kani::proof]
+    #[kani::unwind(8)]
+    fn reader_stays_in_bounds() {
+        let store: [u8; 32] = kani::any();
+        let bytes = any_slice(&store);
+        let mut r = Reader(bytes);
+        match r.string() {
+            Some(s) => {
+                assert!(s.len() + 4 + r.0.len() == bytes.len());
+                assert!(u32::from_be_bytes([bytes[0], bytes[1], bytes[2], bytes[3]]) as usize == s.len());
+            }
+            None => assert!(
+                bytes.len() < 4 || u32::from_be_bytes([bytes[0], bytes[1], bytes[2], bytes[3]]) as usize > bytes.len() - 4
+            ),
+        }
+        kani::cover!(r.0.len() > 0);
+        let n: usize = kani::any();
+        let before = r.0.len();
+        assert!(r.take(n).is_some() == (n <= before));
+    }
+
+    /// Any bytes at all, on a connection in any state.
+    #[kani::proof]
+    #[kani::stub(verify, any_verify)]
+    #[kani::unwind(36)]
+    fn handle_any_bytes() {
+        let store: [u8; 20] = kani::any();
+        let msg = any_slice(&store);
+        let mut c = any_connection();
+        let forwarded = c.forwarded;
+        let got = c.handle(msg);
+        assert!(!forwarded || c.forwarded);
+        if let Incoming::Sign(req) = &got {
+            assert!(msg[0] == SIGN_REQUEST);
+            // Too short to hold a userauth request.
+            assert!(!req.is_login() && req.server().is_none());
+            assert!(req.key().blob().len() + req.data().len() == msg.len() - 13);
+        }
+        kani::cover!(matches!(got, Incoming::Sign(_)));
+        kani::cover!(got == Incoming::ListIdentities);
+    }
+
+    /// `is_login` exactly when the data is a userauth request for this key, on this session, not forwarded.
+    fn login_is_exact(hostbound: bool) {
+        let login = any_login(hostbound);
+        let mut c = any_connection();
+        let expected = login.well_formed
+            && !c.forwarded
+            && match &c.bind {
+                Bind::Bound { host, session_id } => {
+                    session_id[..] == [login.session_id] && (!login.hostbound || host.blob() == [login.host])
+                }
+                Bind::None | Bind::Failed => true,
+            };
+        let Incoming::Sign(req) = c.handle(&login.msg) else { panic!("a sign request") };
+        assert!(req.is_login() == expected);
+        assert!(req.server().is_none() || expected);
+        kani::cover!(req.is_login() && req.server().is_some());
+        kani::cover!(req.is_login() && req.server().is_none());
+        kani::cover!(!req.is_login());
+    }
+
+    #[kani::proof]
+    #[kani::stub(verify, any_verify)]
+    #[kani::unwind(36)]
+    fn publickey_login_is_exact() {
+        login_is_exact(false);
+    }
+
+    #[kani::proof]
+    #[kani::stub(verify, any_verify)]
+    #[kani::unwind(36)]
+    fn hostbound_login_is_exact() {
+        login_is_exact(true);
+    }
+
+    /// Whatever follows the name of `session-bind`, on a connection in any state: the forwarding flag, or bytes that hide
+    /// it, mark the connection as forwarded for good. With [`login_is_exact`], nothing is a login on it after that.
+    #[kani::proof]
+    #[kani::stub(verify, any_verify)]
+    #[kani::unwind(28)]
+    fn session_bind_marks_forwarding() {
+        const HEAD: usize = 1 + 4 + SESSION_BIND.len();
+        let tail: [u8; 14] = kani::any();
+        let len: usize = kani::any();
+        kani::assume(len <= tail.len());
+        let mut msg = [0; HEAD + 14];
+        msg[0] = EXTENSION;
+        msg[1..5].copy_from_slice(&(SESSION_BIND.len() as u32).to_be_bytes());
+        msg[5..HEAD].copy_from_slice(SESSION_BIND);
+        msg[HEAD..].copy_from_slice(&tail);
+
+        // Three strings and then the flag, with nothing after it.
+        let mut r = Reader(&tail[..len]);
+        let flag = (|| {
+            for _ in 0..3 {
+                r.string()?;
+            }
+            r.byte()
+        })();
+        let hidden_or_set = !r.is_empty() || flag != Some(0);
+
+        let mut c = any_connection();
+        let was_forwarded = c.forwarded;
+        let was_first = matches!(c.bind, Bind::None);
+        let was_bound = matches!(c.bind, Bind::Bound { .. });
+        let reply = c.handle(&msg[..HEAD + len]);
+        let accepted = reply == Incoming::Reply(success());
+        assert!(accepted || reply == Incoming::Reply(failure()));
+        assert!(!accepted || was_first);
+        assert!(matches!(c.bind, Bind::Bound { .. }) == (accepted || was_bound));
+        assert!(!matches!(c.bind, Bind::None));
+        assert!(c.forwarded == (was_forwarded || hidden_or_set));
+        kani::cover!(accepted && c.forwarded);
+        kani::cover!(accepted && !c.forwarded);
+        kani::cover!(!accepted && !c.forwarded);
+    }
+
+    #[kani::proof]
+    #[kani::unwind(70)]
+    fn replies_are_framed() {
+        let msg: [u8; 4] = kani::any();
+        let framed = frame(&msg);
+        assert!(framed.len() == 8 && framed[..4] == [0, 0, 0, 4] && framed[4..] == msg);
+        let sig: [u8; 64] = kani::any();
+        let answer = signature(&sig);
+        let mut r = Reader(&answer);
+        assert!(r.byte() == Some(SIGN_RESPONSE));
+        let blob = r.string().unwrap();
+        assert!(r.is_empty());
+        assert!(blob.len() == 4 + 11 + 4 + 64 && blob[blob.len() - 64..] == sig);
+    }
+
+    #[kani::proof]
+    #[kani::unwind(8)]
+    fn identities_list_every_byte() {
+        let (key, comment): (u8, u8) = (kani::any(), kani::any_where(|c: &u8| c.is_ascii()));
+        let comment = [comment];
+        let list = identities(&[(KeyId(vec![key]), std::str::from_utf8(&comment).unwrap())]);
+        let mut r = Reader(&list);
+        assert!(r.byte() == Some(IDENTITIES_ANSWER) && r.u32() == Some(1));
+        assert!(r.string() == Some(&[key][..]) && r.string() == Some(&comment[..]) && r.is_empty());
+    }
+}

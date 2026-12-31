@@ -160,7 +160,7 @@ BUGS = [
     ('approval-signature-unchecked', 'approval', 'panicked', [(F, 'key.0.verify(&signed, &signature).map_err(|_| ApprovalError::Signature)?;', 'let _ = signature;')]),
     ('approval-without-pairing', 'approval', 'panicked', [(F, 'out.extend(self.pairing);', '')]),
     ('approval-without-nonce', 'approval', 'panicked', [(F, 'out.extend(self.nonce);', '')]),
-    ('approval-without-data', 'approval', 'panicked', [(F, 'out.extend(Sha256::digest(self.data));', '')]),
+    ('approval-without-data', 'approval', 'panicked', [(F, 'out.extend(digest(self.data));', '')]),
     ('approval-without-server-flag', 'approval', 'panicked', [(F, 'out.push(self.server.is_some().into());', '')]),
     ('approval-without-session', 'approval', 'panicked', [(F, 'out.extend(self.session.iter().flatten());', '')]),
     # the parser and proof checks, caught by their example tests
