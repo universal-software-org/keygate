@@ -6,10 +6,12 @@
 
 use std::io::{ErrorKind, Read};
 
+mod codec;
 pub mod ipc;
 #[cfg(feature = "phone")]
 pub mod phone;
 pub mod qr;
+pub mod ui;
 
 /// The port of the bridge: on 127.0.0.1, and on the tailnet when `tailscale serve` forwards it.
 pub const PORT: u16 = 7390;

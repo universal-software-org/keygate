@@ -164,7 +164,7 @@ fn millis(time: Duration) -> u32 {
 }
 
 /// At most `limit` bytes of `text`, in whole characters.
-fn cut(text: &str, limit: usize) -> String {
+pub(crate) fn cut(text: &str, limit: usize) -> String {
     let mut end = text.len().min(limit);
     while !text.is_char_boundary(end) {
         end -= 1;

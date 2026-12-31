@@ -5,7 +5,8 @@
 
 pub use keygate_core::pairing::Attempt;
 
-use crate::{WireError, frame};
+use crate::WireError;
+use crate::codec::{Reader, Writer};
 
 pub const VERSION: u8 = 3;
 /// The bridge's files in keygate's folder: its certificate and key, and the phone's push token. keygate deletes them.
@@ -198,115 +199,17 @@ pub enum FromBridge {
     },
 }
 
-/// Writes fields, and remembers if one was over its limit.
-struct Writer {
-    out: Vec<u8>,
-    over: bool,
-}
-
-impl Writer {
-    fn new(kind: u8) -> Writer {
-        Writer { out: vec![VERSION, kind], over: false }
-    }
-    fn u8(&mut self, n: u8) {
-        self.out.push(n);
-    }
-    fn u32(&mut self, n: u32) {
-        self.out.extend(n.to_be_bytes());
-    }
-    fn fixed(&mut self, bytes: &[u8]) {
-        self.out.extend_from_slice(bytes);
-    }
-    fn count(&mut self, n: usize, limit: usize) {
-        self.over |= n > limit;
-        self.u32(n.min(limit) as u32);
-    }
-    fn bytes(&mut self, bytes: &[u8], limit: usize) {
-        self.count(bytes.len(), limit);
-        self.fixed(&bytes[..bytes.len().min(limit)]);
-    }
-    fn option<T>(&mut self, value: &Option<T>, write: impl FnOnce(&mut Self, &T)) {
-        self.u8(value.is_some().into());
-        if let Some(value) = value {
-            write(self, value);
-        }
-    }
-    fn finish(self, limit: usize) -> Result<Vec<u8>, WireError> {
-        match self.over || self.out.len() > limit {
-            true => Err(WireError::TooLarge),
-            false => Ok(frame(&self.out)),
-        }
-    }
-}
-
-struct Reader<'a>(&'a [u8]);
-
-impl<'a> Reader<'a> {
-    /// The message's number and its fields.
-    fn open(payload: &'a [u8], limit: usize) -> Result<(u8, Reader<'a>), WireError> {
-        if payload.len() > limit {
-            return Err(WireError::TooLarge);
-        }
-        let mut r = Reader(payload);
-        if r.u8()? != VERSION {
-            return Err(WireError::Version);
-        }
-        Ok((r.u8()?, r))
-    }
-    fn take(&mut self, n: usize) -> Result<&'a [u8], WireError> {
-        let (head, tail) = self.0.split_at_checked(n).ok_or(WireError::Format)?;
-        self.0 = tail;
-        Ok(head)
-    }
-    fn array<const N: usize>(&mut self) -> Result<[u8; N], WireError> {
-        self.take(N)?.try_into().map_err(|_| WireError::Format)
-    }
-    fn u8(&mut self) -> Result<u8, WireError> {
-        Ok(self.take(1)?[0])
-    }
-    fn u32(&mut self) -> Result<u32, WireError> {
-        Ok(u32::from_be_bytes(self.array()?))
-    }
-    fn bool(&mut self) -> Result<bool, WireError> {
-        match self.u8()? {
-            0 => Ok(false),
-            1 => Ok(true),
-            _ => Err(WireError::Format),
-        }
-    }
-    fn count(&mut self, limit: usize) -> Result<usize, WireError> {
-        let n = self.u32()? as usize;
-        if n > limit { Err(WireError::TooLarge) } else { Ok(n) }
-    }
-    fn bytes(&mut self, limit: usize) -> Result<Vec<u8>, WireError> {
-        let n = self.count(limit)?;
-        Ok(self.take(n)?.to_vec())
-    }
-    fn text(&mut self, limit: usize) -> Result<String, WireError> {
-        String::from_utf8(self.bytes(limit)?).map_err(|_| WireError::Format)
-    }
-    fn option<T>(&mut self, read: impl FnOnce(&mut Self) -> Result<T, WireError>) -> Result<Option<T>, WireError> {
-        if self.bool()? { read(self).map(Some) } else { Ok(None) }
-    }
-    fn list<T>(&mut self, limit: usize, mut read: impl FnMut(&mut Self) -> Result<T, WireError>) -> Result<Vec<T>, WireError> {
-        (0..self.count(limit)?).map(|_| read(self)).collect()
-    }
-    fn end<T>(self, message: T) -> Result<T, WireError> {
-        if self.0.is_empty() { Ok(message) } else { Err(WireError::Format) }
-    }
-}
-
 impl ToBridge {
     /// The whole frame.
     pub fn encode(&self) -> Result<Vec<u8>, WireError> {
         let w = match self {
             ToBridge::Start { dir } => {
-                let mut w = Writer::new(1);
+                let mut w = Writer::new(VERSION, 1);
                 w.bytes(dir.as_bytes(), MAX_PATH);
                 w
             }
             ToBridge::Phone(phone) => {
-                let mut w = Writer::new(2);
+                let mut w = Writer::new(VERSION, 2);
                 w.option(phone, |w, p| {
                     w.fixed(&p.pairing);
                     w.fixed(&p.connection);
@@ -314,7 +217,7 @@ impl ToBridge {
                 w
             }
             ToBridge::Ask(ask) => {
-                let mut w = Writer::new(3);
+                let mut w = Writer::new(VERSION, 3);
                 w.fixed(&ask.id);
                 w.fixed(&ask.nonce);
                 w.option(&ask.bind, |w, b| w.bytes(b, MAX_REQUEST));
@@ -327,30 +230,30 @@ impl ToBridge {
                 w
             }
             ToBridge::Closed { id, signed } => {
-                let mut w = Writer::new(4);
+                let mut w = Writer::new(VERSION, 4);
                 w.fixed(id);
                 w.u8((*signed).into());
                 w
             }
             ToBridge::NotAccepted { id } => {
-                let mut w = Writer::new(5);
+                let mut w = Writer::new(VERSION, 5);
                 w.fixed(id);
                 w
             }
             ToBridge::NotInVault { key, locked } => {
-                let mut w = Writer::new(6);
+                let mut w = Writer::new(VERSION, 6);
                 w.fixed(key);
                 w.u8((*locked).into());
                 w
             }
             ToBridge::Vault { open_secs, missing } => {
-                let mut w = Writer::new(7);
+                let mut w = Writer::new(VERSION, 7);
                 w.option(open_secs, |w, s| w.u32(*s));
                 w.u32(*missing);
                 w
             }
             ToBridge::Keys(keys) => {
-                let mut w = Writer::new(8);
+                let mut w = Writer::new(VERSION, 8);
                 w.count(keys.len(), MAX_KEYS);
                 for key in keys.iter().take(MAX_KEYS) {
                     w.fixed(&key.public);
@@ -364,21 +267,21 @@ impl ToBridge {
                 w
             }
             ToBridge::StartPairing { secret, left_ms } => {
-                let mut w = Writer::new(9);
+                let mut w = Writer::new(VERSION, 9);
                 w.fixed(secret);
                 w.u32(*left_ms);
                 w
             }
-            ToBridge::EndPairing => Writer::new(10),
-            ToBridge::AskUnlock => Writer::new(11),
-            ToBridge::UnlockOver => Writer::new(12),
+            ToBridge::EndPairing => Writer::new(VERSION, 10),
+            ToBridge::AskUnlock => Writer::new(VERSION, 11),
+            ToBridge::UnlockOver => Writer::new(VERSION, 12),
         };
         w.finish(MAX_FRAME)
     }
 
     /// From a frame's payload.
     pub fn decode(payload: &[u8]) -> Result<ToBridge, WireError> {
-        let (kind, mut r) = Reader::open(payload, MAX_FRAME)?;
+        let (kind, mut r) = Reader::open(payload, VERSION, MAX_FRAME)?;
         let message = match kind {
             1 => ToBridge::Start { dir: r.text(MAX_PATH)? },
             2 => ToBridge::Phone(r.option(|r| Ok(Phone { pairing: r.array()?, connection: r.array()? }))?),
@@ -417,7 +320,7 @@ impl FromBridge {
     pub fn encode(&self) -> Result<Vec<u8>, WireError> {
         let w = match self {
             FromBridge::Listening { fingerprint, address, reach, transports, hints } => {
-                let mut w = Writer::new(1);
+                let mut w = Writer::new(VERSION, 1);
                 w.fixed(fingerprint);
                 w.bytes(address.as_bytes(), MAX_ADDRESS);
                 w.u8(REACH.iter().position(|r| r == reach).unwrap_or_default() as u8);
@@ -445,7 +348,7 @@ impl FromBridge {
                 w
             }
             FromBridge::Pair(a) => {
-                let mut w = Writer::new(2);
+                let mut w = Writer::new(VERSION, 2);
                 w.bytes(&a.secret, MAX_SECRET);
                 w.bytes(&a.fingerprint, MAX_SECRET);
                 w.bytes(a.address.as_bytes(), MAX_ADDRESS);
@@ -455,19 +358,19 @@ impl FromBridge {
                 w
             }
             FromBridge::Approve { id, choice, signature } => {
-                let mut w = Writer::new(3);
+                let mut w = Writer::new(VERSION, 3);
                 w.fixed(id);
                 w.u32(*choice);
                 w.bytes(signature, MAX_SIGNATURE);
                 w
             }
             FromBridge::Deny { id } => {
-                let mut w = Writer::new(4);
+                let mut w = Writer::new(VERSION, 4);
                 w.fixed(id);
                 w
             }
             FromBridge::Push { ready } => {
-                let mut w = Writer::new(5);
+                let mut w = Writer::new(VERSION, 5);
                 w.u8((*ready).into());
                 w
             }
@@ -477,7 +380,7 @@ impl FromBridge {
 
     /// From a frame's payload.
     pub fn decode(payload: &[u8]) -> Result<FromBridge, WireError> {
-        let (kind, mut r) = Reader::open(payload, MAX_FROM_BRIDGE)?;
+        let (kind, mut r) = Reader::open(payload, VERSION, MAX_FROM_BRIDGE)?;
         let message = match kind {
             1 => FromBridge::Listening {
                 fingerprint: r.array()?,
@@ -533,56 +436,6 @@ mod kani_proofs {
         assert!(bytes[0] == VERSION && bytes[1] == kind);
         (bytes[0], bytes[1]) = (VERSION, kind);
         bytes
-    }
-
-    /// The primitives every message is read with, on any bytes and any limit.
-    #[kani::proof]
-    #[kani::unwind(10)]
-    fn reader_keeps_to_limits_and_bounds() {
-        let store: [u8; 8] = kani::any();
-        let len: usize = kani::any_where(|n: &usize| *n <= 8);
-        let limit: usize = kani::any();
-        let declared = (len >= 4).then(|| u32::from_be_bytes([store[0], store[1], store[2], store[3]]) as usize);
-
-        let mut r = Reader(&store[..len]);
-        let got = r.bytes(limit);
-        match (&got, declared) {
-            (Ok(bytes), Some(n)) => assert!(n <= limit && bytes.len() == n && r.0.len() == len - 4 - n),
-            (Err(WireError::TooLarge), Some(n)) => assert!(n > limit && r.0.len() == len - 4),
-            (Err(WireError::Format), Some(n)) => assert!(n <= limit && n > len - 4),
-            (Err(WireError::Format), None) => {}
-            _ => panic!("no other answer"),
-        }
-        kani::cover!(got.is_ok());
-        let n: usize = kani::any();
-        let before = r.0.len();
-        assert!(r.take(n).is_ok() == (n <= before));
-    }
-
-    #[kani::proof]
-    fn writer_refuses_over_a_limit() {
-        let (n, limit): (usize, usize) = (kani::any(), kani::any_where(|l: &usize| *l <= u32::MAX as usize));
-        let mut w = Writer::new(1);
-        w.count(n, limit);
-        assert!(w.over == (n > limit));
-        assert!(w.out[2..] == (n.min(limit) as u32).to_be_bytes());
-        let over = w.over;
-        assert!(w.finish(MAX_FRAME).is_err() == over);
-    }
-
-    /// Any header: the version is judged first, and the kind is the second byte. Both decoders begin with this.
-    #[kani::proof]
-    #[kani::unwind(8)]
-    fn header_is_judged_first() {
-        let store: [u8; 3] = kani::any();
-        let len: usize = kani::any_where(|n: &usize| *n <= 3);
-        let limit: usize = kani::any();
-        match Reader::open(&store[..len], limit) {
-            Ok((kind, r)) => assert!(len >= 2 && len <= limit && store[0] == VERSION && kind == store[1] && r.0.len() == len - 2),
-            Err(WireError::TooLarge) => assert!(len > limit),
-            Err(WireError::Version) => assert!(len >= 1 && store[0] != VERSION),
-            Err(WireError::Format) => assert!(len == 0 || (len == 1 && store[0] == VERSION)),
-        }
     }
 
     /// Kinds without fields, and kinds that do not exist. The kinds are listed: with a symbolic one the checker follows
