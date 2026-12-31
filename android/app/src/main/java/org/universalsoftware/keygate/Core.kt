@@ -26,4 +26,16 @@ object Core {
     external fun signedBytes(handle: Long, choice: Int, nowMs: Long): ByteArray
     external fun approve(handle: Long, choice: Int, signature: ByteArray): ByteArray
     external fun describe(known: String): String
+    external fun modelNew(initJson: String, nowMs: Long): Long
+    external fun modelScreen(handle: Long): String
+    external fun modelDispatch(handle: Long, eventJson: String, nowMs: Long): String
+    external fun modelDrop(handle: Long): Int
+    external fun noticeOf(snapshotJson: String): String
+    external fun noticeText(noticeJson: String, locked: Boolean): String
+    external fun noticeShownAfter(noticeJson: String, quiet: Boolean, up: Boolean): Boolean
+    external fun noticeOutdates(noticeJson: String, title: String?): Boolean
+    external fun oneLine(text: String, breaks: String): String
+    external fun moreText(count: Int): String
+    external fun durationText(seconds: Int): String
+    external fun mergeEndpoints(freshJson: String, oldJson: String): String
 }

@@ -6,11 +6,18 @@
 //! into Java (`jni.rs`).
 
 pub mod check;
+pub mod data;
+#[cfg(feature = "jni")]
 pub mod jni;
 pub mod json;
 pub mod list;
+pub mod look;
+pub mod model;
 pub mod net;
+pub mod notices;
 pub mod pairing;
+pub mod tap_guard;
+pub mod texts;
 
 /// Why something was not accepted, in words the app can show.
 pub type Refusal = &'static str;

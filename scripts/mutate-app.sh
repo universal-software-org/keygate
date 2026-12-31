@@ -1,6 +1,6 @@
 #!/usr/bin/env bash
-# Puts one deliberate bug at a time into a COPY of the Android app's checks (the Rust border and the Kotlin logic) and
-# checks that the intended test catches it. The tree is never changed.
+# Puts one deliberate bug at a time into a COPY of the Android app's checks (the Rust border, the shared Rust model,
+# and the Kotlin shell) and checks that the intended test catches it. The tree is never changed.
 #   bash scripts/mutate-app.sh           ONLY="name name" runs just those.
 # Needs android/build/rust, which android/build.sh makes. What needs a device (the Keystore, the camera, the screen) is
 # not covered here: see docs/APP.md.
@@ -26,14 +26,16 @@ import glob, os, shutil, subprocess, sys, xml.etree.ElementTree as ET
 work, root = os.environ['WORK'], os.environ['ROOT']
 R = 'crates/keygate-app/src/'
 CHECK, LIST, NET, PAIR, LIB = (R + f for f in ['check.rs', 'list.rs', 'net.rs', 'pairing.rs', 'lib.rs'])
+RMODEL, RGUARD, RNOTICE, RTEXTS, RLOOK = (
+    R + f for f in ['model.rs', 'tap_guard.rs', 'notices.rs', 'texts.rs', 'look.rs']
+)
 K = 'android/app/src/main/java/org/universalsoftware/keygate/'
-MODEL, GUARD, NOTICE, DATA = (K + 'model/' + f for f in ['Model.kt', 'TapGuard.kt', 'Notices.kt', 'Data.kt'])
-TEXTS, ONPUSH = K + 'model/Texts.kt', K + 'model/OnPush.kt'
-LOOK, COLOURS = K + 'model/Look.kt', 'android/app/src/main/res/values/colors.xml'
+KMODEL, ONPUSH = K + 'model/Model.kt', K + 'model/OnPush.kt'
+COLOURS = 'android/app/src/main/res/values/colors.xml'
 BRIDGE, LINK = K + 'net/Bridge.kt', K + 'net/Link.kt'
 LEVEL, QR = K + 'device/Level.kt', K + 'device/QrDecode.kt'
 
-# name, the test that must fail ('file/test' for Rust, 'Class.test' for Kotlin), [(file, find, replace)]
+# name, the test that must fail ('file/test' or 'lib/test' for Rust, 'Class.test' for Kotlin), [(file, find, replace)]
 BUGS = [
     # The Rust border: what a request is checked for.
     ('forwarded-shown', 'check/a_forwarded_connection_is_refused',
@@ -94,141 +96,137 @@ BUGS = [
     ('unconfirmed-pairing', 'pairing/a_confirmation_without_a_pairing_id_is_not_one',
      [(NET, '|| (state == PairState::Confirmed) != pairing.is_some()', '')]),
 
-    # Kotlin: the screens and their buttons.
-    ('push-address-sent-once', 'ModelTest.aPairedAppGivesThePcItsPushAddressEachTimeItIsOpened',
-     [(MODEL, 'push.register()\n            refresh()', 'refresh()')]),
-    ('tap-guard-off', 'ApprovalTest.tapsInTheFirstHalfSecondDoNotCount',
-     [(GUARD, 'fun counts(): Boolean = now() - since >= WAIT_MS', 'fun counts(): Boolean = true')]),
-    ('tap-guard-not-reset', 'ApprovalTest.tapsDoNotCountWhenWhatIsUnderThemHasJustChanged',
-     [(MODEL, 'fun shown() = guard.changed()', 'fun shown() {}')]),
-    ('outcome-assumed', 'ApprovalTest.nothingIsCalledSignedBeforeThePcSaysSo',
-     [(MODEL, 'reading.status = "Sending to the PC…"', 'reading.status = if (choice != null) "Signed." else "Sending to the PC…"')]),
-    ('every-outcome-signed', 'ApprovalTest.eachOutcomeIsSaidInItsOwnWords',
-     [(MODEL, '{ Texts.outcome(it, choice != null, choice ?: 0, server) },', '{ Texts.outcome(Outcome.SIGNED, choice != null, choice ?: 0, server) },')]),
-    ('late-finger-sent', 'ApprovalTest.aFingerAfterTheTimeRanOutSendsNothing',
-     [(MODEL, 'clock.now() >= reading.until -> {', 'false -> {')]),
-    ('changed-request-signed', 'ApprovalTest.aRequestThatThePcChangedIsNotSigned',
-     [(MODEL, 'same.handle != reading.request.handle || same.invalid != reading.request.invalid ->', 'false ->')]),
-    ('gone-request-offered', 'ApprovalTest.aRequestThatIsGoneIsNoLongerOffered',
-     [(MODEL, 'same == null -> close(reading, Ending(Texts.NOT_WAITING_TITLE, Texts.NOT_WAITING))', 'same == null -> {}')]),
-    ('request-replaced', 'ApprovalTest.aNewRequestDoesNotReplaceTheOneBeingRead',
-     [(MODEL, 'reading != null -> if (now != null) follow(reading, now)', 'reading != null -> if (now != null) { open = null; home(); openRequest(now.requests.first().id) }')]),
-    ('invalid-approved', 'ApprovalTest.aRequestThatDidNotPassTheCheckCannotBeApprovedOnlyDenied',
-     [(MODEL, 'if (request.invalid != null || choice !in request.choices) return', 'if (false) return')]),
-    ('choice-not-checked', 'ApprovalTest.aChoiceThatIsNotOfferedDoesNothing',
-     [(MODEL, 'if (request.invalid != null || choice !in request.choices) return', 'if (request.invalid != null) return')]),
-    ('expiry-leaves-open', 'ApprovalTest.theCountdownRunsAndAtZeroNothingCanBeChosen',
-     [(MODEL, 'close(reading, Ending("Time ran out", "The time ran out. Nothing was signed."))', '')]),
-    ('dead-key-not-said', 'ApprovalTest.aKeyThatStoppedWorkingIsSaid',
-     [(MODEL, 'gone = !keys.usable()\n                    idle', 'gone = false\n                    idle')]),
-    ('left-while-sending', 'ApprovalTest.theRequestCannotBeLeftWhileItsAnswerIsOnItsWay',
-     [(MODEL, 'is Screen.Approval -> if (open?.busy != true) {', 'is Screen.Approval -> {')]),
-    ('list-taken-silently', 'ModelTest.aChangedListIsNotTakenByItself',
-     [(MODEL, 'snapshot = it\n                fetched = asked', 'snapshot = it\n                if (it.changes.isNotEmpty()) store.pairing = paired.copy(list = it.list)\n                fetched = asked')]),
-    ('list-without-finger', 'ModelTest.aChangedListIsShownAndTakenOnlyWithTheFinger',
-     [(MODEL, 'if (!yes) return@confirm show(shown.copy(message = "Not taken."))', '')]),
-    ('later-list-taken', 'ModelTest.aListThatChangedAgainWhileBeingReadIsNotTaken',
-     [(MODEL, 'if (snapshot?.list != list) return@confirm home()', '')]),
-    ('unseen-list-taken', 'ModelTest.aListThatChangedBeforeTheButtonWasPressedIsNotTaken',
-     [(MODEL, 'val list = shown.list', 'val list = snapshot?.list ?: return')]),
-    ('older-list-asked', 'ModelTest.aListThatChangedBeforeTheButtonWasPressedIsNotTaken',
-     [(MODEL, 'if (snapshot?.list != list) return home()', '')]),
-    ('list-tap-through', 'ModelTest.aTapOnAListThatHasJustAppearedDoesNotCount',
-     [(MODEL, 'guard.changed()\n        show(shown.copy(seen = true))', 'show(shown.copy(seen = true))')]),
-    ('until-too-late', 'ModelTest.theUnlockTimeCountsFromWhenThePcWasAsked',
-     [(MODEL, 'clock.timeOfDay(asked + seconds * 1000L)', 'clock.timeOfDay(clock.now() + seconds * 1000L)')]),
-    ('danger-stays', 'ModelTest.aDangerIsOverWhenThePcAnswersAsItShould',
-     [(MODEL, 'problem = null\n                danger = false\n                heard(it)', 'problem = null\n                heard(it)')]),
-    ('time-explained-without-one', 'LookTest.whatATimeIsForIsSaidOnlyWhereOneIsOffered',
-     [(LOOK, 'COVERS.takeIf { buttons(request, false).any { it.press == Press.OtherTimes } }', 'COVERS')]),
-    ('times-move-buttons', 'LookTest.otherTimesComeAboveAndMoveNoButton',
-     [(LOOK, 'if (others) more + there', 'if (others) there + more')]),
-    ('list-unread', 'ModelTest.aListIsNotTakenBeforeItsEndWasOnTheScreen',
-     [(MODEL, 'if (!shown.seen || !guard.counts()) return', 'if (!guard.counts()) return')]),
-    ('request-tap-through', 'ApprovalTest.aTapOnARequestThatHasJustOpenedDoesNotCount',
-     [(MODEL, 'open = reading\n        guard.changed()', 'open = reading')]),
-    ('second-answer', 'ApprovalTest.whileOneAnswerIsOnItsWayThereIsNoOther',
-     [(MODEL, 'open?.takeIf { !it.closed && !it.busy &&', 'open?.takeIf { !it.closed &&')]),
-    ('closed-answered', 'ApprovalTest.aRequestThatThePcChangedIsNotSigned',
-     [(MODEL, 'open?.takeIf { !it.closed && !it.busy &&', 'open?.takeIf { !it.busy &&')]),
-    ('time-out-answered', 'ApprovalTest.theCountdownRunsAndAtZeroNothingCanBeChosen',
-     [(MODEL, '&& clock.now() < it.until && guard.counts()', '&& guard.counts()'),
-      (MODEL, 'if (!reading.closed && !reading.busy && clock.now() >= reading.until) {', 'if (false) {')]),
-    ('late-id-kept', 'ModelTest.aRefusedOrLateOrAbandonedPairingLeavesNoKeys',
-     [(MODEL, 'if (clock.now() >= waiting.until) return failedPairing(', 'if (false) return failedPairing(')]),
-    ('removed-on-one-tap', 'ModelTest.removingNeedsASecondTapAndDeletesEverything',
-     [(MODEL, 'if (screen !is Screen.Remove || !guard.counts()) return', 'if (screen !is Screen.Remove) return')]),
-    ('keys-kept-on-removal', 'ModelTest.removingNeedsASecondTapAndDeletesEverything',
-     [(MODEL, 'keys.delete()\n        store.pairing = null', 'store.pairing = null')]),
-    ('abandoned-keys-kept', 'ModelTest.aRefusedOrLateOrAbandonedPairingLeavesNoKeys',
-     [(MODEL, 'private fun failedPairing(why: String) {\n        pairing = null\n        keys.delete()', 'private fun failedPairing(why: String) {\n        pairing = null')]),
-    ('late-answer-taken', 'ModelTest.anAnswerThatComesAfterCancellingIsDropped',
-     [(MODEL, 'main.run { if (asked == epoch) done(result) }', 'main.run { done(result) }')]),
+    # Shared Rust model: cross-epoch callback rejection (required by formal/APP_SPEC.md).
+    ('stale-epoch-finger', 'lib/model::tests::cross_epoch_finger_answer_and_confirm_callbacks_are_dropped',
+     [(RMODEL, '    fn finger_done(\n        &mut self,\n        cb_epoch: u64,\n        attempt: u64,\n        signature: Option<String>,\n        keys_usable: bool,\n        now_ms: u64,\n        effects: &mut Vec<Effect>,\n    ) {\n        if cb_epoch != self.epoch {\n            return;\n        }',
+       '    fn finger_done(\n        &mut self,\n        _cb_epoch: u64,\n        attempt: u64,\n        signature: Option<String>,\n        keys_usable: bool,\n        now_ms: u64,\n        effects: &mut Vec<Effect>,\n    ) {')]),
+    ('stale-epoch-answer', 'lib/model::tests::cross_epoch_finger_answer_and_confirm_callbacks_are_dropped',
+     [(RMODEL, '    fn answer_done(\n        &mut self,\n        cb_epoch: u64,\n        attempt: u64,\n        outcome: Option<Outcome>,\n        trouble: Option<Trouble>,\n        error: Option<String>,\n        now_ms: u64,\n        effects: &mut Vec<Effect>,\n    ) {\n        if cb_epoch != self.epoch {\n            return;\n        }',
+       '    fn answer_done(\n        &mut self,\n        _cb_epoch: u64,\n        attempt: u64,\n        outcome: Option<Outcome>,\n        trouble: Option<Trouble>,\n        error: Option<String>,\n        now_ms: u64,\n        effects: &mut Vec<Effect>,\n    ) {')]),
+    ('stale-epoch-confirm', 'lib/model::tests::cross_epoch_finger_answer_and_confirm_callbacks_are_dropped',
+     [(RMODEL, '    fn confirm_list_done(\n        &mut self,\n        cb_epoch: u64,\n        attempt: u64,\n        list: String,\n        yes: bool,\n        now_ms: u64,\n        effects: &mut Vec<Effect>,\n    ) {\n        if cb_epoch != self.epoch {\n            return;\n        }',
+       '    fn confirm_list_done(\n        &mut self,\n        _cb_epoch: u64,\n        attempt: u64,\n        list: String,\n        yes: bool,\n        now_ms: u64,\n        effects: &mut Vec<Effect>,\n    ) {')]),
+    ('late-answer-taken', 'lib/model::tests::cross_epoch_finger_answer_and_confirm_callbacks_are_dropped',
+     [(RMODEL, '    fn pair_done(\n        &mut self,\n        cb_epoch: u64,\n        invite: Invite,\n        approval: Option<String>,\n        code: Option<String>,\n        note: Option<String>,\n        trouble: Option<Trouble>,\n        error: Option<String>,\n        now_ms: u64,\n        effects: &mut Vec<Effect>,\n    ) {\n        if cb_epoch != self.epoch {\n            return;\n        }',
+       '    fn pair_done(\n        &mut self,\n        _cb_epoch: u64,\n        invite: Invite,\n        approval: Option<String>,\n        code: Option<String>,\n        note: Option<String>,\n        trouble: Option<Trouble>,\n        error: Option<String>,\n        now_ms: u64,\n        effects: &mut Vec<Effect>,\n    ) {')]),
 
-    # Kotlin: notifications.
+    # Shared Rust model: screens, tap guard, approval, list confirmation, notices, look, texts.
+    ('push-address-sent-once', 'ModelTest.aPairedAppGivesThePcItsPushAddressEachTimeItIsOpened',
+     [(RMODEL, '            effects.push(Effect::RegisterPush);\n            self.refresh(now_ms, effects);', '            self.refresh(now_ms, effects);')]),
+    ('tap-guard-off', 'ApprovalTest.tapsInTheFirstHalfSecondDoNotCount',
+     [(RGUARD, 'now_ms.saturating_sub(self.since) >= WAIT_MS', 'true')]),
+    ('tap-guard-not-reset', 'ApprovalTest.tapsDoNotCountWhenWhatIsUnderThemHasJustChanged',
+     [(RMODEL, 'Event::Shown => self.guard.changed(now_ms),', 'Event::Shown => {},')]),
+    ('outcome-assumed', 'ApprovalTest.nothingIsCalledSignedBeforeThePcSaysSo',
+     [(RMODEL, '                reading.busy = true;\n                reading.status = Some("Sending to the PC…".into());', '                reading.busy = true;\n                reading.status = Some("Signed.".into());')]),
+    ('every-outcome-signed', 'ApprovalTest.eachOutcomeIsSaidInItsOwnWords',
+     [(RMODEL, 'texts::outcome(out, approving, choice, &server)', 'texts::outcome(Outcome::Signed, approving, choice, &server)')]),
+    ('late-finger-sent', 'ApprovalTest.aFingerAfterTheTimeRanOutSendsNothing',
+     [(RMODEL, 'Some(_) if now_ms >= reading.until => {', 'Some(_) if false => {')]),
+    ('changed-request-signed', 'ApprovalTest.aRequestThatThePcChangedIsNotSigned',
+     [(RMODEL, 'Some(s) if s.handle != reading.request.handle || s.invalid != reading.request.invalid => {', 'Some(s) if false => {')]),
+    ('gone-request-offered', 'ApprovalTest.aRequestThatIsGoneIsNoLongerOffered',
+     [(RMODEL, '                None => {\n                    close_open(\n                        reading,\n                        Ending { title: texts::NOT_WAITING_TITLE.into(), text: texts::NOT_WAITING.into() },\n                        &mut self.guard,\n                        now_ms,\n                        effects,\n                    );\n                }', '                None => {}')]),
+    ('invalid-approved', 'ApprovalTest.aRequestThatDidNotPassTheCheckCannotBeApprovedOnlyDenied',
+     [(RMODEL, 'if req.invalid.is_some() || !req.choices.contains(&choice) || (choice != 0 && req.server.is_none()) {', 'if false {')]),
+    ('choice-not-checked', 'ApprovalTest.aChoiceThatIsNotOfferedDoesNothing',
+     [(RMODEL, 'if req.invalid.is_some() || !req.choices.contains(&choice) || (choice != 0 && req.server.is_none()) {', 'if req.invalid.is_some() {')]),
+    ('expiry-leaves-open', 'ApprovalTest.theCountdownRunsAndAtZeroNothingCanBeChosen',
+     [(RMODEL, 'if !reading.closed && !reading.busy && now_ms >= reading.until {', 'if false {')]),
+    ('dead-key-not-said', 'ApprovalTest.aKeyThatStoppedWorkingIsSaid',
+     [(RMODEL, '            None => {\n                self.gone = !keys_usable;', '            None => {\n                self.gone = false;')]),
+    ('left-while-sending', 'ApprovalTest.theRequestCannotBeLeftWhileItsAnswerIsOnItsWay',
+     [(RMODEL, '                if self.open.as_ref().is_some_and(|o| o.busy) {\n                    return;\n                }', '')]),
+    ('list-without-finger', 'ModelTest.aChangedListIsShownAndTakenOnlyWithTheFinger',
+     [(RMODEL, '        if !yes {\n            prompt.message = Some("Not taken.".into());', '        if false {\n            prompt.message = Some("Not taken.".into());')]),
+    ('later-list-taken', 'ModelTest.aListThatChangedAgainWhileBeingReadIsNotTaken',
+     [(RMODEL, '        if self.snapshot.as_ref().map(|s| s.list.as_str()) != Some(list.as_str()) {\n            self.guard.changed(now_ms);\n            self.render_home(now_ms);\n            return;\n        }\n        let updated = Pairing { list, ..paired };', '        let updated = Pairing { list, ..paired };')]),
+    ('list-tap-through', 'ModelTest.aTapOnAListThatHasJustAppearedDoesNotCount',
+     [(RMODEL, '        prompt.seen = true;\n        self.guard.changed(now_ms);', '        prompt.seen = true;')]),
+    ('until-too-late', 'ModelTest.theUnlockTimeCountsFromWhenThePcWasAsked',
+     [(KMODEL, 'val untilText = snap.unlockedSeconds?.let { clock.timeOfDay(askedMs + it * 1000L) }', 'val untilText = snap.unlockedSeconds?.let { clock.timeOfDay(clock.now() + it * 1000L) }')]),
+    ('danger-stays', 'ModelTest.aDangerIsOverWhenThePcAnswersAsItShould',
+     [(RMODEL, '        self.until_text = until_text;\n        self.problem = None;\n        self.danger = false;', '        self.until_text = until_text;\n        self.problem = None;')]),
+    ('time-explained-without-one', 'LookTest.whatATimeIsForIsSaidOnlyWhereOneIsOffered',
+     [(RLOOK, 'let has_other_times = buttons(request, false).iter().any(|b| b.press == Press::OtherTimes);', 'let has_other_times = true;')]),
+    ('times-move-buttons', 'LookTest.otherTimesComeAboveAndMoveNoButton',
+     [(RLOOK, '    if others {\n        out.extend(more);\n        out.extend(there);', '    if others {\n        out.extend(there);\n        out.extend(more);')]),
+    ('list-unread', 'ModelTest.aListIsNotTakenBeforeItsEndWasOnTheScreen',
+     [(RMODEL, 'if !prompt.seen || prompt.confirm_pending || !self.guard.counts(now_ms) {', 'if prompt.confirm_pending || !self.guard.counts(now_ms) {')]),
+    ('request-tap-through', 'ApprovalTest.aTapOnARequestThatHasJustOpenedDoesNotCount',
+     [(RMODEL, '        self.guard.changed(now_ms);\n        self.render_approval(now_ms);', '        self.render_approval(now_ms);')]),
+    ('second-answer', 'ApprovalTest.whileOneAnswerIsOnItsWayThereIsNoOther',
+     [(RMODEL, '.is_some_and(|o| !o.closed && !o.busy && now_ms < o.until && self.guard.counts(now_ms))', '.is_some_and(|o| !o.closed && now_ms < o.until && self.guard.counts(now_ms))')]),
+    ('closed-answered', 'ApprovalTest.aRequestThatThePcChangedIsNotSigned',
+     [(RMODEL, '.is_some_and(|o| !o.closed && !o.busy && now_ms < o.until && self.guard.counts(now_ms))', '.is_some_and(|o| !o.busy && now_ms < o.until && self.guard.counts(now_ms))')]),
+    ('late-id-kept', 'ModelTest.aRefusedOrLateOrAbandonedPairingLeavesNoKeys',
+     [(RMODEL, 'if now_ms >= waiting.until {', 'if false {')]),
+    ('removed-on-one-tap', 'ModelTest.removingNeedsASecondTapAndDeletesEverything',
+     [(RMODEL, 'if !matches!(self.screen, Screen::Remove { .. }) || !self.guard.counts(now_ms) {', 'if !matches!(self.screen, Screen::Remove { .. }) {')]),
+    ('keys-kept-on-removal', 'ModelTest.removingNeedsASecondTapAndDeletesEverything',
+     [(RMODEL, '        effects.push(Effect::DeleteKeys);\n        effects.push(Effect::SavePairing { pairing: None });', '        effects.push(Effect::SavePairing { pairing: None });')]),
+    ('abandoned-keys-kept', 'ModelTest.aRefusedOrLateOrAbandonedPairingLeavesNoKeys',
+     [(RMODEL, '    fn failed_pairing(&mut self, why: String, effects: &mut Vec<Effect>) {\n        self.pairing0 = None;\n        effects.push(Effect::DeleteKeys);', '    fn failed_pairing(&mut self, why: String, _effects: &mut Vec<Effect>) {\n        self.pairing0 = None;')]),
+
+    # Notifications (Rust + Kotlin OnPush).
     ('lock-screen-detailed', 'NoticeTest.aWaitingRequestIsNamedOnlyWhenUnlocked',
-     [(NOTICE, 'notice.detail.takeUnless { locked }, Notice.WAITING,', 'notice.detail, notice.detail ?: "",')]),
+     [(RNOTICE, '                title: if locked { WAITING.into() } else { title.clone() },\n                detail: if locked { None } else { Some(detail.clone()) },', '                title: if locked { WAITING.into() } else { title.clone() },\n                detail: Some(detail.clone()),')]),
     ('push-believed', 'NoticeTest.aPushWithNothingWaitingShowsNothing',
      [(ONPUSH, 'return Notice.of(snapshot)', 'return Notice.of(snapshot).let { if (it == Notice.None) Notice.Unknown else it }')]),
     ('old-refusal-told', 'NoticeTest.aFreshRefusalIsToldAndAnOldOneIsNot',
-     [(NOTICE, 'const val FRESH_S = 180', 'const val FRESH_S = 1_000_000')]),
+     [(RNOTICE, 'pub const FRESH_S: u32 = 180;', 'pub const FRESH_S: u32 = 1_000_000;')]),
     ('invalid-named', 'NoticeTest.aRequestThatFailedTheCheckIsNotNamed',
-     [(NOTICE, 'if (request.invalid != null) "A request that did not pass the check"\n            else ', ''),
-      (NOTICE, 'if (one.invalid != null) return Waiting(WAITING, line(one), last)', '')]),
+     [(RNOTICE, '            if one.invalid.is_some() {\n                return Self::Waiting { title: WAITING.into(), detail: line(one), seconds_left: last };\n            }', '')]),
 
     # Which buttons a request has, and which is coloured.
     ('unknown-colours-allow', 'LookTest.anUnknownServerColoursDenyAndOffersNoTime',
-     [(LOOK, 'return listOf(deny(Tone.MAIN), allow(0, Tone.PLAIN))', 'return listOf(allow(0, Tone.MAIN), deny(Tone.PLAIN))')]),
+     [(RLOOK, 'return vec![deny(Tone::Main), allow(0, Tone::Plain)];', 'return vec![allow(0, Tone::Main), deny(Tone::Plain)];')]),
     ('unknown-offered-a-time', 'LookTest.anUnknownServerColoursDenyAndOffersNoTime',
-     [(LOOK, 'if (request.server == null) return listOf(deny(Tone.MAIN), allow(0, Tone.PLAIN))', '')]),
+     [(RLOOK, '    if request.server.is_none() {\n        return vec![deny(Tone::Main), allow(0, Tone::Plain)];\n    }', '')]),
     ('time-not-coloured', 'LookTest.theKeysTimeIsTheColouredButtonWithOnceBesideIt',
-     [(LOOK, 'listOf(allow(window, Tone.MAIN), allow(0, Tone.SECOND))', 'listOf(allow(window, Tone.SECOND), allow(0, Tone.MAIN))')]),
+     [(RLOOK, 'let there = vec![allow(window, Tone::Main), allow(0, Tone::Second)];', 'let there = vec![allow(window, Tone::Second), allow(0, Tone::Main)];')]),
     ('time-not-among-choices', 'LookTest.withoutATimeOnceIsTheColouredButton',
-     [(LOOK, 'request.window?.takeIf { it in request.choices }', 'request.window')]),
+     [(RLOOK, 'let Some(window) = request.window.filter(|w| request.choices.contains(w)) else {', 'let Some(window) = request.window else {')]),
     ('other-times-not-shown', 'LookTest.otherTimesComeAboveAndMoveNoButton',
-     [(LOOK, 'if (others) request.choices', 'if (false) request.choices')]),
+     [(RLOOK, '    let more: Vec<Act> = if others {', '    let more: Vec<Act> = if false {')]),
     ('invalid-offered-buttons', 'LookTest.aRequestThatDidNotPassTheCheckHasOnlyDeny',
-     [(LOOK, 'if (request.invalid != null) return listOf(deny(Tone.MAIN))', '')]),
+     [(RLOOK, '    if request.invalid.is_some() {\n        return vec![deny(Tone::Main)];\n    }', '')]),
     ('buttons-while-busy', 'LookTest.whileAnAnswerIsMadeThereAreNoButtonsAndAfterItOnlyDone',
-     [(MODEL, 'reading.busy -> emptyList()', 'reading.busy -> Look.buttons(request, reading.others)')]),
+     [(RMODEL, '        } else if reading.busy {\n            Vec::new()', '        } else if reading.busy {\n            look::buttons(request, reading.others)')]),
     ('buttons-after-the-end', 'LookTest.whileAnAnswerIsMadeThereAreNoButtonsAndAfterItOnlyDone',
-     [(MODEL, 'reading.closed -> Look.done', 'reading.closed -> Look.buttons(request, reading.others)')]),
+     [(RMODEL, '        let buttons = if reading.closed {\n            look::done()', '        let buttons = if reading.closed {\n            look::buttons(request, reading.others)')]),
 
     # What the screens say.
     ('other-keys-server-unknown', 'LookTest.aServerOfAnotherKeyIsNotTheServerForThisKey',
-     [(LOOK, 'elsewhere -> Warning(', 'false -> Warning(')]),
+     [(RLOOK, '    if elsewhere {\n        return Some(Warning {', '    if false {\n        return Some(Warning {')]),
     ('any-line-is-a-server', 'LookTest.aKeysFingerprintOrAShorterOneIsNotAServerOnTheList',
-     [(MODEL, 'lines.any { "→ server " in it && ', 'lines.any { ')]),
+     [(RMODEL, 'self.known_lines.iter().any(|l| l.contains("→ server ") && l.ends_with(&suffix))', 'self.known_lines.iter().any(|l| l.ends_with(&suffix))')]),
     ('part-of-a-fingerprint', 'LookTest.aKeysFingerprintOrAShorterOneIsNotAServerOnTheList',
-     [(MODEL, 'it.endsWith("(${request.fingerprint})")', 'it.contains("(${request.fingerprint}")')]),
+     [(RMODEL, 'l.ends_with(&suffix)', 'l.contains(&suffix[..suffix.len()-1])')]),
     ('unproven-said-unlisted', 'LookTest.aServerThatDidNotProveItselfIsSaidSo',
-     [(LOOK, 'request.fingerprint == null -> Warning', 'false -> Warning')]),
+     [(RLOOK, '    if request.fingerprint.is_none() {', '    if false {')]),
     ('reordering-kept', 'LookTest.reportedTextIsOneLineAndCannotReorderOrPushAway',
-     [(TEXTS, 'type == Character.CONTROL || type == Character.FORMAT ||', 'type == Character.CONTROL ||')]),
+     [(RTEXTS, '                | GeneralCategory::Format\n', '')]),
     ('line-breaks-kept', 'LookTest.reportedTextIsOneLineAndCannotReorderOrPushAway',
-     [(TEXTS, """c == 0x2029 -> broken = true""", """c == 0x2029 -> out.appendCodePoint(c)""")]),
+     [(RTEXTS, "if matches!(c, '\\n' | '\\r' | '\\u{85}' | '\\u{2028}' | '\\u{2029}') {", "if matches!(c, '\\n' | '\\r' | '\\u{85}') {")]),
     ('marks-piled', 'LookTest.marksStackedOnALetterAreCut',
-     [(TEXTS, 'const val MARKS = 2', 'const val MARKS = 99')]),
+     [(RTEXTS, 'const MARKS: usize = 2;', 'const MARKS: usize = 99;')]),
     ('long-name-kept', 'LookTest.aLongSessionNameIsCutAndKeepsItsKey',
-     [(TEXTS, 'if (length <= head + tail + 8) return text', 'if (length >= 0) return text')]),
-    ('raw-prompt-title', 'LookTest.reportedTextIsOneLineAndCannotReorderOrPushAway',
-     [(MODEL, 'val server = request.server?.let(Texts::oneLine) ?: "unknown server"', 'val server = request.server ?: "unknown server"')]),
-    ('raw-notification', 'NoticeTest.aNotificationCannotBeGivenMoreLinesByAName',
-     [(NOTICE, 'val key = Texts.oneLine(one.key)', 'val key = one.key')]),
+     [(RTEXTS, 'if count <= head + tail + 8 {', 'if count <= usize::MAX {')]),
     ('title-on-a-locked-phone', 'NoticeTest.aWaitingRequestIsNamedOnlyWhenUnlocked',
-     [(NOTICE, 'if (locked) Notice.WAITING else notice.title', 'notice.title')]),
+     [(RNOTICE, 'title: if locked { WAITING.into() } else { title.clone() },', 'title: title.clone(),')]),
     ('unproven-named-in-notice', 'NoticeTest.aServerThatIsNotKnownForTheKeyIsNotNamedAsOne',
-     [(NOTICE, 'val server = one.server\n                    ?: return', 'val server = one.server ?: "an unknown server"\n                if (false) return')]),
+     [(RNOTICE, '            let Some(server) = &one.server else {', '            let server = one.server.as_deref().unwrap_or("an unknown server"); if false {')]),
     ('allowed-time-wrong', 'ApprovalTest.theChosenTimeIsWhatIsSignedAndSent',
-     [(TEXTS, 'if (choice == 0) "Allowed once." else', 'if (choice >= 0) "Allowed once." else')]),
+     [(RTEXTS, 'if choice == 0 { "Allowed once.".into() }', 'if choice < u32::MAX { "Allowed once.".into() }')]),
     ('lost-called-signed', 'LookTest.aLostAnswerIsNotKnown',
-     [(TEXTS, 'fun lost(trouble: Trouble): Ending = Ending(\n        NOT_KNOWN_TITLE,', 'fun lost(trouble: Trouble): Ending = Ending(\n        "Signed",')]),
+     [(RTEXTS, '    Ending {\n        title: NOT_KNOWN_TITLE.into(),', '    Ending {\n        title: "Signed".into(),')]),
     ('unlock-over-still-open', 'LookTest.anUnlockThatIsOverAndKeysThatAreNotInItAreSaid',
-     [(MODEL, 'clock.now() >= fetched + now.unlockedSeconds * 1000L -> Texts.UNLOCK_OVER', 'false -> Texts.UNLOCK_OVER')]),
+     [(RMODEL, 'Some(secs) if now_ms >= self.fetched.saturating_add(u64::from(secs) * 1000) => {', 'Some(_) if false => {')]),
     ('unknown-said-as-nothing', 'LookTest.aProblemLeavesWhatWaitsUnknownAndOnlyADangerIsRed',
-     [(MODEL, 'else -> "Can’t check for requests"', 'else -> Texts.waiting(0)')]),
+     [(RMODEL, '            "Can’t check for requests".into()', '            texts::waiting(0)')]),
     ('every-problem-red', 'LookTest.aProblemLeavesWhatWaitsUnknownAndOnlyADangerIsRed',
-     [(MODEL, 'danger = gone || danger,', 'danger = true,')]),
+     [(RMODEL, 'danger: self.gone || self.danger,', 'danger: true,')]),
     ('border-too-faint', 'ContrastTest.everyPairOfColoursCanBeRead',
      [(COLOURS, '#7B8189', '#DADDE1')]),
 
@@ -240,36 +238,32 @@ BUGS = [
     ('asked-again-is-the-old', 'check/a_request_that_is_asked_again_under_a_new_name_is_shown_and_signed_anew',
      [(CHECK, 'fields(self) == fields(other)', '(self.nonce == other.nonce && self.data == other.data || fields(self) == fields(other))')]),
     ('unlock-not-on-home', 'ModelTest.aRequestThatWaitsForTheUnlockIsSaidWhileItLasts',
-     [(MODEL, 'unlock = waiting.isEmpty() &&', 'unlock = false &&')]),
+     [(RMODEL, '        let unlock = waiting.is_empty()\n            && self', '        let unlock = false && waiting.is_empty()\n            && self')]),
     ('unlock-stays-on-home', 'ModelTest.aRequestThatWaitsForTheUnlockIsSaidWhileItLasts',
-     [(MODEL, 'clock.now() < fetched + it * 1000L', 'it > 0')]),
+     [(RMODEL, '.is_some_and(|secs| now_ms < self.fetched.saturating_add(u64::from(secs) * 1000))', '.is_some_and(|secs| secs > 0)')]),
     ('unlock-beside-the-request', 'ModelTest.aRequestThatIsHereNeedsNoUnlock',
-     [(MODEL, 'unlock = waiting.isEmpty() &&', 'unlock =')]),
+     [(RMODEL, '        let unlock = waiting.is_empty()\n            && self', '        let unlock = self')]),
     ('unlock-not-noticed', 'NoticeTest.aWaitForTheUnlockSaysOnlyThatAlsoOnALockedPhone',
-     [(NOTICE, 'snapshot.unlockAsked?.takeIf { it > 0 }?.let { return Unlock(it) }', '')]),
+     [(RNOTICE, '        if let Some(secs) = snapshot.unlock_asked.filter(|&s| s > 0) {\n            return Self::Unlock { seconds_left: secs };\n        }', '')]),
     ('unlock-notice-detailed', 'NoticeTest.aWaitForTheUnlockSaysOnlyThatAlsoOnALockedPhone',
-     [(NOTICE, 'NoticeText(Texts.UNLOCK_TITLE, null, Texts.UNLOCK_TITLE,', 'NoticeText(Texts.UNLOCK_TITLE, "a request", Texts.UNLOCK_TITLE,')]),
+     [(RNOTICE, '            Self::Unlock { seconds_left } => Some(NoticeText {\n                title: texts::UNLOCK_TITLE.into(),\n                detail: None,', '            Self::Unlock { seconds_left } => Some(NoticeText {\n                title: texts::UNLOCK_TITLE.into(),\n                detail: Some("a request".into()),')]),
     ('quiet-push-brings-back', 'NoticeTest.aQuietPushOnlyChangesANotificationThatIsUp',
-     [(NOTICE, '!quiet || (up && this != Unknown)', '!quiet || this != Unknown')]),
+     [(RNOTICE, '!quiet || (up && *self != Self::Unknown)', '!quiet || *self != Self::Unknown')]),
     ('quiet-failure-shown', 'NoticeTest.aQuietPushOnlyChangesANotificationThatIsUp',
-     [(NOTICE, '!quiet || (up && this != Unknown)', '!quiet || up')]),
+     [(RNOTICE, '!quiet || (up && *self != Self::Unknown)', '!quiet || up')]),
     ('unlock-notice-left', 'NoticeTest.aNotificationThatIsNoLongerTrueIsOutdated',
-     [(NOTICE, 'this == None || (title == Texts.UNLOCK_TITLE && this !is Unlock)', 'this == None')]),
+     [(RNOTICE, '*self == Self::None || (title == Some(texts::UNLOCK_TITLE) && !matches!(self, Self::Unlock { .. }))', '*self == Self::None')]),
     ('withdrawn-called-denied', 'ApprovalTest.denyNeedsNoFingerAndSaysDenied',
-     [(TEXTS, 'else Ending("Denial sent", "Your denial was sent. The PC signed nothing for this request.")',
-      'else Ending("Denied", "Denied. Nothing was signed.")')]),
+     [(RTEXTS, 'title: "Denial sent".into(),\n                    text: "Your denial was sent. The PC signed nothing for this request.".into(),',
+       'title: "Denied".into(),\n                    text: "Denied. Nothing was signed.".into(),')]),
     ('wrong-refusal-reason', 'ModelTest.aKeyThatTheUnlockedVaultLacksIsSaid',
-     [(TEXTS, 'val why = if (refused.locked)', 'val why = if (true)')]),
+     [(RTEXTS, 'let why = if r.locked {', 'let why = if true {')]),
     ('prompt-outlives-request', 'ApprovalTest.aRequestThatEndsWhileTheFingerIsAskedForTakesThePromptAway',
-     [(MODEL, 'it.abandon()', '')]),
+     [(RMODEL, 'effects.push(Effect::AbandonFinger);', '')]),
     ('ended-request-signing', 'ApprovalTest.aRequestThatEndsWhileTheFingerIsAskedForTakesThePromptAway',
-     [(MODEL, '(!reading.busy || reading.finger != null)', '!reading.busy')]),
+     [(RMODEL, 'if !reading.closed && (!reading.busy || reading.finger_active) {', 'if !reading.closed && !reading.busy {')]),
     ('abandoned-finger-sends', 'ApprovalTest.aRequestThatEndsWhileTheFingerIsAskedForTakesThePromptAway',
-     [(MODEL, '|| reading.closed) return@sign', ') return@sign')]),
-    ('tap-stays-on-ended', 'ApprovalTest.aRequestAskedAgainAfterAnUnlockIsApprovedAsANewOne',
-     [(MODEL, 'if (wanted && now != null && open?.closed == true) home()', '')]),
-    ('ended-request-replaced', 'ApprovalTest.aClosedRequestStaysUntilANotificationIsTapped',
-     [(MODEL, 'if (wanted && now != null && open?.closed == true) home()', 'if (now != null && open?.closed == true) { home(); now.requests.firstOrNull()?.let { openRequest(it.id) } }')]),
+     [(RMODEL, '        if reading.closed || !reading.finger_active || reading.attempt != attempt {\n            return;\n        }\n        reading.finger_active = false;\n        match signature {', '        if reading.attempt != attempt {\n            return;\n        }\n        reading.finger_active = false;\n        match signature {')]),
 
     # Kotlin: the connection, the key's level and the decoder.
     ('pin-ignored', 'LinkTest.anotherCertificateIsNotTalkedTo',
@@ -297,18 +291,33 @@ BUGS = [
 ]
 
 only = os.environ.get('ONLY', '').split()
+mutate_target = root + '/.work/target-mutate'
+orig_host_so = work + '/android/build/rust/host/libkeygate_app.so.orig'
+shutil.copy2(work + '/android/build/rust/host/libkeygate_app.so', orig_host_so)
 
 def rust(test):
-    target, name = test.split('/')
-    run = subprocess.run(['nice', 'cargo', 'test', '--locked', '-q', '-p', 'keygate-app', '--test', target],
-                         cwd=work, capture_output=True, text=True,
-                         env={**os.environ, 'CARGO_TARGET_DIR': root + '/.work/target-mutate'})
+    target, name = test.split('/', 1)
+    cmd = ['nice', 'cargo', 'test', '--locked', '-q', '-p', 'keygate-app']
+    cmd += ['--lib'] if target == 'lib' else ['--test', target]
+    run = subprocess.run(cmd, cwd=work, capture_output=True, text=True,
+                         env={**os.environ, 'CARGO_TARGET_DIR': mutate_target})
     out = run.stdout + run.stderr
     if 'error[' in out or 'could not compile' in out:
         return 'does not compile', out
     return ('caught' if f'    {name}\n' in out else 'MISSED'), out
 
-def kotlin(test):
+def kotlin(test, touches_rust):
+    if touches_rust:
+        build = subprocess.run(
+            ['nice', 'cargo', 'build', '--locked', '-q', '--profile', 'app', '-p', 'keygate-app'],
+            cwd=work, capture_output=True, text=True,
+            env={**os.environ, 'CARGO_TARGET_DIR': mutate_target,
+                 'CARGO_PROFILE_APP_LTO': 'false', 'CARGO_PROFILE_APP_CODEGEN_UNITS': '16'})
+        if build.returncode != 0:
+            return 'does not compile', build.stdout + build.stderr
+        shutil.copy2(mutate_target + '/app/libkeygate_app.so', work + '/android/build/rust/host/libkeygate_app.so')
+    else:
+        shutil.copy2(orig_host_so, work + '/android/build/rust/host/libkeygate_app.so')
     cls, name = test.split('.')
     results = work + '/android/app/build/test-results/testDebugUnitTest'
     shutil.rmtree(results, ignore_errors=True)
@@ -328,6 +337,7 @@ for name, test, edits in BUGS:
         continue
     ran += 1
     before = {}
+    touches_rust = any(path.endswith('.rs') for path, _, _ in edits)
     for path, find, replace in edits:
         full = os.path.join(work, path)
         text = open(full).read()
@@ -339,9 +349,9 @@ for name, test, edits in BUGS:
         open(full, 'w').write(text.replace(find, replace))
     else:
         try:
-            verdict, out = (rust if '/' in test else kotlin)(test)
+            verdict, out = (rust(test) if '/' in test else kotlin(test, touches_rust))
         except subprocess.TimeoutExpired:
-            verdict, out = 'hung', 'no answer within ten minutes' 
+            verdict, out = 'hung', 'no answer within ten minutes'
         print(f'{name}: {verdict} ({test})', flush=True)
         if verdict != 'caught':
             print(out[-1500:], flush=True)

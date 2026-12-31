@@ -4,7 +4,13 @@ import org.json.JSONArray
 import org.json.JSONObject
 import java.util.Base64
 
-data class Endpoint(val host: String, val port: Int)
+data class Endpoint(val host: String, val port: Int) {
+    fun toJson(): JSONObject = JSONObject().put("host", host).put("port", port)
+
+    companion object {
+        fun fromJson(json: JSONObject): Endpoint = Endpoint(json.getString("host"), json.getInt("port"))
+    }
+}
 
 /** What the app keeps of its pairing. `list`: keygate's keys and servers as the user confirmed them, empty before. */
 data class Pairing(
@@ -15,7 +21,28 @@ data class Pairing(
     val approval: ByteArray,
     val list: String = "",
     val endpoints: List<Endpoint> = listOf(Endpoint(address, port)),
-)
+) {
+    fun toJson(): JSONObject = JSONObject()
+        .put("id", b64(id))
+        .put("address", address)
+        .put("port", port)
+        .put("fingerprint", b64(fingerprint))
+        .put("approval", b64(approval))
+        .put("list", list)
+        .put("endpoints", JSONArray(endpoints.map { it.toJson() }))
+
+    companion object {
+        fun fromJson(json: JSONObject): Pairing = Pairing(
+            unb64(json.getString("id")),
+            json.getString("address"),
+            json.getInt("port"),
+            unb64(json.getString("fingerprint")),
+            unb64(json.getString("approval")),
+            json.optString("list", ""),
+            json.optJSONArray("endpoints")?.objects()?.map(Endpoint::fromJson) ?: emptyList(),
+        )
+    }
+}
 
 /** What the QR code says. */
 data class Invite(
@@ -24,7 +51,24 @@ data class Invite(
     val port: Int,
     val fingerprint: ByteArray,
     val endpoints: List<Endpoint> = listOf(Endpoint(address, port)),
-)
+) {
+    fun toJson(): JSONObject = JSONObject()
+        .put("qr", qr)
+        .put("address", address)
+        .put("port", port)
+        .put("fingerprint", b64(fingerprint))
+        .put("endpoints", JSONArray(endpoints.map { it.toJson() }))
+
+    companion object {
+        fun fromJson(json: JSONObject): Invite = Invite(
+            json.getString("qr"),
+            json.getString("address"),
+            json.getInt("port"),
+            unb64(json.getString("fingerprint")),
+            json.optJSONArray("endpoints")?.objects()?.map(Endpoint::fromJson) ?: emptyList(),
+        )
+    }
+}
 
 /** A waiting request as Rust judged it. `invalid`: why it may not be approved; the fields after it are then empty. */
 data class Request(
@@ -42,10 +86,48 @@ data class Request(
     /** A time allowed covers every session on the PC, not only the one that asked. */
     val shared: Boolean = false,
 ) {
-    val name: String get() = Base64.getEncoder().encodeToString(id)
+    val name: String get() = b64(id)
+
+    fun toJson(): JSONObject = JSONObject()
+        .put("id", b64(id))
+        .put("secondsLeft", secondsLeft)
+        .put("invalid", invalid ?: JSONObject.NULL)
+        .put("handle", handle)
+        .put("server", server ?: JSONObject.NULL)
+        .put("fingerprint", fingerprint ?: JSONObject.NULL)
+        .put("key", key)
+        .put("session", session ?: JSONObject.NULL)
+        .put("command", command)
+        .put("choices", JSONArray(choices))
+        .put("window", window ?: JSONObject.NULL)
+        .put("shared", shared)
+
+    companion object {
+        fun fromModelJson(json: JSONObject): Request = Request(
+            id = unb64(json.getString("id")),
+            secondsLeft = json.getInt("secondsLeft"),
+            invalid = json.stringOrNull("invalid"),
+            handle = json.optLong("handle", 0),
+            server = json.stringOrNull("server"),
+            fingerprint = json.stringOrNull("fingerprint"),
+            key = json.optString("key", ""),
+            session = json.stringOrNull("session"),
+            command = json.optString("command", ""),
+            choices = json.optJSONArray("choices")?.let { a -> List(a.length()) { a.getInt(it) } } ?: emptyList(),
+            window = json.intOrNull("window"),
+            shared = json.optBoolean("shared", false),
+        )
+    }
 }
 
-data class Refusal(val key: String, val locked: Boolean, val secondsAgo: Int)
+data class Refusal(val key: String, val locked: Boolean, val secondsAgo: Int) {
+    fun toJson(): JSONObject = JSONObject().put("key", key).put("locked", locked).put("secondsAgo", secondsAgo)
+
+    companion object {
+        fun fromModelJson(json: JSONObject): Refusal =
+            Refusal(json.getString("key"), json.getBoolean("locked"), json.getInt("secondsAgo"))
+    }
+}
 
 /** One answer to `list`. */
 data class Snapshot(
@@ -60,6 +142,16 @@ data class Snapshot(
     /** Refreshed endpoints advertised by the bridge on this authenticated fetch. */
     val endpoints: List<Endpoint> = emptyList(),
 ) {
+    fun toJson(): JSONObject = JSONObject()
+        .put("unlockedSeconds", unlockedSeconds ?: JSONObject.NULL)
+        .put("missing", missing)
+        .put("requests", JSONArray(requests.map { it.toJson() }))
+        .put("refused", refused?.toJson() ?: JSONObject.NULL)
+        .put("list", list)
+        .put("changes", JSONArray(changes))
+        .put("unlockAsked", unlockAsked ?: JSONObject.NULL)
+        .put("endpoints", JSONArray(endpoints.map { it.toJson() }))
+
     companion object {
         fun parse(text: String): Snapshot {
             val json = JSONObject(text)
@@ -81,8 +173,19 @@ data class Snapshot(
             )
         }
 
+        fun fromModelJson(json: JSONObject): Snapshot = Snapshot(
+            json.intOrNull("unlockedSeconds"),
+            json.optInt("missing", 0),
+            json.optJSONArray("requests")?.objects()?.map(Request::fromModelJson) ?: emptyList(),
+            json.optJSONObject("refused")?.let(Refusal::fromModelJson),
+            json.optString("list", ""),
+            json.optJSONArray("changes")?.strings() ?: emptyList(),
+            json.intOrNull("unlockAsked"),
+            json.optJSONArray("endpoints")?.objects()?.map(Endpoint::fromJson) ?: emptyList(),
+        )
+
         private fun request(json: JSONObject): Request {
-            val id = Base64.getDecoder().decode(json.getString("id"))
+            val id = unb64(json.getString("id"))
             val left = json.getInt("seconds_left")
             json.stringOrNull("invalid")?.let { return Request(id, left, invalid = it) }
             val choices = json.getJSONArray("choices")
@@ -101,6 +204,10 @@ data class Snapshot(
         }
     }
 }
+
+fun b64(bytes: ByteArray): String = Base64.getEncoder().encodeToString(bytes)
+
+fun unb64(text: String): ByteArray = Base64.getDecoder().decode(text)
 
 fun JSONObject.stringOrNull(name: String): String? = if (isNull(name)) null else getString(name)
 

@@ -3,14 +3,21 @@
 //! caught by `with_env` and becomes a `RuntimeException`, so none unwinds into Java. The app is built with
 //! `panic = "unwind"` for this (profile `app`).
 
+use std::collections::BTreeMap;
+use std::sync::Mutex;
+
 use jni::errors::{Error, ThrowRuntimeExAndDefault};
 use jni::objects::{JByteArray, JClass, JString};
 use jni::strings::JNIString;
-use jni::sys::{jint, jlong};
+use jni::sys::{jboolean, jint, jlong};
 use jni::{Env, EnvUnowned, jni_str};
+use serde::Deserialize;
 
 use crate::check::{self, Clock, Phone};
-use crate::{Refusal, json, list, net, pairing};
+use crate::data::{Endpoint, Pairing, Snapshot};
+use crate::model::{self, AppModel, Event, Step};
+use crate::notices::Notice;
+use crate::{Refusal, json, list, net, pairing, texts};
 
 type Jni<T> = Result<T, Error>;
 
@@ -138,4 +145,133 @@ export!(Java_org_universalsoftware_keygate_Core_approve(env, handle: jlong, choi
 export!(Java_org_universalsoftware_keygate_Core_describe(env, known: JString<'a>) -> JString<'a> {
     let known = string(env, &known)?;
     text(env, list::parse(&known).map(|keys| serde_json::json!(list::describe(&keys)).to_string()))
+});
+
+#[derive(Default)]
+struct Models {
+    last: i64,
+    all: BTreeMap<i64, AppModel>,
+}
+
+static MODELS: Mutex<Models> = Mutex::new(Models { last: 0, all: BTreeMap::new() });
+
+#[derive(Deserialize)]
+struct ModelInit {
+    pairing: Option<Pairing>,
+    #[serde(rename = "keysUsable")]
+    keys_usable: bool,
+    notifications: String,
+}
+
+export!(Java_org_universalsoftware_keygate_Core_modelNew(env, init_json: JString<'a>, now_ms: jlong) -> jlong {
+    let raw = string(env, &init_json)?;
+    let Ok(init) = serde_json::from_str::<ModelInit>(&raw) else {
+        return refuse(env, "Bad model init JSON.");
+    };
+    let model = AppModel::new(init.pairing, init.keys_usable, init.notifications, u64::try_from(now_ms).unwrap_or(0));
+    let mut guard = MODELS.lock().unwrap_or_else(|e| e.into_inner());
+    guard.last += 1;
+    let handle = guard.last;
+    guard.all.insert(handle, model);
+    Ok(handle)
+});
+
+export!(Java_org_universalsoftware_keygate_Core_modelScreen(env, handle: jlong) -> JString<'a> {
+    let guard = MODELS.lock().unwrap_or_else(|e| e.into_inner());
+    let Some(model) = guard.all.get(&handle) else {
+        return refuse(env, "Unknown model handle.");
+    };
+    let step = Step { screen: model.screen().clone(), can_go_back: model.can_go_back(), effects: Vec::new() };
+    env.new_string(serde_json::to_string(&step).unwrap_or_default())
+});
+
+export!(Java_org_universalsoftware_keygate_Core_modelDispatch(
+    env, handle: jlong, event_json: JString<'a>, now_ms: jlong) -> JString<'a> {
+    let raw = string(env, &event_json)?;
+    let Ok(event) = serde_json::from_str::<Event>(&raw) else {
+        return refuse(env, "Bad model event JSON.");
+    };
+    let mut guard = MODELS.lock().unwrap_or_else(|e| e.into_inner());
+    let Some(model) = guard.all.get_mut(&handle) else {
+        return refuse(env, "Unknown model handle.");
+    };
+    let step = model.dispatch(event, u64::try_from(now_ms).unwrap_or(0));
+    env.new_string(serde_json::to_string(&step).unwrap_or_default())
+});
+
+export!(Java_org_universalsoftware_keygate_Core_modelDrop(env, handle: jlong) -> jint {
+    let mut guard = MODELS.lock().unwrap_or_else(|e| e.into_inner());
+    guard.all.remove(&handle);
+    let _ = env;
+    Ok(0)
+});
+
+export!(Java_org_universalsoftware_keygate_Core_noticeOf(env, snapshot_json: JString<'a>) -> JString<'a> {
+    let raw = string(env, &snapshot_json)?;
+    let notice = if raw.is_empty() {
+        Notice::of(None)
+    } else {
+        let Ok(snap) = serde_json::from_str::<Snapshot>(&raw) else {
+            return refuse(env, "Bad snapshot JSON.");
+        };
+        Notice::of(Some(&snap))
+    };
+    env.new_string(serde_json::to_string(&notice).unwrap_or_default())
+});
+
+export!(Java_org_universalsoftware_keygate_Core_noticeText(
+    env, notice_json: JString<'a>, locked: jboolean) -> JString<'a> {
+    let raw = string(env, &notice_json)?;
+    let Ok(notice) = serde_json::from_str::<Notice>(&raw) else {
+        return refuse(env, "Bad notice JSON.");
+    };
+    let out = notice.text(locked).map(|t| serde_json::to_string(&t).unwrap_or_default()).unwrap_or_default();
+    env.new_string(out)
+});
+
+export!(Java_org_universalsoftware_keygate_Core_noticeShownAfter(
+    env, notice_json: JString<'a>, quiet: jboolean, up: jboolean) -> jboolean {
+    let raw = string(env, &notice_json)?;
+    let Ok(notice) = serde_json::from_str::<Notice>(&raw) else {
+        return refuse(env, "Bad notice JSON.");
+    };
+    Ok(notice.shown_after(quiet, up))
+});
+
+export!(Java_org_universalsoftware_keygate_Core_noticeOutdates(
+    env, notice_json: JString<'a>, title: JString<'a>) -> jboolean {
+    let raw = string(env, &notice_json)?;
+    let Ok(notice) = serde_json::from_str::<Notice>(&raw) else {
+        return refuse(env, "Bad notice JSON.");
+    };
+    let t = if title.is_null() { None } else { Some(string(env, &title)?) };
+    Ok(notice.outdates(t.as_deref()))
+});
+
+export!(Java_org_universalsoftware_keygate_Core_oneLine(
+    env, input: JString<'a>, breaks: JString<'a>) -> JString<'a> {
+    let (input, breaks) = (string(env, &input)?, string(env, &breaks)?);
+    env.new_string(texts::one_line(&input, &breaks))
+});
+
+export!(Java_org_universalsoftware_keygate_Core_moreText(env, count: jint) -> JString<'a> {
+    let count = usize::try_from(count).unwrap_or(0);
+    env.new_string(texts::more(count))
+});
+
+export!(Java_org_universalsoftware_keygate_Core_durationText(env, seconds: jint) -> JString<'a> {
+    let seconds = u32::try_from(seconds).unwrap_or(0);
+    env.new_string(texts::duration(seconds))
+});
+
+export!(Java_org_universalsoftware_keygate_Core_mergeEndpoints(
+    env, fresh_json: JString<'a>, old_json: JString<'a>) -> JString<'a> {
+    let (fresh_raw, old_raw) = (string(env, &fresh_json)?, string(env, &old_json)?);
+    let (Ok(fresh), Ok(old)) =
+        (serde_json::from_str::<Vec<Endpoint>>(&fresh_raw), serde_json::from_str::<Vec<Endpoint>>(&old_raw))
+    else {
+        return refuse(env, "Bad endpoints JSON.");
+    };
+    let merged = model::merge_endpoints(&fresh, &old);
+    env.new_string(serde_json::to_string(&merged).unwrap_or_default())
 });

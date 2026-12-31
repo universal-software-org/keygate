@@ -10,13 +10,19 @@ publish = false
 name = "keygate_app"
 crate-type = ["cdylib", "rlib"]
 
+[features]
+default = ["jni"]
+jni = ["dep:jni"]
+
 [dependencies]
 base64ct = { version = "1.6", features = ["alloc"] }
-jni = "0.22"
+jni = { version = "0.22", optional = true }
 keygate-core = { version = "0.1", path = "../keygate-core" }
 keygate-wire = { version = "0.1", path = "../keygate-wire", features = ["phone"] }
+serde = { version = "1.0", features = ["derive"] }
 serde_json = "1.0"
 sha2 = "0.11"
+icu_properties = "2.4"
 
 [dev-dependencies]
 base64ct = { version = "1.6", features = ["alloc"] }

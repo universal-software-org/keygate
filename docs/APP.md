@@ -66,7 +66,8 @@ A button counts only once the screen has been unchanged, in front and uncovered 
 
 Each screen is a text that scrolls above buttons that stay at the bottom; held sideways, the buttons are at the right of
 the text. Colours follow the system's light or dark (`res/values*/colors.xml`, measured by `ContrastTest`). What a screen
-says and which buttons it has is decided in the model (`model/Look.kt`, `model/Texts.kt`), not in the views.
+says and which buttons it has is decided in the shared Rust model (`crates/keygate-app/src/{model,look,texts,notices}.rs`),
+not in the views; `android/.../model/` is a thin Kotlin effect runner over JNI.
 
 - A request reads as a sentence: the session "wants to log in to" the server "with the key" the key, then the command as
   the program reports it. The coloured button is the key's time ("Allow for 4 hours"), with "Allow once", "Other times"

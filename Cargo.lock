@@ -2785,11 +2785,13 @@ version = "0.1.3"
 dependencies = [
  "base64ct",
  "ed25519-dalek",
+ "icu_properties",
  "jni",
  "keygate-core",
  "keygate-wire",
  "p256",
  "proptest",
+ "serde",
  "serde_json",
  "sha2 0.11.3",
 ]
