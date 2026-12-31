@@ -61,8 +61,14 @@ for _ in $(seq 1 50); do
 done
 [ -S "$SOCK" ] || { echo "agent socket did not appear"; cat "$TMP/agent.err"; exit 1; }
 
+send_ui() {
+    # Write atomically so fake-ui's 25ms poller never reads a truncated empty file.
+    printf '%s\n' "$1" > "$TMP/fake-ui.tmp"
+    mv "$TMP/fake-ui.tmp" "$TMP/fake-ui.in"
+}
+
 echo "[5/5] Unlocking vault and running real /usr/bin/ssh through keygate-linux..."
-echo "unlock 1h" > "$TMP/fake-ui.in"
+send_ui "unlock 1h"
 for _ in $(seq 1 80); do
     if [ -f "$TMP/fake-ui.log" ] && grep -q "^vault unlocked$" "$TMP/fake-ui.log"; then
         break
@@ -96,8 +102,13 @@ done
 [ -n "$ROW_ID" ] || { echo "agent never showed approval row"; cat "$TMP/agent.err"; cat "$TMP/ssh.err"; exit 1; }
 
 # Verify 500 ms guard rejects an immediate approval
-echo "once $ROW_ID" > "$TMP/fake-ui.in"
-sleep 0.15
+send_ui "once $ROW_ID"
+for _ in $(seq 1 20); do
+    if grep -q "^decide $ROW_ID ignored$" "$TMP/fake-ui.log"; then
+        break
+    fi
+    sleep 0.02
+done
 grep -q "^decide $ROW_ID ignored$" "$TMP/fake-ui.log" || {
     echo "expected 500 ms guard to ignore immediate approval"
     cat "$TMP/fake-ui.log"
@@ -106,7 +117,7 @@ grep -q "^decide $ROW_ID ignored$" "$TMP/fake-ui.log" || {
 
 # Wait past 500 ms and approve
 sleep 0.55
-echo "once $ROW_ID" > "$TMP/fake-ui.in"
+send_ui "once $ROW_ID"
 
 if ! wait "$SSH_PID"; then
     echo "=== ssh failed ==="
