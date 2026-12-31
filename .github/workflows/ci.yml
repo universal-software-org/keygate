@@ -15,7 +15,7 @@ jobs:
     steps:
       - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
       - name: Verify formal spec lock and proof-bypass guardrails
-        run: python3 scripts/check-spec-lock.py --lock-file formal/spec.lock --expect formal/SPEC.md --expect formal/keygate.qnt --expect formal/BRIDGE_SPEC.md --expect formal/bridge.qnt --expect formal/UI_SPEC.md --expect formal/ui.qnt
+        run: python3 scripts/check-spec-lock.py --lock-file formal/spec.lock --expect formal/SPEC.md --expect formal/keygate.qnt --expect formal/BRIDGE_SPEC.md --expect formal/bridge.qnt --expect formal/UI_SPEC.md --expect formal/ui.qnt --expect formal/APP_SPEC.md --expect formal/app.qnt
       - name: No newly copied code (lint-ratchet.json)
         run: python3 scripts/lint_ratchet.py
       - name: Test the coverage ratchet
