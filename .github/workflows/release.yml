@@ -17,7 +17,7 @@ jobs:
       - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
 
       - name: Verify spec lock
-        run: python3 scripts/check-spec-lock.py --lock-file formal/spec.lock --expect formal/SPEC.md --expect formal/keygate.qnt
+        run: python3 scripts/check-spec-lock.py --lock-file formal/spec.lock --expect formal/SPEC.md --expect formal/keygate.qnt --expect formal/BRIDGE_SPEC.md --expect formal/bridge.qnt --expect formal/UI_SPEC.md --expect formal/ui.qnt --expect formal/APP_SPEC.md --expect formal/app.qnt
 
       - name: Determine release version
         id: version

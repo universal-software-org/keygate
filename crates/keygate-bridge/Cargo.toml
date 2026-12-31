@@ -1,6 +1,6 @@
 [package]
 name = "keygate-bridge"
-version = "0.1.3"
+version = "0.2.0"
 edition = "2024"
 license = "MIT"
 publish = false
@@ -13,8 +13,8 @@ test-net = []
 [dependencies]
 base64ct = { version = "1.6", features = ["alloc"] }
 getrandom = "0.3"
-keygate-core = { version = "0.1", path = "../keygate-core" }
-keygate-wire = { version = "0.1", path = "../keygate-wire", features = ["phone"] }
+keygate-core = { version = "0.2", path = "../keygate-core" }
+keygate-wire = { version = "0.2", path = "../keygate-wire", features = ["phone"] }
 rcgen = { version = "0.14", default-features = false, features = ["ring", "zeroize"] }
 ring = "0.17"
 rustls = { version = "0.23", default-features = false, features = ["ring", "std"] }
@@ -48,9 +48,9 @@ features = [
 ]
 
 [dev-dependencies]
-keygate-bridge = { version = "0.1", path = ".", features = ["test-net"] }
+keygate-bridge = { version = "0.2", path = ".", features = ["test-net"] }
 # The real broker and its fakes, for the tests of the whole way from a request to the phone.
-keygate-host = { version = "0.1", path = "../keygate-host" }
+keygate-host = { version = "0.2", path = "../keygate-host" }
 base64ct = { version = "1.6", features = ["alloc"] }
 ed25519-dalek = { version = "2.2", default-features = false, features = ["std"] }
 zeroize = "1.8"

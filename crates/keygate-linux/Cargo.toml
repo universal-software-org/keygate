@@ -1,6 +1,6 @@
 [package]
 name = "keygate-linux"
-version = "0.1.3"
+version = "0.2.0"
 edition = "2024"
 license = "MIT"
 publish = false
@@ -15,9 +15,9 @@ fake-hello = []
 
 [dependencies]
 base64ct = { version = "1.6", features = ["alloc"] }
-keygate-core = { version = "0.1", path = "../keygate-core" }
-keygate-host = { version = "0.1", path = "../keygate-host" }
-keygate-unix = { version = "0.1", path = "../keygate-unix" }
-keygate-wire = { version = "0.1", path = "../keygate-wire" }
+keygate-core = { version = "0.2", path = "../keygate-core" }
+keygate-host = { version = "0.2", path = "../keygate-host" }
+keygate-unix = { version = "0.2", path = "../keygate-unix" }
+keygate-wire = { version = "0.2", path = "../keygate-wire" }
 sha2 = "0.10"
 zeroize = "1.8"
