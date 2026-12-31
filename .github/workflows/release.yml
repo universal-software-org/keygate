@@ -90,12 +90,13 @@ jobs:
           KEYGATE_UPDATE_PUBKEY_STABLE: ${{ vars.UPDATE_SIGNING_PUBKEY_STABLE }}
           KEYGATE_UPDATE_PUBKEY_NIGHTLY: ${{ vars.UPDATE_SIGNING_PUBKEY_NIGHTLY }}
         run: |
-          cargo build --release --locked --target x86_64-pc-windows-gnu -p keygate-win -p keygate-bridge --bins
+          cargo build --release --locked --target x86_64-pc-windows-gnu -p keygate-win -p keygate-bridge -p keygate-ui --bins
           mkdir -p dist-win release-assets
           cp THIRD-PARTY-NOTICES.txt scripts/install.ps1 scripts/install-wsl.sh release-assets/
           cp target/x86_64-pc-windows-gnu/release/keygate.exe dist-win/
           cp target/x86_64-pc-windows-gnu/release/keygate-agent.exe dist-win/
           cp target/x86_64-pc-windows-gnu/release/keygate-bridge.exe dist-win/
+          cp target/x86_64-pc-windows-gnu/release/keygate-ui.exe dist-win/
 
       - name: Enforce zero-network invariant on keygate-agent.exe
         run: |
@@ -134,7 +135,7 @@ jobs:
 
       - name: Verify no runner paths or test markers in native binaries
         run: |
-          for f in dist-win/keygate.exe dist-win/keygate-agent.exe dist-win/keygate-bridge.exe release-assets/keygate-ssh dist-linux/keygate-linux dist-linux/keygate-bridge; do
+          for f in dist-win/keygate.exe dist-win/keygate-agent.exe dist-win/keygate-bridge.exe dist-win/keygate-ui.exe release-assets/keygate-ssh dist-linux/keygate-linux dist-linux/keygate-bridge; do
             if { strings "$f"; strings -e l "$f"; } | grep -iF -e "/home/runner" -e "KEYGATE_TEST"; then
               echo "ERROR: $f contains forbidden strings" >&2
               exit 1

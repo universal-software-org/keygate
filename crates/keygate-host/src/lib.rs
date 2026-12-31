@@ -17,6 +17,7 @@ pub use keygate_core::pairing;
 pub mod store;
 pub mod style;
 pub mod text;
+pub mod ui_runner;
 pub mod ui_supervisor;
 pub mod update;
 pub mod vault;

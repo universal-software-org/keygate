@@ -204,6 +204,9 @@ fn shape(view: &PromptView) -> Option<Shape> {
 
 /// Makes the window show what the state says.
 pub fn sync(raise: Raise) {
+    if state(|s| s.slint_ui.is_some()) == Some(true) {
+        return;
+    }
     let Some(view) = view() else { return };
     let Some((visible, topmost)) = waiting(|w| (w.visible(), w.topmost())) else { return };
     // SAFETY: our own windows.

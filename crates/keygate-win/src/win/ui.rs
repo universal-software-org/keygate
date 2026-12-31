@@ -13,6 +13,7 @@ use std::sync::{Arc, Mutex};
 use std::time::Duration;
 
 use keygate_core::machine::RequestId;
+use keygate_host::ui_runner::{UiRunnerHandle, start_ui_runner};
 use keygate_win::broker::{
     Clock, Desktop, Job, KeysView, LogEntry, Msg, News, Notice, PairView, RowView, ScanView, VaultView, WindowRow,
 };
@@ -140,6 +141,8 @@ pub struct State {
     pub update: UpdateUi,
     /// The way for other threads back to this one.
     link: Option<Link>,
+    /// Optional out-of-process Slint UI runner; `None` falls back to Win32 `prompt`.
+    pub(super) slint_ui: Option<UiRunnerHandle>,
     taskbar_created: u32,
 }
 
@@ -304,6 +307,15 @@ impl MainWindow {
             let mut waiting = Waiting::default();
             waiting.set_locked(true, SystemClock.now());
             let prefs = UpdateState::load(&dir);
+            let slint_ui = if std::env::var_os("KEYGATE_WIN32_UI").is_none() {
+                super::child::UiBinary::beside_this_program().ok().map(|bin| {
+                    let runner = start_ui_runner(Box::new(bin), broker.clone(), Arc::new(|| SystemClock.now()));
+                    runner.set_locked(true);
+                    runner
+                })
+            } else {
+                None
+            };
             STATE.with(|s| {
                 *s.borrow_mut() = Some(State {
                     broker,
@@ -326,6 +338,7 @@ impl MainWindow {
                     balloon_about: false,
                     update: UpdateUi { prefs, checking: false, downloading: false, status: None, available: None },
                     link: Some(Link { queue: queue.clone(), window: window.0 as isize, log: log.clone() }),
+                    slint_ui,
                     taskbar_created,
                 });
             });
@@ -496,6 +509,9 @@ fn run_commands(window: HWND) {
         match command {
             None => return,
             Some(UiCommand::ShowRow(view)) => {
+                if let Some(runner) = state(|s| s.slint_ui.clone()).flatten() {
+                    runner.show_row(view.clone());
+                }
                 let raise = state(|s| match s.waiting.arrive(view, now) {
                     true if s.forms.hello() => Raise::Quiet,
                     _ => Raise::Keep,
@@ -503,6 +519,9 @@ fn run_commands(window: HWND) {
                 sync_both(raise.unwrap_or(Raise::Keep));
             }
             Some(UiCommand::CloseRow(id)) => {
+                if let Some(runner) = state(|s| s.slint_ui.clone()).flatten() {
+                    runner.close_row(id);
+                }
                 state(|s| s.waiting.remove(id, now));
                 sync_both(Raise::Keep);
             }
@@ -563,18 +582,25 @@ fn run_commands(window: HWND) {
                 }
             }
             Some(UiCommand::Vault(vault)) => {
-                state(|s| {
+                let locked = vault.unlocked_until.is_none();
+                let time = vault.time;
+                let slint_ui = state(|s| {
                     // Buttons that come, go or change under the pointer do not count at once.
                     let shape = |v: &VaultView| (v.unlocked_until.is_some(), v.phone.is_some(), v.time);
                     if s.vault.as_ref().map(shape) != Some(shape(&vault)) {
                         s.waiting.shifted(now);
                         s.waiting.main.shifted(now);
                     }
-                    let locked = vault.unlocked_until.is_none();
                     s.waiting.set_locked(locked, now);
                     s.forms.lock(locked);
                     s.vault = Some(vault);
-                });
+                    s.slint_ui.clone()
+                })
+                .flatten();
+                if let Some(runner) = slint_ui {
+                    runner.set_locked(locked);
+                    runner.set_vault_time(time);
+                }
                 update_icon(window);
                 sync_both(Raise::Keep);
                 form::sync();
@@ -670,6 +696,9 @@ fn run_commands(window: HWND) {
                 window::sync(Show::Keep);
             }
             Some(UiCommand::Finished) => {
+                if let Some(runner) = state(|s| s.slint_ui.take()).flatten() {
+                    runner.shutdown();
+                }
                 form::stop_picker();
                 let view = state(|s| s.view.take()).flatten();
                 let prompt = state(|s| s.prompt.take()).flatten();

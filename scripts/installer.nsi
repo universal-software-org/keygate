@@ -108,9 +108,10 @@ Section "Install"
   SetRegView 64
   SetOutPath "$INSTDIR"
 
-  ; Stop any running agent, bridge, or CLI cleanly before replacing binaries.
+  ; Stop any running agent, bridge, UI, or CLI cleanly before replacing binaries.
   !insertmacro StopProcess "keygate-agent.exe"
   !insertmacro StopProcess "keygate-bridge.exe"
+  !insertmacro StopProcess "keygate-ui.exe"
   !insertmacro StopProcess "keygate.exe"
 
   nsExec::Exec '"$SYSDIR\netsh.exe" advfirewall firewall delete rule name="Keygate Phone Bridge"'
@@ -119,6 +120,7 @@ Section "Install"
   File "${SRCDIR}\keygate.exe"
   File "${SRCDIR}\keygate-agent.exe"
   File "${SRCDIR}\keygate-bridge.exe"
+  File "${SRCDIR}\keygate-ui.exe"
   File "..\LICENSE"
   File "..\THIRD-PARTY-NOTICES.txt"
   ${If} ${Errors}
@@ -164,6 +166,7 @@ Section "Uninstall"
 
   !insertmacro StopProcess "keygate-agent.exe"
   !insertmacro StopProcess "keygate-bridge.exe"
+  !insertmacro StopProcess "keygate-ui.exe"
   !insertmacro StopProcess "keygate.exe"
 
   nsExec::Exec '"$SYSDIR\netsh.exe" advfirewall firewall delete rule name="Keygate Phone Bridge"'
@@ -179,6 +182,7 @@ Section "Uninstall"
   Delete "$INSTDIR\keygate.exe"
   Delete "$INSTDIR\keygate-agent.exe"
   Delete "$INSTDIR\keygate-bridge.exe"
+  Delete "$INSTDIR\keygate-ui.exe"
   Delete "$INSTDIR\LICENSE"
   Delete "$INSTDIR\THIRD-PARTY-NOTICES.txt"
   Delete "$INSTDIR\Uninstall.exe"

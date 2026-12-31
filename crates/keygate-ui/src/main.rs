@@ -32,6 +32,58 @@ fn harden() {
 }
 
 #[cfg(target_os = "windows")]
+fn restrict_process_dacl() {
+    use windows_sys::Win32::Foundation::{CloseHandle, HANDLE, LocalFree};
+    use windows_sys::Win32::Security::Authorization::{
+        ConvertSidToStringSidW, ConvertStringSecurityDescriptorToSecurityDescriptorW, SDDL_REVISION_1,
+    };
+    use windows_sys::Win32::Security::{
+        DACL_SECURITY_INFORMATION, GetTokenInformation, PSECURITY_DESCRIPTOR, SetKernelObjectSecurity, TOKEN_QUERY,
+        TOKEN_USER, TokenUser,
+    };
+    use windows_sys::Win32::System::Threading::{GetCurrentProcess, OpenProcessToken};
+    // Terminate, query limited info, and wait only: blocks same-user memory writes and handle duplication.
+    const PROCESS_OTHERS: &str = "0x101001";
+    // SAFETY: Win32 handles and heap allocations are checked and freed before returning.
+    unsafe {
+        let mut token: HANDLE = core::ptr::null_mut();
+        if OpenProcessToken(GetCurrentProcess(), TOKEN_QUERY, &mut token) == 0 {
+            return;
+        }
+        let mut need = 0u32;
+        let _ = GetTokenInformation(token, TokenUser, core::ptr::null_mut(), 0, &mut need);
+        let mut buf = vec![0u8; need as usize];
+        let ok = need > 0 && GetTokenInformation(token, TokenUser, buf.as_mut_ptr().cast(), need, &mut need) != 0;
+        let _ = CloseHandle(token);
+        if !ok {
+            return;
+        }
+        let user = &*(buf.as_ptr().cast::<TOKEN_USER>());
+        let mut sid_ptr = core::ptr::null_mut();
+        if ConvertSidToStringSidW(user.User.Sid, &mut sid_ptr) == 0 || sid_ptr.is_null() {
+            return;
+        }
+        let mut len = 0usize;
+        while *sid_ptr.add(len) != 0 {
+            len += 1;
+        }
+        let sid = String::from_utf16_lossy(core::slice::from_raw_parts(sid_ptr, len));
+        let _ = LocalFree(sid_ptr.cast());
+        let sddl: Vec<u16> = format!("D:P(A;;{PROCESS_OTHERS};;;{sid})(A;;{PROCESS_OTHERS};;;OW)(A;;GA;;;SY)")
+            .encode_utf16()
+            .chain([0])
+            .collect();
+        let mut sd: PSECURITY_DESCRIPTOR = core::ptr::null_mut();
+        if ConvertStringSecurityDescriptorToSecurityDescriptorW(sddl.as_ptr(), SDDL_REVISION_1, &mut sd, core::ptr::null_mut()) != 0
+            && !sd.is_null()
+        {
+            let _ = SetKernelObjectSecurity(GetCurrentProcess(), DACL_SECURITY_INFORMATION, sd);
+            let _ = LocalFree(sd.cast());
+        }
+    }
+}
+
+#[cfg(target_os = "windows")]
 fn harden() {
     use windows_sys::Win32::System::Diagnostics::Debug::{SEM_FAILCRITICALERRORS, SEM_NOGPFAULTERRORBOX, SetErrorMode};
     use windows_sys::Win32::System::ErrorReporting::{WER_FAULT_REPORTING_FLAG_NOHEAP, WerSetFlags};
@@ -44,10 +96,45 @@ fn harden() {
         let _ = WerSetFlags(WER_FAULT_REPORTING_FLAG_NOHEAP);
         let _ = SetDefaultDllDirectories(LOAD_LIBRARY_SEARCH_SYSTEM32);
     }
+    restrict_process_dacl();
 }
 
 #[cfg(not(any(unix, target_os = "windows")))]
 fn harden() {}
+
+fn parse_parent_pid(args: impl IntoIterator<Item = String>) -> Option<u32> {
+    let mut iter = args.into_iter();
+    while let Some(arg) = iter.next() {
+        if arg == "--parent-pid" {
+            return iter.next().and_then(|v| v.parse::<u32>().ok());
+        }
+        if let Some(val) = arg.strip_prefix("--parent-pid=") {
+            return val.parse::<u32>().ok();
+        }
+    }
+    None
+}
+
+fn needs_foreground_handoff(msg: &FromUi) -> bool {
+    matches!(
+        msg,
+        FromUi::Click { choice: ClickChoice::Once | ClickChoice::Window(_) | ClickChoice::ApproveTicked(_), .. }
+            | FromUi::MainEvent { event: MainUiEvent::Unlock, .. }
+    )
+}
+
+#[cfg(target_os = "windows")]
+fn allow_parent_foreground(parent_pid: Option<u32>) {
+    use windows_sys::Win32::UI::WindowsAndMessaging::{ASFW_ANY, AllowSetForegroundWindow};
+    let pid = parent_pid.unwrap_or(ASFW_ANY);
+    // SAFETY: AllowSetForegroundWindow takes a scalar PID or ASFW_ANY and no borrowed pointers.
+    unsafe {
+        let _ = AllowSetForegroundWindow(pid);
+    }
+}
+
+#[cfg(not(target_os = "windows"))]
+fn allow_parent_foreground(_parent_pid: Option<u32>) {}
 
 fn emit(msg: &FromUi) {
     let stdout = io::stdout();
@@ -55,6 +142,13 @@ fn emit(msg: &FromUi) {
     if write_from_ui(&mut handle, msg).is_ok() {
         let _ = handle.flush();
     }
+}
+
+fn emit_with_handoff(msg: &FromUi, parent_pid: Option<u32>) {
+    if needs_foreground_handoff(msg) {
+        allow_parent_foreground(parent_pid);
+    }
+    emit(msg);
 }
 
 struct RowEntry {
@@ -66,6 +160,7 @@ struct RowEntry {
 struct PromptState {
     session_id: u64,
     layout_gen: u64,
+    parent_pid: Option<u32>,
     /// Pending `(session_id, layout_gen, deaf_ms)` waiting for a completed redraw.
     pending_visible: Option<(u64, u64, u32)>,
     redraw_scheduled: Option<(u64, u64)>,
@@ -173,6 +268,8 @@ fn apply_main_win32_style(ui: &MainWindow) {
     use windows_sys::Win32::Graphics::Dwm::{
         DWMWA_CAPTION_COLOR, DWMWA_USE_IMMERSIVE_DARK_MODE, DwmSetWindowAttribute,
     };
+    use windows_sys::Win32::System::LibraryLoader::GetModuleHandleW;
+    use windows_sys::Win32::UI::WindowsAndMessaging::{ICON_BIG, ICON_SMALL, LoadIconW, SendMessageW, WM_SETICON};
     let dark = ui.global::<Theme>().get_dark();
     let dark_val: i32 = i32::from(dark);
     let caption = if dark { win32_colorref(0x20, 0x22, 0x25) } else { win32_colorref(0xf7, 0xf8, 0xf9) };
@@ -195,6 +292,12 @@ fn apply_main_win32_style(ui: &MainWindow) {
                     (&raw const caption).cast(),
                     core::mem::size_of_val(&caption) as u32,
                 );
+                let hinst = GetModuleHandleW(core::ptr::null());
+                let icon = LoadIconW(hinst, core::ptr::without_provenance::<u16>(1));
+                if !icon.is_null() {
+                    let _ = SendMessageW(hwnd, WM_SETICON, ICON_SMALL as usize, icon as isize);
+                    let _ = SendMessageW(hwnd, WM_SETICON, ICON_BIG as usize, icon as isize);
+                }
             }
         }
     });
@@ -300,12 +403,15 @@ fn wire_prompt_callbacks(ui: &ApprovalPrompt, state: &Rc<RefCell<PromptState>>) 
         ui.on_allow_once(move || {
             let s = st.borrow();
             if let Some(first) = s.rows.first() {
-                emit(&FromUi::Click {
-                    session_id: s.session_id,
-                    request_id: first.row.request_id,
-                    layout_gen: s.layout_gen,
-                    choice: ClickChoice::Once,
-                });
+                emit_with_handoff(
+                    &FromUi::Click {
+                        session_id: s.session_id,
+                        request_id: first.row.request_id,
+                        layout_gen: s.layout_gen,
+                        choice: ClickChoice::Once,
+                    },
+                    s.parent_pid,
+                );
             }
         });
     }
@@ -316,12 +422,15 @@ fn wire_prompt_callbacks(ui: &ApprovalPrompt, state: &Rc<RefCell<PromptState>>) 
             if let Some(first) = s.rows.first()
                 && first.row.window_secs > 0
             {
-                emit(&FromUi::Click {
-                    session_id: s.session_id,
-                    request_id: first.row.request_id,
-                    layout_gen: s.layout_gen,
-                    choice: ClickChoice::Window(first.row.window_secs),
-                });
+                emit_with_handoff(
+                    &FromUi::Click {
+                        session_id: s.session_id,
+                        request_id: first.row.request_id,
+                        layout_gen: s.layout_gen,
+                        choice: ClickChoice::Window(first.row.window_secs),
+                    },
+                    s.parent_pid,
+                );
             }
         });
     }
@@ -361,19 +470,23 @@ fn wire_prompt_callbacks(ui: &ApprovalPrompt, state: &Rc<RefCell<PromptState>>) 
             let ticked: Vec<bool> = s.rows.iter().map(|e| e.ticked).collect();
             let ids = view::selected_request_ids(&rows, &ticked);
             if !ids.is_empty() {
-                emit(&FromUi::Click {
-                    session_id: s.session_id,
-                    request_id: ids[0],
-                    layout_gen: s.layout_gen,
-                    choice: ClickChoice::ApproveTicked(ids),
-                });
+                emit_with_handoff(
+                    &FromUi::Click {
+                        session_id: s.session_id,
+                        request_id: ids[0],
+                        layout_gen: s.layout_gen,
+                        choice: ClickChoice::ApproveTicked(ids),
+                    },
+                    s.parent_pid,
+                );
             }
         });
     }
     {
         let st = Rc::clone(state);
         ui.on_unlock_clicked(move || {
-            emit(&FromUi::MainEvent { session_id: st.borrow().session_id, event: MainUiEvent::Unlock });
+            let s = st.borrow();
+            emit_with_handoff(&FromUi::MainEvent { session_id: s.session_id, event: MainUiEvent::Unlock }, s.parent_pid);
         });
     }
     {
@@ -422,7 +535,8 @@ fn wire_main_callbacks(main_ui: &MainWindow, state: &Rc<RefCell<PromptState>>) {
     {
         let st = Rc::clone(state);
         main_ui.on_unlock_clicked(move || {
-            emit(&FromUi::MainEvent { session_id: st.borrow().session_id, event: MainUiEvent::Unlock });
+            let s = st.borrow();
+            emit_with_handoff(&FromUi::MainEvent { session_id: s.session_id, event: MainUiEvent::Unlock }, s.parent_pid);
         });
     }
     {
@@ -446,6 +560,7 @@ fn wire_main_callbacks(main_ui: &MainWindow, state: &Rc<RefCell<PromptState>>) {
 
 fn main() {
     harden();
+    let parent_pid = parse_parent_pid(std::env::args().skip(1));
 
     let selector = slint::BackendSelector::new()
         .renderer_name("software".into())
@@ -463,6 +578,7 @@ fn main() {
     let state = Rc::new(RefCell::new(PromptState {
         session_id: 0,
         layout_gen: 0,
+        parent_pid,
         pending_visible: None,
         redraw_scheduled: None,
         winit_hooked: false,
