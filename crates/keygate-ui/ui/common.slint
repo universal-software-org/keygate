@@ -1,0 +1,150 @@
+import { Palette } from "std-widgets.slint";
+
+// Exact RGB palettes from `crates/keygate-host/src/style.rs`.
+export global Theme {
+    in property <bool> dark: Palette.color-scheme == ColorScheme.dark;
+
+    out property <color> bg: dark ? #202225 : #f7f8f9;
+    out property <color> card: dark ? #2a2d31 : #ffffff;
+    out property <color> soft: dark ? #33373c : #eceef1;
+    out property <color> line: dark ? #3f444a : #dadde1;
+    out property <color> ink: dark ? #f1f2f4 : #191b1e;
+    out property <color> dim: dark ? #aeb4bc : #5a6068;
+    out property <color> accent: dark ? #8ab6ff : #1d5bc4;
+    out property <color> on-accent: dark ? #0b2149 : #ffffff;
+    out property <color> accent-soft: dark ? #26364f : #e3ecfb;
+    out property <color> warn: dark ? #ffb4a5 : #a3200f;
+    out property <color> warn-bg: dark ? #4a231c : #fdebe7;
+    out property <color> disabled: dark ? #6a7078 : #989fa8;
+
+    out property <color> primary-hover: dark ? #9ec3ff : #184ea8;
+    out property <color> primary-press: dark ? #7aa7f5 : #13408c;
+    out property <color> card-hover: dark ? #34383d : #f1f3f5;
+    out property <color> card-press: dark ? #3e4349 : #e4e7eb;
+    out property <color> warn-hover: dark ? #592b22 : #fbdad3;
+    out property <color> warn-press: dark ? #663127 : #f7c7bd;
+}
+
+export component KeygateBadge inherits Rectangle {
+    width: 18px;
+    height: 18px;
+    border-radius: 4px;
+    background: #1d5bc4;
+
+    // Padlock shackle
+    Rectangle {
+        x: 6px;
+        y: 3.5px;
+        width: 6px;
+        height: 5px;
+        border-radius: 3px;
+        border-width: 1.5px;
+        border-color: #ffffff;
+        background: transparent;
+    }
+
+    // Padlock body
+    Rectangle {
+        x: 4.5px;
+        y: 7.5px;
+        width: 9px;
+        height: 7px;
+        border-radius: 1.5px;
+        background: #ffffff;
+
+        // Keyhole dot
+        Rectangle {
+            x: 3.5px;
+            y: 2px;
+            width: 2px;
+            height: 2px;
+            border-radius: 1px;
+            background: #1d5bc4;
+        }
+    }
+}
+
+export component UiButton inherits Rectangle {
+    in property <string> label;
+    in property <bool> primary: false;
+    // Red emphasis is reserved strictly for unknown-server warnings / danger actions.
+    in property <bool> danger: false;
+    in property <bool> disabled: false;
+    callback clicked();
+
+    height: 34px;
+    border-radius: 5px;
+    border-width: 1px;
+    border-color: disabled
+        ? Theme.line
+        : (primary
+            ? (touch.pressed ? Theme.primary-press : (touch.has-hover ? Theme.primary-hover : Theme.accent))
+            : (danger ? Theme.warn : Theme.line));
+    background: disabled
+        ? (primary ? Theme.soft : Theme.card)
+        : (touch.pressed
+            ? (primary ? Theme.primary-press : (danger ? Theme.warn-press : Theme.card-press))
+            : (touch.has-hover
+                ? (primary ? Theme.primary-hover : (danger ? Theme.warn-hover : Theme.card-hover))
+                : (primary ? Theme.accent : (danger ? Theme.warn-bg : Theme.card))));
+
+    accessible-role: button;
+    accessible-label: root.label;
+    accessible-enabled: !root.disabled;
+    accessible-action-default => {
+        if (!root.disabled) {
+            root.clicked();
+        }
+    }
+
+    Text {
+        text: root.label;
+        color: root.disabled
+            ? Theme.disabled
+            : (root.primary ? Theme.on-accent : (root.danger ? Theme.warn : Theme.ink));
+        font-size: 13px;
+        font-weight: root.primary ? 600 : 400;
+        horizontal-alignment: center;
+        vertical-alignment: center;
+        overflow: elide;
+    }
+
+    touch := TouchArea {
+        mouse-cursor: root.disabled ? default : pointer;
+        clicked => {
+            if (!root.disabled) {
+                root.clicked();
+            }
+        }
+    }
+}
+
+export component Banner inherits Rectangle {
+    in property <string> text;
+    in property <color> bg;
+    in property <color> border-col;
+    in property <color> fg;
+
+    border-radius: 6px;
+    background: root.bg;
+    border-width: 1px;
+    border-color: root.border-col;
+
+    accessible-role: AccessibleRole.text;
+    accessible-label: root.text;
+
+    HorizontalLayout {
+        padding-left: 10px;
+        padding-right: 10px;
+        padding-top: 7px;
+        padding-bottom: 7px;
+
+        Text {
+            text: root.text;
+            color: root.fg;
+            font-size: 12px;
+            font-weight: 500;
+            wrap: word-wrap;
+        }
+    }
+}

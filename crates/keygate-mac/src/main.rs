@@ -165,12 +165,13 @@ fn confirm_tty(prompt: &str) -> bool {
     ok && answer.trim().eq_ignore_ascii_case("yes")
 }
 
-fn run_agent(places: &Places, socket_name: &str) -> Result<(), String> {
+fn run_agent(places: &Places, socket_name: &str, cli_only: bool) -> Result<(), String> {
     eprintln!("keygate-mac (experimental): unsigned builds lack Keychain app-bound isolation");
     files::purge_removed(&places.dir, UnixClock.wall());
     let (tx, rx) = channel::<Msg>();
     let lock = setup::lock(places);
     let (desktop, controller) = LinuxDesktop::new(tx.clone(), lock, false, setup::hook(places));
+    let desktop = keygate_linux::ui::attach_ui_runner(desktop, tx.clone(), cli_only, Arc::new(|| UnixClock.now()), "keygate-mac");
     setup::start_ui(places, controller);
 
     let (records, bad) = files::load(&places.dir).map_err(|e| format!("could not load keys: {e}"))?;
@@ -196,7 +197,7 @@ fn main() -> ExitCode {
         eprintln!("keygate-mac: process hardening failed: {e}");
         return ExitCode::FAILURE;
     }
-    let args: Vec<String> = std::env::args().skip(1).collect();
+    let (args, cli_only) = keygate_linux::ui::strip_cli_flag(std::env::args().skip(1));
     let cmd = match cli::parse(&args) {
         Ok(Command::Version) => {
             println!("{}", keygate_host::version::cli_line("keygate-mac"));
@@ -217,7 +218,7 @@ fn main() -> ExitCode {
     };
 
     let result = match cmd {
-        Command::Run { pipe } => run_agent(&places, &pipe).map(|()| String::new()),
+        Command::Run { pipe } => run_agent(&places, &pipe, cli_only).map(|()| String::new()),
         Command::List => commands::list(&places.dir),
         Command::Import(import_args) => {
             let hello = setup::hello(&places);

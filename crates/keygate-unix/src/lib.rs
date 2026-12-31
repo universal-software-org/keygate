@@ -12,3 +12,5 @@ pub mod session;
 pub mod socket;
 #[cfg(unix)]
 pub mod sys;
+#[cfg(unix)]
+pub mod ui;

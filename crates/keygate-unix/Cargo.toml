@@ -10,6 +10,7 @@ ed25519-dalek = { version = "2.2", default-features = false, features = ["std", 
 getrandom = "0.3"
 keygate-core = { version = "0.1", path = "../keygate-core" }
 keygate-host = { version = "0.1", path = "../keygate-host" }
+keygate-wire = { version = "0.1", path = "../keygate-wire" }
 zeroize = "1.8"
 
 [target.'cfg(unix)'.dependencies]

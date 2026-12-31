@@ -40,9 +40,9 @@ jobs:
         run: cargo clippy --locked --workspace --exclude keygate-win --exclude keygate-mac --all-targets -- -D warnings
       - name: Lint (Windows)
         run: cargo clippy --locked --target x86_64-pc-windows-gnu -p keygate-win -p keygate-bridge --bins --examples -- -D warnings
-      - name: Run core, wire, unix, linux, ssh, bridge, and app tests
+      - name: Run core, wire, unix, linux, ssh, bridge, app, and ui tests
         run: |
-          cargo test --locked -p keygate-core -p keygate-wire -p keygate-unix -p keygate-linux -p keygate-ssh -p keygate-bridge -p keygate-app -- --skip the_rules_hold_after_every_step
+          cargo test --locked -p keygate-core -p keygate-wire -p keygate-unix -p keygate-linux -p keygate-ssh -p keygate-bridge -p keygate-app -p keygate-ui -- --skip the_rules_hold_after_every_step
           KEYGATE_CASES=200 cargo test --locked -p keygate-core --test rules
       - name: Run Linux end-to-end SSH test
         run: bash scripts/e2e-linux.sh
@@ -86,11 +86,11 @@ jobs:
           components: clippy
       - uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2
       - name: Lint
-        run: cargo clippy --locked -p keygate-unix -p keygate-mac -- -D warnings
+        run: cargo clippy --locked -p keygate-unix -p keygate-mac -p keygate-ui -- -D warnings
       - name: Install paramiko for E2E SSH test
         run: python3 -m pip install --break-system-packages paramiko
-      - name: Run Unix, macOS, and bridge tests
-        run: cargo test --locked -p keygate-unix -p keygate-mac -p keygate-bridge
+      - name: Run Unix, macOS, bridge, and ui tests
+        run: cargo test --locked -p keygate-unix -p keygate-mac -p keygate-bridge -p keygate-ui
       - name: Run macOS end-to-end SSH test
         run: bash scripts/e2e-linux.sh keygate-mac
 

@@ -81,6 +81,7 @@ pub struct LinuxDesktop {
     state: Arc<Mutex<State>>,
     notify_desktop: bool,
     hook: Option<EventHook>,
+    ui_runner: Option<keygate_unix::ui::UiRunnerHandle>,
 }
 
 impl LinuxDesktop {
@@ -92,7 +93,13 @@ impl LinuxDesktop {
     ) -> (Self, Controller) {
         let state = Arc::new(Mutex::new(State::default()));
         let controller = Controller { broker, state: state.clone() };
-        (Self { lock, state, notify_desktop, hook }, controller)
+        (Self { lock, state, notify_desktop, hook, ui_runner: None }, controller)
+    }
+
+    /// Attaches an on-demand `keygate-ui` child process runner.
+    pub fn with_ui_runner(mut self, runner: keygate_unix::ui::UiRunnerHandle) -> Self {
+        self.ui_runner = Some(runner);
+        self
     }
 
     fn emit(&self, line: &str) {
@@ -136,6 +143,9 @@ impl Desktop for LinuxDesktop {
             state.by_id.insert(view.id, ShownRow { number: n, view: view.clone(), shown_at: Instant::now() });
             n
         };
+        if let Some(runner) = &self.ui_runner {
+            runner.show_row(view.clone());
+        }
         self.emit(&format!("show {number} {} {}", view.key, server_text(&view.server)));
         self.notify_os("SSH approval needed", &format!("#{number}: {} -> {}", view.key, server_text(&view.server)));
     }
@@ -148,6 +158,9 @@ impl Desktop for LinuxDesktop {
                 shown.number
             })
         };
+        if let Some(runner) = &self.ui_runner {
+            runner.close_row(id);
+        }
         if let Some(n) = number {
             self.emit(&format!("close {n}"));
         }
@@ -179,6 +192,9 @@ impl Desktop for LinuxDesktop {
     }
 
     fn vault(&self, view: VaultView) {
+        if let Some(runner) = &self.ui_runner {
+            runner.set_locked(view.unlocked_until.is_none());
+        }
         self.emit(if view.unlocked_until.is_some() { "vault unlocked" } else { "vault locked" });
     }
 
@@ -196,6 +212,43 @@ impl Desktop for LinuxDesktop {
 
     fn notify(&self, notice: Notice) {
         self.emit(&format!("notice {:?}", notice));
+    }
+}
+
+/// Removes `--cli` from CLI arguments before passing them to `keygate_host::cli::parse`.
+pub fn strip_cli_flag(args: impl IntoIterator<Item = String>) -> (Vec<String>, bool) {
+    let mut cli_only = false;
+    let filtered = args
+        .into_iter()
+        .filter(|a| {
+            if a == "--cli" {
+                cli_only = true;
+                false
+            } else {
+                true
+            }
+        })
+        .collect();
+    (filtered, cli_only)
+}
+
+/// Attaches the on-demand `keygate-ui` desktop runner when a display and binary are available.
+pub fn attach_ui_runner(
+    desktop: LinuxDesktop,
+    tx: Sender<Msg>,
+    cli_only: bool,
+    clock: Arc<dyn Fn() -> Duration + Send + Sync>,
+    label: &str,
+) -> LinuxDesktop {
+    if cfg!(feature = "fake-hello") || cli_only || !keygate_unix::ui::has_display() {
+        return desktop;
+    }
+    match keygate_unix::ui::UiBinary::beside_this_program() {
+        Ok(bin) => desktop.with_ui_runner(keygate_unix::ui::start_ui_runner(Box::new(bin), tx, clock)),
+        Err(e) => {
+            eprintln!("{label}: keygate-ui not found, using CLI UI: {e}");
+            desktop
+        }
     }
 }
 

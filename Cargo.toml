@@ -1,6 +1,6 @@
 [workspace]
 resolver = "2"
-members = ["crates/keygate-core", "crates/keygate-wire", "crates/keygate-host", "crates/keygate-unix", "crates/keygate-linux", "crates/keygate-mac", "crates/keygate-win", "crates/keygate-bridge", "crates/keygate-ssh", "crates/keygate-app"]
+members = ["crates/keygate-core", "crates/keygate-wire", "crates/keygate-host", "crates/keygate-unix", "crates/keygate-linux", "crates/keygate-mac", "crates/keygate-win", "crates/keygate-bridge", "crates/keygate-ssh", "crates/keygate-app", "crates/keygate-ui"]
 
 [workspace.package]
 license = "MIT"
