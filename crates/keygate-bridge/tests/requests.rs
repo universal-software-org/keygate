@@ -245,3 +245,12 @@ fn a_refusal_with_the_vault_and_the_screen_locked_ends_the_ask_to_unlock() {
     settle();
     assert_eq!(unlock(&phone), None);
 }
+
+#[test]
+fn a_request_sent_without_a_paired_phone_is_dropped() {
+    let mut bridge = Bridge::start(temp("ask-unpaired"), config(0));
+    bridge.send(ToBridge::Ask(ask(1, 100_000)));
+    settle();
+    let phone = bridge.pair();
+    assert!(phone.requests().is_empty());
+}

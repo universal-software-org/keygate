@@ -20,7 +20,8 @@ MAX_STEPS="${MAX_STEPS:-20}"
 SEED="${SEED:-20261230}"
 BACKEND="${BACKEND:-typescript}"
 
-python3 scripts/check-spec-lock.py --root "$ROOT" --lock-file formal/spec.lock --expect formal/SPEC.md --expect formal/keygate.qnt
+python3 scripts/check-spec-lock.py --root "$ROOT" --lock-file formal/spec.lock \
+  --expect formal/SPEC.md --expect formal/keygate.qnt --expect formal/BRIDGE_SPEC.md --expect formal/bridge.qnt
 
 mkdir -p .work
 WORK="$(mktemp -d "$ROOT/.work/itf.XXXXXX")"

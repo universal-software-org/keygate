@@ -390,7 +390,7 @@ impl Shared {
     fn ask(&self, ask: Ask) {
         let until = Instant::now() + Duration::from_millis(ask.left_ms.into());
         let mut state = self.state();
-        if state.requests.len() >= REMEMBERED {
+        if state.phone.is_none() || state.requests.len() >= REMEMBERED {
             return;
         }
         let id = ask.id;

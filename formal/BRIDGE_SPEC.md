@@ -1,7 +1,7 @@
 # keygate bridge rules
 
-**Status: DRAFT — awaiting user review.** Nothing here is approved or locked in `spec.lock`. These rules describe what
-`keygate-bridge` does today; review them as what it *should* do.
+**Status: approved by the user on 2026-12-30.** This file and `bridge.qnt` are locked by hash in `spec.lock`, and the code has
+to follow them. A failing check is never fixed by loosening a rule.
 
 The bridge carries requests to the paired phone and answers back. It never signs and is trusted with delivery only: keygate
 checks every approval and pairing itself (`SPEC.md`). These rules are about what the bridge tells the phone and keygate, and
@@ -27,7 +27,7 @@ and the phone is never told something was signed when keygate did not say so.
 | 4 | `oneCandidate` | There is at most one candidate, and it is the phone that used the open pairing's secret. A refused `pair` message changes nothing. | Someone without the secret replacing the candidate's keys. |
 | 5 | `confirmedByKeygate` | A candidate is confirmed only when keygate names its connection key as the paired phone's. | The bridge telling a phone it is paired when another one is. |
 | 6 | `endRefuses` | When a pairing ends, a candidate that was not confirmed is refused. | A phone waiting for ever, or taken up by a later pairing. |
-| 7 | `pairedOnly` | Only the paired phone's answers go to keygate. Without a phone there are no requests, nothing is offered and no unlock wait. | A removed phone still approving or reading requests. |
+| 7 | `pairedOnly` | Only the paired phone's answers go to keygate. Without a phone, incoming requests are dropped, there are no requests, nothing is offered and no unlock wait. | A removed phone still approving or reading requests, or a stale request leaking to the next phone. |
 | 8 | `outcomeTrue` | The phone hears `signed` or `refused` only as keygate closed that request, and `not_accepted` only if keygate said so or could not be told. If the bridge no longer knows the end, it says `gone`. | A phone showing "signed" for a login that was not, or the other way round. |
 | 9 | `noResurrection` | A request that was closed, or dropped with the phone, does not come back. | An old request being approved again. |
 | 10 | `bounded` | The bridge keeps at most 64 requests and 64 ends of closed ones. | Memory growing without end. |
@@ -39,8 +39,6 @@ and the phone is never told something was signed when keygate did not say so.
 
 ## What is assumed of keygate
 The bridge does not check these, so the rules above hold only as far as keygate does them:
-- It asks (`Ask`) only while a phone is paired. **The bridge would keep a request that came without one**, and show it to the
-  next phone while it lasts.
 - Every request has a new id, and only a request it asked about is closed or refused.
 - It opens a pairing only while there is no phone.
 - It asks for the unlock (`AskUnlock`) only while its vault is locked.
@@ -72,8 +70,8 @@ The small numbers stand for the real ones (64 requests and ends, 120 s, 100 s, 5
   lock around the bridge's state gives.
 
 ## Running it
-`bash scripts/verify-bridge-formal.sh --draft` (Java 21 and Node). It checks all rules over every state of each part, that the
-model really reaches the cases that matter (a confirmed pairing, an address change during a pairing with the first one kept,
-a second and an expired secret, each outcome of an answer, a request past its time, removal with a request waiting, a second
-and a held-back refusal push, an unlock wait ended by the vault), and that 24 deliberate bugs are each caught by the rule that
-should catch them. Without `--draft` it also checks the spec lock, which fails until this is approved.
+`bash scripts/verify-bridge-formal.sh` (Java 21 and Node). It checks the locked spec, all rules over every state of each part,
+that the model really reaches the cases that matter (a confirmed pairing, an address change during a pairing with the first one
+kept, a second and an expired secret, each outcome of an answer, a request past its time, removal with a request waiting, a
+second and a held-back refusal push, an unlock wait ended by the vault), and that 25 deliberate bugs are each caught by the rule
+that should catch them.

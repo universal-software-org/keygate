@@ -189,18 +189,18 @@ module bridge {
 
   // --- requests ---
 
-  // Ask. keygate asks only while it has a phone, and every request has an id of its own.
+  // Ask. Every request has an id of its own; without a paired phone the bridge drops it.
   action ask = {
     val id = asked + 1
     val room = requests.size() < ROOM
+    val taken = phone != "none" and room
     all {
-      phone != "none",
       asked < ASKS,
       asked' = id,
       askedUntil' = askedUntil.set(id, now + ASK_TIME),
-      open' = open.union(Set(id)),
-      requests' = if (room) requests.union(Set({ id: id, until: now + ASK_TIME, rejected: 0, byPhone: false })) else requests,
-      last' = { ...NOTHING, kind: "ask", id: id, push: if (room) "ring" else "none" },
+      open' = if (taken) open.union(Set(id)) else open,
+      requests' = if (taken) requests.union(Set({ id: id, until: now + ASK_TIME, rejected: 0, byPhone: false })) else requests,
+      last' = { ...NOTHING, kind: "ask", id: id, push: if (taken) "ring" else "none" },
       part' = part, now' = now, phone' = phone, pairing' = pairing, address' = address, candidate' = candidate,
       closed' = closed, waiters' = waiters, vault' = vault, unlock' = unlock, refusedAt' = refusedAt, secrets' = secrets,
       shown' = shown, used' = used, user' = user, named' = named, verdict' = verdict, notTaken' = notTaken, ended' = ended,

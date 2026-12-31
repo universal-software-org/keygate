@@ -16,7 +16,7 @@ trap 'rm -rf "$WORK"' EXIT
 
 if [ "${1:-}" = "--draft" ]; then echo "DRAFT: spec lock not checked"; else
   python3 scripts/check-spec-lock.py --root "$ROOT" --lock-file formal/spec.lock \
-    --expect formal/BRIDGE_SPEC.md --expect formal/bridge.qnt
+    --expect formal/SPEC.md --expect formal/keygate.qnt --expect formal/BRIDGE_SPEC.md --expect formal/bridge.qnt
 fi
 $Q typecheck formal/bridge.qnt >/dev/null
 
@@ -48,6 +48,7 @@ denied-pair-replaces-candidate|pairing|oneCandidate|violation|candidate' = if (o
 any-phone-confirms|pairing|confirmedByKeygate|violation|if (candidate.who == who)==>if (candidate.who != "none")
 end-leaves-candidate|pairing|endRefuses|violation|candidate' = if (candidate.state == "waiting") { ...candidate, state: "refused" } else candidate,==>candidate' = candidate,
 other-phone-answers|requests|pairedOnly|violation|      phone == who,\n==>
+ask-without-phone|requests|pairedOnly|violation|val taken = phone != "none" and room==>val taken = room
 removal-keeps-unlock|vault|pairedOnly|violation|unlock' = 0,\n    last' = { ...NOTHING, kind: "removed"==>unlock' = unlock,\n    last' = { ...NOTHING, kind: "removed"
 unlock-without-phone|vault|pairedOnly|violation|if (phone != "none") now + UNLOCK_TIME else unlock==>now + UNLOCK_TIME
 forgotten-end-is-signed|requests|outcomeTrue|violation|else if (ends.length() == 0) "gone"==>else if (ends.length() == 0) "signed"

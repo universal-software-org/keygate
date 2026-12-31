@@ -15,7 +15,8 @@ mkdir -p .work; WORK="$(mktemp -d "$ROOT/.work/run.XXXXXX")"; export WORK
 trap 'rm -rf "$WORK"' EXIT
 
 if [ "${1:-}" = "--draft" ]; then echo "DRAFT: spec lock not checked"; else
-  python3 scripts/check-spec-lock.py --root "$ROOT" --lock-file formal/spec.lock --expect formal/SPEC.md --expect formal/keygate.qnt
+  python3 scripts/check-spec-lock.py --root "$ROOT" --lock-file formal/spec.lock \
+    --expect formal/SPEC.md --expect formal/keygate.qnt --expect formal/BRIDGE_SPEC.md --expect formal/bridge.qnt
 fi
 $Q typecheck formal/keygate.qnt >/dev/null
 
