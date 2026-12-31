@@ -19,6 +19,12 @@ Keygate started as a focused alternative to running a full password manager (lik
 |---|---|---|
 | <img src="docs/images/win-prompt.png" alt="Windows approval prompt" width="240" /> | <img src="docs/images/win-keys.png" alt="Windows Keys page" width="320" /> | <img src="docs/images/win-about.png" alt="Windows About page" width="320" /> |
 
+### Linux
+
+| Approval Prompt | Keys | About |
+|---|---|---|
+| <img src="docs/images/linux-prompt.png" alt="Linux approval prompt" width="240" /> | <img src="docs/images/linux-keys.png" alt="Linux Keys page" width="320" /> | <img src="docs/images/linux-about.png" alt="Linux About page" width="320" /> |
+
 ### Android
 
 | Pairing Welcome | About |
