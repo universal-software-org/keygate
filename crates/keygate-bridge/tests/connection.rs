@@ -27,6 +27,7 @@ fn ask(n: u8) -> ToBridge {
         proof: None,
         command: "ssh.exe tower".into(),
         window: 0,
+        shared: false,
         left_ms: 100_000,
     })
 }

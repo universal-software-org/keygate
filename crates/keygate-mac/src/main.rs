@@ -41,11 +41,7 @@ mod setup {
             .map(PathBuf::from)
             .unwrap_or_else(std::env::temp_dir)
             .join(format!("keygate-{}", keygate_unix::sys::uid()));
-        Ok(Places {
-            dir: app_support,
-            runtime_dir: runtime,
-            known_hosts: home.join(".ssh/known_hosts"),
-        })
+        Ok(Places { dir: app_support, runtime_dir: runtime, known_hosts: home.join(".ssh/known_hosts") })
     }
 
     pub fn hello(places: &Places) -> TheHello {
@@ -101,11 +97,7 @@ mod setup {
 
     pub fn places() -> Result<Places, String> {
         let dir = PathBuf::from(std::env::var_os("KEYGATE_TEST_DIR").ok_or("test build: KEYGATE_TEST_DIR is not set")?);
-        Ok(Places {
-            runtime_dir: dir.join("run"),
-            known_hosts: dir.join("known_hosts"),
-            dir,
-        })
+        Ok(Places { runtime_dir: dir.join("run"), known_hosts: dir.join("known_hosts"), dir })
     }
 
     pub fn hello(places: &Places) -> TheHello {
@@ -146,10 +138,13 @@ where
 
 fn read_stdin_key() -> Result<Zeroizing<String>, String> {
     if std::io::stdin().is_terminal() {
-        return Err("import reads the private key from stdin (redirect a file, e.g. keygate-mac import --comment work < id_ed25519)".into());
+        return Err(
+            "import reads the private key from stdin (redirect a file, e.g. keygate-mac import --comment work < id_ed25519)"
+                .into(),
+        );
     }
     let mut text = Zeroizing::new(String::new());
-    let mut limited = std::io::stdin().take((MAX_KEY_TEXT + 1) as u64);
+    let mut limited = std::io::stdin().take(MAX_KEY_TEXT + 1);
     limited.read_to_string(&mut text).map_err(|e| format!("could not read stdin: {e}"))?;
     if text.len() as u64 > MAX_KEY_TEXT {
         return Err("key text is too large".into());
@@ -172,7 +167,7 @@ fn confirm_tty(prompt: &str) -> bool {
 
 fn run_agent(places: &Places, socket_name: &str) -> Result<(), String> {
     eprintln!("keygate-mac (experimental): unsigned builds lack Keychain app-bound isolation");
-    let _ = files::purge_removed(&places.dir, UnixClock.wall());
+    files::purge_removed(&places.dir, UnixClock.wall());
     let (tx, rx) = channel::<Msg>();
     let lock = setup::lock(places);
     let (desktop, controller) = LinuxDesktop::new(tx.clone(), lock, false, setup::hook(places));

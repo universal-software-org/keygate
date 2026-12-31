@@ -73,6 +73,7 @@ pub fn request(k: u8, h: u8) -> Request {
         proof: Some(tag(0, WALL)),
         command: "ssh.exe git@github.com git-upload-pack".into(),
         window: Some(3600),
+        shared: false,
         seconds_left: 100,
     }
 }

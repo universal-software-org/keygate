@@ -30,9 +30,17 @@ fn import_and_policy() {
         p("policy me --time 15m --no-hosts --end-on-lock no"),
         Ok(Command::Policy {
             key: "me".into(),
-            changes: Changes { time: Some(WindowTime::Minutes15), hosts: Some(vec![]), end_on_lock: Some(false), comment: None },
+            changes: Changes {
+                time: Some(WindowTime::Minutes15),
+                hosts: Some(vec![]),
+                end_on_lock: Some(false),
+                ..Changes::default()
+            },
         })
     );
+    let shared = |yes| Ok(Command::Policy { key: "me".into(), changes: Changes { shared: Some(yes), ..Changes::default() } });
+    assert_eq!(p("policy me --shared yes"), shared(true));
+    assert_eq!(p("policy me --shared no"), shared(false));
     for bad in [
         "import --time 1h",
         "import --comment me --time 21h",
@@ -40,6 +48,8 @@ fn import_and_policy() {
         "policy me",
         "policy --time 1h",
         "policy me --host a --no-hosts",
+        "policy me --shared",
+        "policy me --shared maybe",
         "list all",
     ] {
         assert!(p(bad).is_err(), "{bad}");
@@ -67,7 +77,10 @@ fn version_and_update_commands() {
     assert_eq!(p("update"), Ok(Command::Update));
     assert!(p("update extra").is_err());
 
-    assert_eq!(p("open-url https://github.com/universal-software-org/keygate"), Ok(Command::OpenUrl("https://github.com/universal-software-org/keygate".into())));
+    assert_eq!(
+        p("open-url https://github.com/universal-software-org/keygate"),
+        Ok(Command::OpenUrl("https://github.com/universal-software-org/keygate".into()))
+    );
     assert!(p("open-url").is_err());
     assert!(p("open-url http://example.com").is_err());
     assert!(p("open-url https://evil.example/foo").is_err());

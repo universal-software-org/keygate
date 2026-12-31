@@ -160,12 +160,13 @@ impl PhoneLink for FakePhone {
         };
         let or = |text: String| if text.is_empty() { "-".into() } else { text };
         self.write(&format!(
-            "ask {number} {} {} {} {} {}",
+            "ask {number} {} {} {} {} {} {}",
             hex(&ask.pairing),
             hex(&ask.nonce),
             or(ask.bind.as_deref().map(hex).unwrap_or_default()),
             hex(&ask.sign),
             or(ask.proof.unwrap_or_default()),
+            if ask.shared { "shared" } else { "-" },
         ));
         true
     }

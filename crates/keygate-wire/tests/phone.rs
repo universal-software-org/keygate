@@ -32,6 +32,7 @@ fn server() -> Vec<ServerMessage> {
         proof: Some("kg1.a.b".into()),
         command: "ssh.exe tower".into(),
         window: Some(3600),
+        shared: true,
         seconds_left: 99,
     };
     let key = Key { public: vec![4; 32], name: "tower".into(), servers: vec![Server { name: "tower".into(), key: vec![5; 51] }] };
@@ -82,6 +83,13 @@ fn the_messages_look_as_documented() {
     assert_eq!(text(&ClientMessage::Deny { id: vec![0; 16] }), r#"{"id":"AAAAAAAAAAAAAAAAAAAAAA==","type":"deny","v":1}"#);
     let outcome = encode(&ServerMessage::Result { outcome: Outcome::NotAccepted }).unwrap();
     assert_eq!(&outcome[4..], br#"{"outcome":"not_accepted","type":"result","v":1}"#);
+}
+
+#[test]
+fn a_request_from_an_older_bridge_is_for_a_key_that_is_not_shared() {
+    let old = r#"{"type":"state","v":1,"vault":{"unlocked_seconds":null,"missing":0},"requests":[{"id":"AQ==","nonce":"Ag==","bind":null,"sign":"Aw==","proof":null,"command":"ssh","window":null,"seconds_left":5}],"keys":[],"refused":null,"unlock_seconds":null,"endpoints":null}"#;
+    let Ok(ServerMessage::State { requests, .. }) = decode::<ServerMessage>(old.as_bytes()) else { panic!("not read") };
+    assert!(!requests[0].shared);
 }
 
 #[test]

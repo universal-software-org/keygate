@@ -99,6 +99,8 @@ pub struct KeyPolicy {
     pub time: WindowTime,
     /// Whether locking the screen ends this key's windows.
     pub end_on_lock: bool,
+    /// Whether a window for this key covers every session with a valid proof, not only the one it was opened for.
+    pub shared: bool,
 }
 
 /// Names a request from its arrival to its `Sign` or `Refuse`.
@@ -407,6 +409,7 @@ impl Machine {
             key: pending.request.key(),
             server: pending.request.server(),
             session: pending.session.as_ref().map(|(id, _)| *id.as_bytes()),
+            shared: self.keys.get(pending.request.key()).is_some_and(|k| k.shared),
         })
     }
 
@@ -652,13 +655,17 @@ impl Machine {
             return false;
         }
         let r = &pending.request;
-        // A window needs both a session and a pinned server.
-        let pinned = self.keys.get(r.key()).is_some_and(|k| r.server().is_some_and(|h| k.pinned.contains(h)));
+        // A window needs both a session and a pinned server. A shared key's window covers every session.
+        let Some(policy) = self.keys.get(r.key()) else { return false };
+        let pinned = r.server().is_some_and(|h| policy.pinned.contains(h));
         pinned
             && pending.session.as_ref().is_some_and(|(session, _)| {
-                self.windows
-                    .iter()
-                    .any(|w| *session == w.session && w.key == *r.key() && Some(&w.host) == r.server() && self.now < w.until)
+                self.windows.iter().any(|w| {
+                    (policy.shared || *session == w.session)
+                        && w.key == *r.key()
+                        && Some(&w.host) == r.server()
+                        && self.now < w.until
+                })
             })
     }
 
@@ -749,13 +756,15 @@ impl Machine {
         self.picked_window = window;
     }
 
-    /// Opens a window for the row's session, key and server, if the row may have one. It replaces an earlier one.
+    /// Opens a window for the row's session, key and server, if the row may have one. It replaces an earlier one, of any
+    /// session if the key is shared, as that one covers every session.
     fn open_window(&mut self, row: Row, time: WindowTime) -> bool {
         let (Some(_), Some((session, name)), Some(host)) = (row.offer_window, row.session, row.server) else {
             return false;
         };
         let key = row.key;
-        self.windows.retain(|w| (w.session, &w.key, &w.host) != (session, &key, &host));
+        let shared = self.keys.get(&key).is_some_and(|k| k.shared);
+        self.windows.retain(|w| !((shared || w.session == session) && (&w.key, &w.host) == (&key, &host)));
         self.windows.push(Window { session, name, key, host, until: self.now.saturating_add(time.duration()) });
         true
     }
@@ -764,7 +773,7 @@ impl Machine {
     /// turned into another one.
     fn phone_approve(&mut self, id: RequestId, approval: &PhoneApproval, actions: &mut Vec<Action>) {
         let genuine = self.phone.as_ref().is_some_and(|p| p.key == *approval.key())
-            && self.phone_request(id).is_some_and(|r| r.signed_bytes(approval.choice()) == approval.signed());
+            && self.phone_request(id).is_some_and(|r| r.accepts(approval.signed(), approval.choice()));
         let Some(row) = self.rows().find(|r| r.id == id).filter(|r| genuine && self.offers(&r.key)).cloned() else {
             return;
         };

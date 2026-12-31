@@ -1,4 +1,4 @@
-//! The phone approval, format version 1. See `docs/APPROVAL.md`. Used by keygate to check one and by the app to make one.
+//! The phone approval, format version 2, and version 1 for a key that is not shared. See `docs/APPROVAL.md`. Used by keygate to check one and by the app to make one.
 
 use p256::ecdsa::signature::Verifier;
 use p256::ecdsa::{DerSignature, VerifyingKey};
@@ -7,8 +7,10 @@ use sha2::{Digest, Sha256};
 use crate::agent::{HostKey, KeyId};
 use crate::machine::WindowTime;
 
-/// Prefix of the signed bytes, so the approval key's signature means nothing anywhere else.
-pub const DOMAIN: &[u8] = b"keygate-phone-approval-v1\0";
+/// Prefix of the signed bytes, so the approval key's signature means nothing anywhere else. It carries the version.
+pub const DOMAIN: &[u8] = b"keygate-phone-approval-v2\0";
+/// Version 1 signs nothing about sharing, so it is accepted only for a key that is not shared: older apps keep working there.
+const DOMAIN_V1: &[u8] = b"keygate-phone-approval-v1\0";
 
 /// The public half of a paired phone's approval key.
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -36,12 +38,29 @@ pub struct Request<'a> {
     pub server: Option<&'a HostKey>,
     /// The session's public key. `None`: no valid proof.
     pub session: Option<[u8; 32]>,
+    /// Whether the key is shared: a window covers every session.
+    pub shared: bool,
 }
 
 impl Request<'_> {
     /// What the approval key signs. `choice`: `None` is Once. Every field has a fixed length or says its own.
     pub fn signed_bytes(&self, choice: Option<WindowTime>) -> Vec<u8> {
-        let mut out = DOMAIN.to_vec();
+        self.bytes(DOMAIN, choice)
+    }
+
+    /// The signed bytes keygate accepts for this request and choice: version 2, and version 1 if the key is not shared.
+    fn accepted(&self, choice: Option<WindowTime>) -> impl Iterator<Item = Vec<u8>> {
+        let v1 = (!self.shared).then(|| self.bytes(DOMAIN_V1, choice));
+        [Some(self.signed_bytes(choice)), v1].into_iter().flatten()
+    }
+
+    /// Whether `signed` are bytes an approval of this request with this choice may sign.
+    pub fn accepts(&self, signed: &[u8], choice: Option<WindowTime>) -> bool {
+        self.accepted(choice).any(|bytes| bytes == signed)
+    }
+
+    fn bytes(&self, domain: &[u8], choice: Option<WindowTime>) -> Vec<u8> {
+        let mut out = domain.to_vec();
         out.extend(self.pairing);
         out.extend(self.nonce);
         out.extend(digest(self.data));
@@ -52,6 +71,9 @@ impl Request<'_> {
         }
         out.push(self.session.is_some().into());
         out.extend(self.session.iter().flatten());
+        if domain == DOMAIN {
+            out.push(self.shared.into());
+        }
         let seconds = choice.map_or(0, |time| time.duration().as_secs() as u32);
         out.extend(seconds.to_be_bytes());
         out
@@ -103,8 +125,8 @@ pub fn verify(
     signature: &[u8],
 ) -> Result<PhoneApproval, ApprovalError> {
     let signature = DerSignature::try_from(signature).map_err(|_| ApprovalError::Format)?;
-    let signed = request.signed_bytes(choice);
-    key.0.verify(&signed, &signature).map_err(|_| ApprovalError::Signature)?;
+    let signed = request.accepted(choice).find(|signed| key.0.verify(signed, &signature).is_ok());
+    let signed = signed.ok_or(ApprovalError::Signature)?;
     Ok(PhoneApproval { key: key.clone(), signed, choice })
 }
 
@@ -133,7 +155,8 @@ mod kani_proofs {
         let key = KeyId::new(vec![kani::any(), kani::any()]);
         let server = with_server.then(|| HostKey::new(vec![kani::any()]));
         let choice = kani::any::<bool>().then(|| WindowTime::ALL[kani::any_where(|i: &usize| *i < WindowTime::ALL.len())]);
-        let request = Request { pairing, nonce, data: b"data", key: &key, server: server.as_ref(), session };
+        let shared: bool = kani::any();
+        let request = Request { pairing, nonce, data: b"data", key: &key, server: server.as_ref(), session, shared };
 
         let signed = request.signed_bytes(choice);
 
@@ -152,6 +175,7 @@ mod kani_proofs {
         if let Some(session) = session {
             s = skip(s, &session);
         }
+        s = skip(s, &[u8::from(shared)]);
         let seconds = choice.map_or(0, |time| time.duration().as_secs());
         assert!(s.len() == 4 && u64::from(u32::from_be_bytes([s[0], s[1], s[2], s[3]])) == seconds);
     }

@@ -2,10 +2,10 @@
 #![windows_subsystem = "windows"]
 #![deny(unsafe_op_in_unsafe_fn)]
 
-#[cfg(windows)]
-mod win;
 #[cfg(unix)]
 mod unix;
+#[cfg(windows)]
+mod win;
 
 #[cfg(any(windows, unix))]
 fn try_cli() -> Option<std::process::ExitCode> {

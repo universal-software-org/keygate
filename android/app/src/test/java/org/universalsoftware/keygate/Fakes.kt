@@ -11,11 +11,13 @@ fun request(
     window: Int? = 3600,
     server: String? = "github.com",
     invalid: String? = null,
+    shared: Boolean = false,
 ) = Request(
     byteArrayOf(id), seconds, invalid, if (invalid == null) handle else 0, server, "SHA256:abc", "github",
     "claude [00000000]", "ssh.exe git@github.com",
     if (invalid != null) emptyList() else if (window == null) listOf(0) else listOf(0, 900, 3600, 14400, 28800, 72000),
     window,
+    shared,
 )
 
 fun snapshot(

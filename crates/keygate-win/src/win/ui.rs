@@ -756,7 +756,13 @@ pub fn start_update_check(manual: bool) {
 
 pub fn start_update_download() {
     let Some((link, dir, manifest)) = state(|s| {
-        if s.update.checking || s.update.downloading || !s.waiting.rows().is_empty() || s.waiting.blocked() || s.vault_busy || s.forms.hello() {
+        if s.update.checking
+            || s.update.downloading
+            || !s.waiting.rows().is_empty()
+            || s.waiting.blocked()
+            || s.vault_busy
+            || s.forms.hello()
+        {
             return None;
         }
         let manifest = s.update.available.clone()?;

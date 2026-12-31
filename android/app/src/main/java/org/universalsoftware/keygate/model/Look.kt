@@ -63,10 +63,13 @@ object Look {
     }
 
     /** What a time is for, where one is offered. */
-    fun covers(request: Request): String? = COVERS.takeIf { buttons(request, false).any { it.press == Press.OtherTimes } }
+    fun covers(request: Request): String? = (if (request.shared) COVERS_SHARED else COVERS)
+        .takeIf { buttons(request, false).any { it.press == Press.OtherTimes } }
 
     private const val COVERS =
         "Allowing for a time covers every login by this session to this server with this key."
+    private const val COVERS_SHARED = "This key is shared: allowing for a time covers every session on your PC that " +
+        "logs in to this server with this key."
 
     val done = listOf(Act(Press.Done, "Done", Tone.MAIN))
 

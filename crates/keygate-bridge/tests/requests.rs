@@ -25,6 +25,7 @@ fn ask(n: u8, left_ms: u32) -> ipc::Ask {
         proof: Some("kg1.a.b".into()),
         command: "ssh.exe tower".into(),
         window: 3600,
+        shared: true,
         left_ms,
     }
 }
@@ -47,7 +48,7 @@ fn the_list_holds_what_keygate_said() {
     assert_eq!(state(&phone), (Vault { unlocked_seconds: None, missing: 0 }, vec![], vec![], None));
 
     bridge.send(ToBridge::Ask(ask(1, 99_500)));
-    bridge.send(ToBridge::Ask(ipc::Ask { bind: None, proof: None, window: 0, ..ask(2, 50_000) }));
+    bridge.send(ToBridge::Ask(ipc::Ask { bind: None, proof: None, window: 0, shared: false, ..ask(2, 50_000) }));
     bridge.send(ToBridge::Vault { open_secs: Some(7200), missing: 1 });
     let server = ipc::Server { name: "tower".into(), key: vec![5; 51] };
     bridge.send(ToBridge::Keys(vec![ipc::KeyInfo { public: [8; 32], name: "tower key".into(), servers: vec![server] }]));
@@ -64,11 +65,13 @@ fn the_list_holds_what_keygate_said() {
         proof: Some("kg1.a.b".into()),
         command: "ssh.exe tower".into(),
         window: Some(3600),
+        shared: true,
         seconds_left: requests[0].seconds_left,
     };
     assert_eq!(requests[0], first);
     assert!(matches!(first.seconds_left, 98..=100));
-    assert_eq!((requests[1].id[0], requests[1].window, requests[1].bind.clone(), requests.len()), (2, None, None, 2));
+    let second = &requests[1];
+    assert_eq!((second.id[0], second.window, second.bind.clone(), second.shared, requests.len()), (2, None, None, false, 2));
     assert_eq!(keys[0].servers, [Server { name: "tower".into(), key: vec![5; 51] }]);
     assert_eq!((keys[0].public.clone(), keys[0].name.as_str()), (vec![8; 32], "tower key"));
     assert!(matches!(refused, Some(Refused { locked: false, seconds_ago: 0..=2, .. })));

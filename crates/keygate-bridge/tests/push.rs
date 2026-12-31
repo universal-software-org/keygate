@@ -27,6 +27,7 @@ fn ask(n: u8, left_ms: u32) -> ToBridge {
         proof: Some("kg1.a.b".into()),
         command: "ssh.exe tower".into(),
         window: 3600,
+        shared: true,
         left_ms,
     })
 }
@@ -211,12 +212,20 @@ fn apns_tokens_round_trip_to_the_relay_with_kind_and_env() {
         Some(ServerMessage::Error { error: ErrorCode::Bad })
     );
     assert_eq!(
-        rig.phone.ask(ClientMessage::PushToken { token: "not-hex".into(), kind: Some(PushKind::Apns), env: Some(PushEnv::Production) }),
+        rig.phone.ask(ClientMessage::PushToken {
+            token: "not-hex".into(),
+            kind: Some(PushKind::Apns),
+            env: Some(PushEnv::Production)
+        }),
         Some(ServerMessage::Error { error: ErrorCode::Bad })
     );
 
     assert_eq!(
-        rig.phone.ask(ClientMessage::PushToken { token: hex_tok.clone(), kind: Some(PushKind::Apns), env: Some(PushEnv::Sandbox) }),
+        rig.phone.ask(ClientMessage::PushToken {
+            token: hex_tok.clone(),
+            kind: Some(PushKind::Apns),
+            env: Some(PushEnv::Sandbox)
+        }),
         Some(ServerMessage::Ok {})
     );
     rig.bridge.wait_push(true);

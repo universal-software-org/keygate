@@ -6,7 +6,7 @@ use keygate_core::machine::{VaultTime, WindowTime};
 
 use keygate_wire::ipc::{NetHint, Reach, Transport};
 
-use crate::broker::{KeysView, Notice, RowView, ScanView, Server, ServerView, VaultView, WindowRow};
+use crate::broker::{KeyView, KeysView, Notice, RowView, ScanView, Server, VaultView, WindowRow};
 use crate::files::Past;
 
 /// A request, as the prompt says it: who wants to log in to SERVER with the key KEY, then the command.
@@ -29,6 +29,12 @@ pub const COMMAND_LABEL: &str = "Command, as the program reports it";
 pub const LOCKED_REQUEST: &str = "Keygate is locked. Unlock it first, then decide: unlocking alone allows nothing.";
 /// Under a request that can be allowed for a time.
 pub const TIME_COVERS: &str = "Allowing for a time covers every login by this session to this server with this key.";
+pub const SHARED_COVERS: &str =
+    "This key is shared: allowing for a time covers every session on this PC that logs in to this server with this key.";
+/// Why a key without a pinned server cannot be shared.
+pub const NOT_SHARED: &str = "Needs a server: without one, this key is only ever allowed once.";
+/// Who a shared key's window is for, and its badge.
+pub const ALL_SESSIONS: &str = "All sessions";
 pub const WAITING_HELLO: &str = "Waiting for Windows Hello";
 const NO_SESSION: &str = "An unknown program";
 const UNKNOWN: &str = "Unknown server";
@@ -74,6 +80,11 @@ pub fn request(view: &RowView) -> Request {
         key: view.key.clone(),
         command: view.command.clone(),
     }
+}
+
+/// What a time allowed for the request covers.
+pub fn covers(view: &RowView) -> &'static str {
+    if view.shared { SHARED_COVERS } else { TIME_COVERS }
 }
 
 /// The request in one piece, for screen readers and for tests. `also`: what is said under the command.
@@ -140,7 +151,11 @@ pub fn menu_row(row: &WindowRow, now: Duration) -> String {
 
 /// The second line of an entry of "Allowed now", under the server.
 pub fn window_row(row: &WindowRow, now: Duration) -> String {
-    format!("{} \u{b7} key {} \u{b7} {} left", row.session, row.key, time_left(row.until, now))
+    let left = time_left(row.until, now);
+    let Some(uses) = row.shared else { return format!("{} \u{b7} key {} \u{b7} {left} left", row.session, row.key) };
+    let times = if uses.times == 1 { "once".into() } else { format!("{} times", uses.times) };
+    let sessions = if uses.sessions == 1 { "session" } else { "sessions" };
+    format!("{ALL_SESSIONS} \u{b7} key {} \u{b7} used {times} by {} {sessions} \u{b7} {left} left", row.key, uses.sessions)
 }
 
 /// The notification when a time starts.
@@ -155,7 +170,8 @@ pub fn allowed_notice(row: &WindowRow, now: Duration) -> (String, String) {
     };
     let known = WindowTime::ALL.into_iter().find(|&t| lasts(t) == minutes);
     let long = known.map_or_else(|| time_left(row.until, now), |t| time_label(t).into());
-    (format!("Allowed for {long}"), format!("{}, by {}, with the key {}", row.server, row.session, row.key))
+    let by = if row.shared.is_some() { "for all sessions".into() } else { format!("by {}", row.session) };
+    (format!("Allowed for {long}"), format!("{}, {by}, with the key {}", row.server, row.key))
 }
 
 /// What a log line's result is called. The log keeps its own words, so that old entries read the same.
@@ -166,6 +182,7 @@ pub fn history_words(result: &str) -> String {
         "signed, new window" => "Allowed for a time",
         "signed, new window, from the phone" => "Allowed for a time, on the phone",
         "signed, open window" => "Allowed by an earlier choice",
+        "signed, shared window" => "Allowed by a shared time",
         "denied" => "Denied",
         "denied from the phone" => "Denied on the phone",
         "client gone" => "The program gave up",
@@ -325,7 +342,8 @@ pub fn scan_words(view: &ScanView) -> (String, Option<String>) {
         None => ("Starting the phone bridge...".into(), None),
         Some(Reach::Ready) => {
             let via = transport_summary(&view.transports);
-            let mut text = format!("Listening on {via}. Scan this code with the Keygate app on your phone. It works for two minutes.");
+            let mut text =
+                format!("Listening on {via}. Scan this code with the Keygate app on your phone. It works for two minutes.");
             if view.hints.contains(&NetHint::EndpointsTruncated) {
                 text.push_str(" (Some extra interfaces were omitted; max 4 endpoints.)");
             }
@@ -352,7 +370,9 @@ pub fn scan_words(view: &ScanView) -> (String, Option<String>) {
                 )
             } else if view.hints.contains(&NetHint::TailscaleConflict) {
                 (
-                    format!("Tailscale serve on port {port} is forwarding elsewhere or terminating TLS. Remove that serve rule, use a Private LAN, or enter a forwarded/VPN address below."),
+                    format!(
+                        "Tailscale serve on port {port} is forwarding elsewhere or terminating TLS. Remove that serve rule, use a Private LAN, or enter a forwarded/VPN address below."
+                    ),
                     None,
                 )
             } else {
@@ -373,10 +393,9 @@ pub fn scan_words(view: &ScanView) -> (String, Option<String>) {
             };
             (msg, None)
         }
-        Some(Reach::PortTaken) => (
-            format!("Another program listens on 127.0.0.1:{port}. Close it; the code appears then."),
-            None,
-        ),
+        Some(Reach::PortTaken) => {
+            (format!("Another program listens on 127.0.0.1:{port}. Close it; the code appears then."), None)
+        }
     };
     if let Some(err) = &view.manual_error {
         text = format!("{err}\n{text}");
@@ -403,11 +422,12 @@ pub fn notice_text(notice: &Notice, vault: &VaultView, until: Option<&str>) -> (
 pub const NO_KEYS: &str = "No keys yet. Make a new one or import one.";
 
 /// The servers of a key, and the time its approval button offers.
-pub fn key_servers(servers: &[ServerView], time: WindowTime) -> String {
-    let names: Vec<&str> = servers.iter().map(|s| s.name.as_str()).collect();
+pub fn key_servers(key: &KeyView) -> String {
+    let names: Vec<&str> = key.servers.iter().map(|s| s.name.as_str()).collect();
+    let shared = if key.shared { " \u{b7} shared" } else { "" };
     match names.is_empty() {
         true => "No server \u{b7} can only be allowed once at a time".into(),
-        false => format!("{} \u{b7} {}", names.join(", "), time_label(time)),
+        false => format!("{} \u{b7} {}{shared}", names.join(", "), time_label(key.time)),
     }
 }
 
@@ -418,7 +438,7 @@ pub fn deleted_on(day: &str) -> String {
 
 /// The Keys page as text, for screen readers and tests. `local` writes a Unix time on this PC's clock.
 pub fn keys_listed(view: &KeysView, local: impl Fn(u64) -> String) -> String {
-    let keys = view.keys.iter().map(|k| format!("{} | {} | {}", k.name, key_servers(&k.servers, k.time), k.fingerprint));
+    let keys = view.keys.iter().map(|k| format!("{} | {} | {}", k.name, key_servers(k), k.fingerprint));
     let removed = view.removed.iter().map(|r| format!("Recently removed | {} | {}", r.name, deleted_on(&local(r.until))));
     let lines: Vec<String> = keys.chain(removed).collect();
     match lines.is_empty() {

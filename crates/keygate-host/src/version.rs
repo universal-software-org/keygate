@@ -87,14 +87,13 @@ fn parse_part(part: Option<&str>, raw: &str) -> Result<u16, String> {
 
 impl Ord for Version {
     fn cmp(&self, other: &Self) -> Ordering {
-        (self.major, self.minor, self.patch).cmp(&(other.major, other.minor, other.patch)).then_with(|| match (
-            self.nightly,
-            other.nightly,
-        ) {
-            (None, None) => Ordering::Equal,
-            (Some(_), None) => Ordering::Less,
-            (None, Some(_)) => Ordering::Greater,
-            (Some(a), Some(b)) => a.cmp(&b),
+        (self.major, self.minor, self.patch).cmp(&(other.major, other.minor, other.patch)).then_with(|| {
+            match (self.nightly, other.nightly) {
+                (None, None) => Ordering::Equal,
+                (Some(_), None) => Ordering::Less,
+                (None, Some(_)) => Ordering::Greater,
+                (Some(a), Some(b)) => a.cmp(&b),
+            }
         })
     }
 }
@@ -133,7 +132,8 @@ pub fn is_official_build() -> bool {
 }
 
 pub fn current() -> Version {
-    Version::parse(build_version()).unwrap_or_else(|_| Version::parse(env!("CARGO_PKG_VERSION")).expect("valid CARGO_PKG_VERSION"))
+    Version::parse(build_version())
+        .unwrap_or_else(|_| Version::parse(env!("CARGO_PKG_VERSION")).expect("valid CARGO_PKG_VERSION"))
 }
 
 /// Human-readable line printed by `--version` / `-V`.

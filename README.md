@@ -167,6 +167,9 @@ python3 scripts/check-spec-lock.py --lock-file formal/spec.lock --expect formal/
 # Dependency & license check
 cargo deny check
 
+# Copy-paste check: fails on code copied since lint-ratchet.json was recorded (requires Node; `--update` after removing a copy)
+python3 scripts/lint_ratchet.py
+
 # Rust unit, integration, and property tests
 cargo test --locked -p keygate-core -p keygate-wire -p keygate-unix -p keygate-linux -p keygate-ssh -p keygate-bridge -p keygate-app
 cargo test --locked -p keygate-host --tests

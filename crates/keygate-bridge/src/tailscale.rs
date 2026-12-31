@@ -52,11 +52,7 @@ pub fn serve_status_from_json(status: &str, tailnet_port: u16, local_port: u16) 
         };
         let to = handler.get("TCPForward").and_then(Value::as_str).unwrap_or_default();
         let terminates = !handler.get("TerminateTLS").and_then(Value::as_str).unwrap_or_default().is_empty();
-        if here.iter().any(|h| h == to) && !terminates {
-            ServeStatus::Ours
-        } else {
-            ServeStatus::Conflict
-        }
+        if here.iter().any(|h| h == to) && !terminates { ServeStatus::Ours } else { ServeStatus::Conflict }
     };
     let mut best = inspect(&status);
     if best == ServeStatus::Ours {

@@ -39,13 +39,15 @@ reaches-phone-while-a-click-waits|neverPhoneDuringHello|violation|
 reaches-row-that-waits-for-unlock|neverWaitsForUnlock|violation|
 reaches-row-unlocked-in-time|neverUnlockedInTime|violation|
 reaches-window-from-locked-phone|neverPhoneWindow|violation|
+reaches-shared-window|neverSharedUse|violation|
 signs-other-request|signedAsShown|violation|how: "approved", signed: done==>how: "approved", signed: done.map(w => { ...w, r: { ...w.r, h: "hr" } })
 signs-unticked-rows|signedAsShown|violation|val done = rows.filter(w => picked.contains(w.r.id) and w.r.k == k)==>val done = rows.filter(w => picked != Set() and w.r.k == k)
 signs-new-arrivals|signedAsShown|violation|phone: usable(r.k, now), said: -1 })),==>phone: usable(r.k, now), said: -1 })), picked' = if (picked == Set() or covered(r) or locked) picked else picked.union(Set(r.id)),;;said: -1 }) } else NOSIG,\n    picked' = picked, ==>said: -1 }) } else NOSIG,\n    
 one-touch-all-keys|signedAsShown|violation|val done = rows.filter(w => picked.contains(w.r.id) and w.r.k == k)==>val done = rows.filter(w => picked.contains(w.r.id))
 cancel-keeps-click|signedAsShown|violation|rows' = rows.exclude(refused),\n      picked' = Set()==>rows' = rows.exclude(refused),\n      picked' = picked.exclude(refused.map(w => w.r.id))
 signed-row-stays|signedAsShown|violation|rows' = rows.exclude(done)==>rows' = rows
-ignores-session|windowBacked|violation|w.s == r.s and w.k == r.k==>w.k == r.k
+ignores-session|windowBacked|violation|(w.s == r.s or shared(r.k)) and w.k == r.k==>w.k == r.k
+shares-every-key|windowBacked|violation|(w.s == r.s or shared(r.k))==>(w.s == r.s or true)
 ignores-key-and-server|windowBacked|violation|w.k == r.k and w.h == r.h and now==>now
 ignores-expiry|windowBacked|violation| and now < w.until)==>);;windows.filter(w => now + 1 < w.until)==>windows
 end-all-keeps-windows|windowBacked|violation|windows' = Set(),\n    grants' = Set(),==>windows' = windows,\n    grants' = Set(),

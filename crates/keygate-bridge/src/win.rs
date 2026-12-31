@@ -12,26 +12,21 @@ use keygate_bridge::{
     AdapterInfo, AdapterKind, NetSnapshot, Network, NetworkCategory, Protect, ServeStatus, forwards_to, parse_address,
     serve_status_from_json,
 };
-use windows::Win32::Foundation::{
-    CloseHandle, DNS_REQUEST_PENDING, ERROR_BUFFER_OVERFLOW, HANDLE, HLOCAL, LocalFree, NO_ERROR,
-};
+use windows::Win32::Foundation::{CloseHandle, DNS_REQUEST_PENDING, ERROR_BUFFER_OVERFLOW, HANDLE, HLOCAL, LocalFree, NO_ERROR};
 use windows::Win32::NetworkManagement::Dns::{
     DNS_QUERY_REQUEST_VERSION1, DNS_SERVICE_CANCEL, DNS_SERVICE_INSTANCE, DNS_SERVICE_REGISTER_REQUEST,
     DnsServiceConstructInstance, DnsServiceDeRegister, DnsServiceFreeInstance, DnsServiceRegister,
 };
 use windows::Win32::NetworkManagement::IpHelper::{
     GAA_FLAG_INCLUDE_GATEWAYS, GAA_FLAG_INCLUDE_PREFIX, GetAdaptersAddresses, GetIfEntry2, IF_TYPE_ETHERNET_CSMACD,
-    IF_TYPE_IEEE80211, IF_TYPE_PROP_VIRTUAL, IF_TYPE_SOFTWARE_LOOPBACK, IF_TYPE_TUNNEL, IP_ADAPTER_ADDRESSES_LH,
-    MIB_IF_ROW2,
+    IF_TYPE_IEEE80211, IF_TYPE_PROP_VIRTUAL, IF_TYPE_SOFTWARE_LOOPBACK, IF_TYPE_TUNNEL, IP_ADAPTER_ADDRESSES_LH, MIB_IF_ROW2,
 };
 use windows::Win32::NetworkManagement::Ndis::{IfOperStatusUp, NdisPhysicalMediumBluetooth, TUNNEL_TYPE_NONE};
 use windows::Win32::Networking::NetworkListManager::{
-    INetworkListManager, NLM_NETWORK_CATEGORY_DOMAIN_AUTHENTICATED, NLM_NETWORK_CATEGORY_PRIVATE,
-    NLM_NETWORK_CATEGORY_PUBLIC, NetworkListManager,
+    INetworkListManager, NLM_NETWORK_CATEGORY_DOMAIN_AUTHENTICATED, NLM_NETWORK_CATEGORY_PRIVATE, NLM_NETWORK_CATEGORY_PUBLIC,
+    NetworkListManager,
 };
 use windows::Win32::Networking::WinSock::{AF_INET, AF_UNSPEC, IpDadStatePreferred, SOCKADDR_IN};
-use windows::Win32::System::Com::{CLSCTX_ALL, COINIT_MULTITHREADED, CoCreateInstance, CoInitializeEx, CoUninitialize};
-use windows::Win32::System::SystemInformation::{ComputerNamePhysicalDnsHostname, GetComputerNameExW};
 use windows::Win32::Security::Authorization::{
     ConvertSidToStringSidW, ConvertStringSecurityDescriptorToSecurityDescriptorW, SDDL_REVISION_1,
 };
@@ -43,6 +38,7 @@ use windows::Win32::Security::{
     SetKernelObjectSecurity, SetTokenInformation, TOKEN_ADJUST_DEFAULT, TOKEN_DEFAULT_DACL, TOKEN_QUERY, TOKEN_USER,
     TokenDefaultDacl, TokenUser,
 };
+use windows::Win32::System::Com::{CLSCTX_ALL, COINIT_MULTITHREADED, CoCreateInstance, CoInitializeEx, CoUninitialize};
 use windows::Win32::System::Diagnostics::Debug::{SEM_FAILCRITICALERRORS, SEM_NOGPFAULTERRORBOX, SetErrorMode};
 use windows::Win32::System::Diagnostics::ToolHelp::{
     CreateToolhelp32Snapshot, TH32CS_SNAPTHREAD, THREADENTRY32, Thread32First, Thread32Next,
@@ -50,6 +46,7 @@ use windows::Win32::System::Diagnostics::ToolHelp::{
 use windows::Win32::System::ErrorReporting::{WER_FAULT_REPORTING_FLAG_NOHEAP, WerSetFlags};
 use windows::Win32::System::LibraryLoader::{LOAD_LIBRARY_SEARCH_SYSTEM32, SetDefaultDllDirectories};
 use windows::Win32::System::Memory::{HeapEnableTerminationOnCorruption, HeapSetInformation};
+use windows::Win32::System::SystemInformation::{ComputerNamePhysicalDnsHostname, GetComputerNameExW};
 use windows::Win32::System::Threading::{
     GetCurrentProcess, GetCurrentProcessId, GetCurrentThread, GetCurrentThreadId, OpenProcessToken, OpenThread,
     PROCESS_MITIGATION_POLICY, ProcessDynamicCodePolicy, ProcessExtensionPointDisablePolicy, ProcessImageLoadPolicy,
@@ -125,7 +122,7 @@ fn restrict_access() -> windows::core::Result<()> {
     /// `WRITE_DAC`
     const WRITE_DAC: THREAD_ACCESS_RIGHTS = THREAD_ACCESS_RIGHTS(0x0004_0000);
     // SAFETY: pseudo handle has full access; `thread_sd` is freed before returning.
-    let thread_res = unsafe {
+    unsafe {
         let mut present = BOOL(0);
         let mut defaulted = BOOL(0);
         let mut dacl: *mut ACL = std::ptr::null_mut();
@@ -134,12 +131,8 @@ fn restrict_access() -> windows::core::Result<()> {
             let mut token = HANDLE::default();
             OpenProcessToken(GetCurrentProcess(), TOKEN_ADJUST_DEFAULT, &mut token)?;
             let default = TOKEN_DEFAULT_DACL { DefaultDacl: dacl };
-            let set = SetTokenInformation(
-                token,
-                TokenDefaultDacl,
-                (&raw const default).cast(),
-                size_of::<TOKEN_DEFAULT_DACL>() as u32,
-            );
+            let set =
+                SetTokenInformation(token, TokenDefaultDacl, (&raw const default).cast(), size_of::<TOKEN_DEFAULT_DACL>() as u32);
             let _ = CloseHandle(token);
             set
         });
@@ -149,7 +142,8 @@ fn restrict_access() -> windows::core::Result<()> {
             let mut entry = THREADENTRY32 { dwSize: size_of::<THREADENTRY32>() as u32, ..Default::default() };
             if Thread32First(snapshot, &mut entry).is_ok() {
                 loop {
-                    if entry.th32OwnerProcessID == pid && entry.th32ThreadID != me
+                    if entry.th32OwnerProcessID == pid
+                        && entry.th32ThreadID != me
                         && let Ok(thread) = OpenThread(WRITE_DAC, false, entry.th32ThreadID)
                     {
                         let _ = SetKernelObjectSecurity(thread, DACL_SECURITY_INFORMATION, thread_sd);
@@ -164,8 +158,7 @@ fn restrict_access() -> windows::core::Result<()> {
         }
         LocalFree(Some(HLOCAL(thread_sd.0)));
         tok.and(main)
-    };
-    thread_res
+    }
 }
 
 static CHILD_DACL_LOCK: Mutex<()> = Mutex::new(());
@@ -181,12 +174,8 @@ fn set_default_dacl(sddl: &str) -> windows::core::Result<()> {
             let mut token = HANDLE::default();
             OpenProcessToken(GetCurrentProcess(), TOKEN_ADJUST_DEFAULT, &mut token)?;
             let default = TOKEN_DEFAULT_DACL { DefaultDacl: dacl };
-            let set = SetTokenInformation(
-                token,
-                TokenDefaultDacl,
-                (&raw const default).cast(),
-                size_of::<TOKEN_DEFAULT_DACL>() as u32,
-            );
+            let set =
+                SetTokenInformation(token, TokenDefaultDacl, (&raw const default).cast(), size_of::<TOKEN_DEFAULT_DACL>() as u32);
             let _ = CloseHandle(token);
             set
         })
@@ -354,12 +343,7 @@ impl Network for Tailscale {
             self.last_serve = None;
             ServeStatus::None
         };
-        NetSnapshot {
-            adapters,
-            mdns_hostname: dns_hostname(),
-            tailscale_serve,
-            legacy_tailscale_ip: None,
-        }
+        NetSnapshot { adapters, mdns_hostname: dns_hostname(), tailscale_serve, legacy_tailscale_ip: None }
     }
     fn register_mdns(&mut self, port: u16) -> Option<Box<dyn Send>> {
         MdnsGuard::register(port).map(|g| Box::new(g) as Box<dyn Send>)
@@ -440,14 +424,10 @@ fn enumerate_adapters() -> Vec<AdapterInfo> {
     let mut size = 64 * 1024u32;
     let mut buf = vec![0u8; size as usize];
     // SAFETY: `buf` is sized to `size`; reallocated if `ERROR_BUFFER_OVERFLOW` requests more.
-    let mut ret = unsafe {
-        GetAdaptersAddresses(AF_UNSPEC.0 as u32, flags, None, Some(buf.as_mut_ptr().cast()), &mut size)
-    };
+    let mut ret = unsafe { GetAdaptersAddresses(AF_UNSPEC.0 as u32, flags, None, Some(buf.as_mut_ptr().cast()), &mut size) };
     if ret == ERROR_BUFFER_OVERFLOW.0 {
         buf.resize(size as usize, 0);
-        ret = unsafe {
-            GetAdaptersAddresses(AF_UNSPEC.0 as u32, flags, None, Some(buf.as_mut_ptr().cast()), &mut size)
-        };
+        ret = unsafe { GetAdaptersAddresses(AF_UNSPEC.0 as u32, flags, None, Some(buf.as_mut_ptr().cast()), &mut size) };
     }
     if ret != NO_ERROR.0 {
         return Vec::new();

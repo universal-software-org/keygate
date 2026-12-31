@@ -257,15 +257,7 @@ mod proofs {
         false
     }
 
-    /// Std's UTF-8 check is outside the proofs, which are far too slow with it: here text is ASCII, and kept byte for byte.
-    fn ascii(bytes: Vec<u8>) -> Result<String, std::string::FromUtf8Error> {
-        let mut text = String::with_capacity(bytes.len());
-        for b in bytes {
-            kani::assume(b.is_ascii());
-            text.push(char::from(b));
-        }
-        Ok(text)
-    }
+    use crate::kani_helpers::{ascii, check_reader_bounds};
 
     /// Any `N` bytes that start with the magic and `version`.
     fn file<const N: usize>(version: u8) -> [u8; N] {
@@ -294,17 +286,7 @@ mod proofs {
     #[kani::stub(std::string::String::from_utf8, ascii)]
     fn reader_stays_in_its_bytes() {
         let bytes: [u8; 8] = kani::any();
-        let mut r = Reader(&bytes);
-        let n: usize = kani::any();
-        match r.take(n) {
-            Ok(head) => assert!(n <= 8 && head.len() == n && r.0.len() == 8 - n),
-            Err(_) => assert!(n > 8 && r.0.len() == 8),
-        }
-        let before = r.0.len();
-        match r.text() {
-            Ok(text) => assert!(text.len() + 4 + r.0.len() == before),
-            Err(e) => assert!(e == VaultError::Format),
-        }
+        check_reader_bounds(Reader(&bytes), VaultError::Format, |r| r.0.len(), Reader::take, Reader::text);
     }
 
     /// Cut off anywhere up to the version, or with anything else there.

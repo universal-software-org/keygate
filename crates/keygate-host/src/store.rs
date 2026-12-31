@@ -24,6 +24,8 @@ pub struct Settings {
     /// The time its approval button offers.
     pub time: WindowTime,
     pub end_on_lock: bool,
+    /// A window allowed for this key covers every session on the PC, not only the one that asked.
+    pub shared: bool,
     pub pinned: Vec<Pinned>,
 }
 
@@ -48,6 +50,9 @@ pub enum StoreError {
 
 const MAGIC: &[u8] = b"keygate-key";
 const VERSION: u8 = 1;
+/// The same for a shared key. Only such a key gets it, so that an older keygate refuses it rather than take it for one that is
+/// not shared. Like everything in the header, it is authenticated.
+const VERSION_SHARED: u8 = 2;
 /// Larger than any key file keygate writes.
 pub const MAX_FILE: usize = 64 * 1024;
 const CHALLENGE_DOMAIN: &[u8] = b"keygate-hello-challenge-v1\0";
@@ -150,7 +155,7 @@ impl Record {
     fn header(&self) -> Vec<u8> {
         let s = &self.settings;
         let mut out = MAGIC.to_vec();
-        out.push(VERSION);
+        out.push(if s.shared { VERSION_SHARED } else { VERSION });
         out.extend_from_slice(&self.public);
         put(&mut out, s.comment.as_bytes());
         // The first two were the only ones once.
@@ -180,7 +185,11 @@ impl Record {
 
     pub fn decode(bytes: &[u8]) -> Result<Record, StoreError> {
         let mut r = Reader(bytes);
-        if bytes.len() > MAX_FILE || r.take(MAGIC.len())? != MAGIC || r.byte()? != VERSION {
+        if bytes.len() > MAX_FILE || r.take(MAGIC.len())? != MAGIC {
+            return Err(StoreError::Format);
+        }
+        let version = r.byte()?;
+        if ![VERSION, VERSION_SHARED].contains(&version) {
             return Err(StoreError::Format);
         }
         let public = r.array()?;
@@ -198,13 +207,14 @@ impl Record {
             1 => true,
             _ => return Err(StoreError::Format),
         };
+        let shared = version == VERSION_SHARED;
         let mut pinned = vec![];
         for _ in 0..r.count()? {
             pinned.push(Pinned { name: r.text()?, key: r.string()?.to_vec() });
         }
         let record = Record {
             public,
-            settings: Settings { comment, time, end_on_lock, pinned },
+            settings: Settings { comment, time, end_on_lock, shared, pinned },
             challenge: r.array()?,
             nonce: r.array()?,
             sealed: r.array()?,
@@ -222,21 +232,12 @@ impl Record {
 #[cfg(kani)]
 mod proofs {
     use super::*;
+    use crate::kani_helpers::{ascii, check_reader_bounds};
 
     /// Magic, version and public key.
     const START: usize = MAGIC.len() + 1 + 32;
     /// Everything with an empty comment and no pinned server: two lengths, time, lock setting, challenge, nonce, ciphertext.
     const REST: usize = 4 + 1 + 1 + 4 + 32 + 12 + 48;
-
-    /// Std's UTF-8 check is outside the proofs, which are far too slow with it: here text is ASCII, and kept byte for byte.
-    fn ascii(bytes: Vec<u8>) -> Result<String, std::string::FromUtf8Error> {
-        let mut text = String::with_capacity(bytes.len());
-        for b in bytes {
-            kani::assume(b.is_ascii());
-            text.push(char::from(b));
-        }
-        Ok(text)
-    }
 
     /// Any `N` bytes that start with the magic and the version.
     fn file<const N: usize>() -> [u8; N] {
@@ -260,17 +261,7 @@ mod proofs {
     #[kani::stub(std::string::String::from_utf8, ascii)]
     fn reader_stays_in_its_bytes() {
         let bytes: [u8; 8] = kani::any();
-        let mut r = Reader(&bytes);
-        let n: usize = kani::any();
-        match r.take(n) {
-            Ok(head) => assert!(n <= 8 && head.len() == n && r.0.len() == 8 - n),
-            Err(_) => assert!(n > 8 && r.0.len() == 8),
-        }
-        let before = r.0.len();
-        match r.text() {
-            Ok(text) => assert!(text.len() + 4 + r.0.len() == before),
-            Err(e) => assert!(e == StoreError::Format),
-        }
+        check_reader_bounds(Reader(&bytes), StoreError::Format, |r| r.0.len(), Reader::take, Reader::text);
     }
 
     /// Cut off anywhere up to the version, or with anything else there.
@@ -279,7 +270,7 @@ mod proofs {
     #[kani::stub(std::string::String::from_utf8, ascii)]
     fn a_file_without_magic_and_version_is_refused() {
         let bytes: [u8; MAGIC.len() + 1] = kani::any();
-        kani::assume(&bytes[..MAGIC.len()] != MAGIC || bytes[MAGIC.len()] != VERSION);
+        kani::assume(&bytes[..MAGIC.len()] != MAGIC || ![VERSION, VERSION_SHARED].contains(&bytes[MAGIC.len()]));
         for len in 0..=bytes.len() {
             assert!(matches!(Record::decode(&bytes[..len]), Err(StoreError::Format)));
         }

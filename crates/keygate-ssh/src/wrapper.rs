@@ -16,11 +16,7 @@ fn resolve(name: &str, override_dir: Option<PathBuf>, defaults: &[&Path]) -> Pat
     if let Some(folder) = override_dir.filter(|p| p.is_absolute()) {
         return folder.join(name);
     }
-    defaults
-        .iter()
-        .map(|d| d.join(name))
-        .find(|p| p.is_file())
-        .unwrap_or_else(|| defaults[0].join(name))
+    defaults.iter().map(|d| d.join(name)).find(|p| p.is_file()).unwrap_or_else(|| defaults[0].join(name))
 }
 
 pub fn run(name: &str, args: &[OsString]) -> ExitCode {

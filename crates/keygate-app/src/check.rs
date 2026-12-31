@@ -51,6 +51,8 @@ pub struct View {
     pub choices: Vec<u32>,
     /// The window to offer first. `None`: Once only.
     pub window: Option<u32>,
+    /// A window covers every session on the PC, not just this one.
+    pub shared: bool,
 }
 
 /// A request of the list: shown with a handle to sign it by, or the reason it did not pass the check.
@@ -149,6 +151,7 @@ impl Checked {
             key: &self.key,
             server: self.server.as_ref(),
             session: self.session,
+            shared: self.view.shared,
         }
     }
 
@@ -232,6 +235,7 @@ fn checked(request: &phone::Request, known: &[Key], phone: &Phone, clock: Clock)
         command: clean(&request.command, MAX_COMMAND),
         choices,
         window,
+        shared: request.shared,
     };
     let seconds = u64::from(request.seconds_left).min(ROW_TIMEOUT.as_secs());
     let checked = Checked {

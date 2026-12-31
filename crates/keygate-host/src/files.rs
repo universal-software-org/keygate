@@ -338,11 +338,7 @@ pub fn load_first_endpoint(dir: &Path) -> String {
         return String::new();
     };
     let text = text.strip_prefix('\u{feff}').unwrap_or(&text);
-    text.lines()
-        .map(str::trim)
-        .find(|l| !l.is_empty() && !l.starts_with('#'))
-        .unwrap_or_default()
-        .to_owned()
+    text.lines().map(str::trim).find(|l| !l.is_empty() && !l.starts_with('#')).unwrap_or_default().to_owned()
 }
 
 pub fn append_log(dir: &Path, time: &str, entry: &LogEntry) -> io::Result<()> {

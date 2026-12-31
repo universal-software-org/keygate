@@ -26,18 +26,14 @@ fn main() {
         .ok()
         .filter(|s| !s.is_empty())
         .unwrap_or_else(|| std::env::var("CARGO_PKG_VERSION").unwrap_or_else(|_| "0.1.0".into()));
-    let file_ver = std::env::var("KEYGATE_WIN_FILE_VERSION")
-        .ok()
-        .filter(|s| !s.is_empty())
-        .unwrap_or_else(|| display_ver.clone());
+    let file_ver =
+        std::env::var("KEYGATE_WIN_FILE_VERSION").ok().filter(|s| !s.is_empty()).unwrap_or_else(|| display_ver.clone());
     let (maj, min, pat, bld) = parse_win_quad(&file_ver);
 
     let out_dir = PathBuf::from(std::env::var_os("OUT_DIR").unwrap());
     let manifest_dir = PathBuf::from(std::env::var_os("CARGO_MANIFEST_DIR").unwrap());
     let template = std::fs::read_to_string(manifest_dir.join("keygate.rc")).expect("read keygate.rc");
-    let rendered = template
-        .replace("@VER_QUAD@", &format!("{maj},{min},{pat},{bld}"))
-        .replace("@VER_STR@", &display_ver);
+    let rendered = template.replace("@VER_QUAD@", &format!("{maj},{min},{pat},{bld}")).replace("@VER_STR@", &display_ver);
     let rc_path = out_dir.join("keygate.rc");
     std::fs::write(&rc_path, rendered).expect("write generated keygate.rc");
 

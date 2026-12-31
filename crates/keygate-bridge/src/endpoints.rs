@@ -34,7 +34,9 @@ pub enum EndpointsFile {
     Missing,
     Valid(Vec<Endpoint>),
     /// Unreadable, too large, empty/comments-only, or malformed at 1-based `line` (0 = file-level error).
-    Invalid { line: u32 },
+    Invalid {
+        line: u32,
+    },
 }
 
 pub fn load(dir: &Path) -> EndpointsFile {

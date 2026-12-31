@@ -102,7 +102,12 @@ fn fido2_gate_creates_0600_cred_and_is_deterministic_and_cancellable() {
 
     let sign_once = |msg: &[u8]| {
         let (tx, rx) = channel();
-        let _req = gate.sign(msg.to_vec(), Box::new(move |r| { let _ = tx.send(r); }));
+        let _req = gate.sign(
+            msg.to_vec(),
+            Box::new(move |r| {
+                let _ = tx.send(r);
+            }),
+        );
         rx.recv_timeout(Duration::from_secs(2)).unwrap().unwrap()
     };
     let a1 = sign_once(b"challenge-A");
@@ -113,7 +118,12 @@ fn fido2_gate_creates_0600_cred_and_is_deterministic_and_cancellable() {
 
     runner.hang.store(true, Ordering::Release);
     let (tx, rx) = channel();
-    let req = gate.sign(b"challenge-C".to_vec(), Box::new(move |r| { let _ = tx.send(r); }));
+    let req = gate.sign(
+        b"challenge-C".to_vec(),
+        Box::new(move |r| {
+            let _ = tx.send(r);
+        }),
+    );
     std::thread::sleep(Duration::from_millis(30));
     req.cancel();
     assert_eq!(rx.recv_timeout(Duration::from_secs(2)).unwrap(), Err(HelloError::Cancelled));
@@ -138,7 +148,7 @@ fn desktop_enforces_500ms_guard_on_approvals_but_allows_immediate_deny() {
     // Obtain two real opaque RequestIds from the state machine
     let key = KeyId::new(vec![1, 2, 3]);
     let mut policies = std::collections::BTreeMap::new();
-    policies.insert(key.clone(), KeyPolicy { pinned: vec![], time: WindowTime::Hour, end_on_lock: false });
+    policies.insert(key.clone(), KeyPolicy { pinned: vec![], time: WindowTime::Hour, end_on_lock: false, shared: false });
     let mut machine = Machine::new(policies, Duration::ZERO, false);
     let mut msg = vec![13u8]; // SSH_AGENTC_SIGN_REQUEST
     msg.extend_from_slice(&(key.blob().len() as u32).to_be_bytes());
@@ -158,6 +168,7 @@ fn desktop_enforces_500ms_guard_on_approvals_but_allows_immediate_deny() {
         session: Some("bash [01020304]".into()),
         command: "ssh prod".into(),
         window: Some(WindowTime::Hour),
+        shared: false,
         until: Duration::from_secs(60),
     };
 

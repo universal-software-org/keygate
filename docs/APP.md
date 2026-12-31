@@ -70,7 +70,8 @@ says and which buttons it has is decided in the model (`model/Look.kt`, `model/T
 
 - A request reads as a sentence: the session "wants to log in to" the server "with the key" the key, then the command as
   the program reports it. The coloured button is the key's time ("Allow for 4 hours"), with "Allow once", "Other times"
-  and "Deny". Without a time, "Allow once" is coloured.
+  and "Deny". Without a time, "Allow once" is coloured. For a shared key the line under the buttons says that a time covers
+  every session on the PC; the approval signs that the key is shared.
 - For a server that is unknown, or is on the list but not for this key, a red box says so, no time is offered and "Deny"
   is the coloured button. The app tells the two apart by looking for the proven fingerprint in its own list.
 - Session, command, server and key are shown as one line each, without characters that reorder or hide, and a long

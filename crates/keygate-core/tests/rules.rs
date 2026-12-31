@@ -300,6 +300,7 @@ struct Message {
     key: KeyId,
     server: Option<HostKey>,
     session: Option<[u8; 32]>,
+    shared: bool,
 }
 
 impl Message {
@@ -311,6 +312,7 @@ impl Message {
             key: &self.key,
             server: self.server.as_ref(),
             session: self.session,
+            shared: self.shared,
         }
     }
 }
@@ -401,6 +403,7 @@ reached! {
     new_window: "a window opened",
     window: "signed by a window",
     window_locked: "signed by a window while the screen is locked",
+    shared_window: "signed by a shared key's window that another session opened",
     after_removal: "signed with one key while another is removed",
     phone_locked: "from the phone with the screen locked",
     phone_unlocked: "from the phone with the screen unlocked",
@@ -523,8 +526,10 @@ impl Checker {
         }
     }
 
+    /// Whether a window the user opened covers session `s`: one for that key and server, and that session unless the key is
+    /// shared.
     fn live(&self, s: usize, k: usize, h: usize) -> bool {
-        self.grants.iter().any(|g| (g.s, g.k, g.h) == (s, k, h) && self.now < g.at + g.time)
+        self.grants.iter().any(|g| (g.s == s || SHARED[k]) && (g.k, g.h) == (k, h) && self.now < g.at + g.time)
     }
 
     /// The user's view after time passed: an unanswered row is gone after 100 seconds, and the vault locks when the
@@ -1076,6 +1081,7 @@ impl Checker {
             key: request.key.clone(),
             server: request.server.cloned(),
             session: request.session,
+            shared: request.shared,
         };
         self.messages.push(message.clone());
         Some(message)
@@ -1227,6 +1233,9 @@ impl Checker {
                                 "rule 2 (windowBacked): no window of the user's covers this"
                             );
                             count(&reached.window);
+                            if !self.grants.iter().any(|g| (g.s, g.k, Some(g.h)) == (s, f.k, f.h)) {
+                                count(&reached.shared_window);
+                            }
                             if self.locked {
                                 count(&reached.window_locked);
                             }

@@ -243,6 +243,22 @@ fn policy_needs_hello_and_re_encrypts() {
 }
 
 #[test]
+fn only_a_key_with_a_server_can_be_shared() {
+    let s = Setup::new("shared");
+    s.import(&args()).unwrap();
+    let share = Changes { shared: Some(true), ..Changes::default() };
+    s.run(|o| policy(o, "me@pc", &share)).unwrap();
+    assert!(s.only_record().settings.shared && s.unlocks());
+    assert!(s.run(|o| list(o.dir)).unwrap().contains("shared: a time allowed covers every session"));
+    let before = s.only_record();
+    assert!(s.run(|o| policy(o, "me@pc", &Changes { hosts: Some(vec![]), ..Changes::default() })).is_err());
+    assert_eq!(s.only_record(), before);
+    s.run(|o| policy(o, "me@pc", &Changes { hosts: Some(vec![]), shared: Some(false), ..Changes::default() })).unwrap();
+    assert!(!s.only_record().settings.shared);
+    assert!(s.run(|o| policy(o, "me@pc", &share)).is_err());
+}
+
+#[test]
 fn policy_does_not_launder_an_edited_file() {
     let s = Setup::new("edited");
     s.import(&args()).unwrap();

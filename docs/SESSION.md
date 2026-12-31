@@ -86,6 +86,9 @@ The caller as the kernel reports it (`SO_PEERCRED`) must:
   to a session it did not start and running code in it. At 0 any program of this user can do that, and so use the session.
 - **A new session of one's own.** A program that renames itself `claude`, or opens its own terminal, is a session with its own
   key. It gets no other session's window, but its prompt offers a time window where "Once only" might be expected.
+- **A shared key** (`keygate policy KEY --shared yes`, or "Let every session on this PC use a time allowed" in its settings)
+  gives this up on purpose: a time allowed for it covers every session on the PC that logs in to the same server with a valid
+  proof. Only a key with a pinned server can be shared; changing the setting needs Windows Hello and ends the key's windows.
 - Starting `tmux`, `screen` or anything else that detaches from an agent leaves the agent's session: the panes are terminal
   sessions of their own, which last as long as their shells.
 - **Denial**: the user's programs can stop or kill the helper. A frozen helper costs one second and the proof on every call.

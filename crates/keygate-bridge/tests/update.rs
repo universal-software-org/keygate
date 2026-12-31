@@ -2,9 +2,7 @@ use std::io::{Read, Write};
 use std::net::TcpListener;
 use std::thread;
 
-use keygate_bridge::update::{
-    download_to_file_from, fetch_manifest_from, installer_url, manifest_url,
-};
+use keygate_bridge::update::{download_to_file_from, fetch_manifest_from, installer_url, manifest_url};
 
 fn serve_once(body: Vec<u8>) -> (String, thread::JoinHandle<()>) {
     let listener = TcpListener::bind("127.0.0.1:0").unwrap();
@@ -13,10 +11,7 @@ fn serve_once(body: Vec<u8>) -> (String, thread::JoinHandle<()>) {
         let (mut stream, _) = listener.accept().unwrap();
         let mut buf = [0u8; 1024];
         let _ = stream.read(&mut buf);
-        let header = format!(
-            "HTTP/1.1 200 OK\r\nContent-Length: {}\r\nConnection: close\r\n\r\n",
-            body.len()
-        );
+        let header = format!("HTTP/1.1 200 OK\r\nContent-Length: {}\r\nConnection: close\r\n\r\n", body.len());
         stream.write_all(header.as_bytes()).unwrap();
         stream.write_all(&body).unwrap();
     });

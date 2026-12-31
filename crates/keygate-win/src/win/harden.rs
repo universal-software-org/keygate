@@ -70,12 +70,8 @@ fn set_default_dacl(sddl: &str) -> windows::core::Result<()> {
         let mut token = HANDLE::default();
         OpenProcessToken(GetCurrentProcess(), TOKEN_ADJUST_DEFAULT, &mut token)?;
         let default = TOKEN_DEFAULT_DACL { DefaultDacl: dacl };
-        let set = SetTokenInformation(
-            token,
-            TokenDefaultDacl,
-            (&raw const default).cast(),
-            size_of::<TOKEN_DEFAULT_DACL>() as u32,
-        );
+        let set =
+            SetTokenInformation(token, TokenDefaultDacl, (&raw const default).cast(), size_of::<TOKEN_DEFAULT_DACL>() as u32);
         let _ = CloseHandle(token);
         set
     }
@@ -156,12 +152,8 @@ fn restrict_threads() -> windows::core::Result<()> {
         let mut token = HANDLE::default();
         OpenProcessToken(GetCurrentProcess(), TOKEN_ADJUST_DEFAULT, &mut token)?;
         let default = TOKEN_DEFAULT_DACL { DefaultDacl: dacl };
-        let set = SetTokenInformation(
-            token,
-            TokenDefaultDacl,
-            (&raw const default).cast(),
-            size_of::<TOKEN_DEFAULT_DACL>() as u32,
-        );
+        let set =
+            SetTokenInformation(token, TokenDefaultDacl, (&raw const default).cast(), size_of::<TOKEN_DEFAULT_DACL>() as u32);
         let _ = CloseHandle(token);
         set?;
 
@@ -173,7 +165,8 @@ fn restrict_threads() -> windows::core::Result<()> {
         let mut entry = THREADENTRY32 { dwSize: size_of::<THREADENTRY32>() as u32, ..Default::default() };
         if Thread32First(snapshot, &mut entry).is_ok() {
             loop {
-                if entry.th32OwnerProcessID == pid && entry.th32ThreadID != me
+                if entry.th32OwnerProcessID == pid
+                    && entry.th32ThreadID != me
                     && let Ok(thread) = OpenThread(WRITE_DAC, false, entry.th32ThreadID)
                 {
                     let _ = SetKernelObjectSecurity(thread, DACL_SECURITY_INFORMATION, descriptor.0);

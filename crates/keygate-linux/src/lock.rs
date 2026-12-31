@@ -17,7 +17,7 @@ pub struct LogindLock;
 impl SessionLock for LogindLock {
     fn is_locked(&self) -> bool {
         let session = std::env::var("XDG_SESSION_ID").ok().filter(|s| !s.is_empty()).unwrap_or_else(|| "auto".into());
-        let output = Command::new("loginctl")
+        let output = Command::new(crate::system_tool("loginctl"))
             .args(["show-session", &session, "-p", "LockedHint", "-p", "Active"])
             .output();
         match output {

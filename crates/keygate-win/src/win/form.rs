@@ -9,9 +9,9 @@ use std::rc::Rc;
 
 use keygate_win::broker::{Clock, MAX_KEY_NAME, Msg};
 use keygate_win::forms::{Cancel, Copied, Kind, Note, Open, ScanStep, Sheet};
-use keygate_wire::ipc::ConnectMode;
 use keygate_win::style::Rgb;
 use keygate_win::text::{scan_words, time_label};
+use keygate_wire::ipc::ConnectMode;
 use qrcodegen::{QrCode, QrCodeEcc};
 use windows::Win32::Foundation::{HWND, LPARAM, LRESULT, POINT, RECT, WPARAM};
 use windows::Win32::Graphics::Gdi::*;
@@ -54,6 +54,10 @@ const ID_MODE_VPN: usize = 616;
 const ID_MODE_CUSTOM: usize = 617;
 const ID_SHOW_QR: usize = 618;
 const ID_CHANGE_CONN: usize = 619;
+/// After the texts, which count up from [`ID_TEXT`].
+const ID_SHARED: usize = 680;
+const SHARE: &str = "Let every session on this PC use a time allowed for this key";
+const SHARE_NEEDS_SERVER: &str = "Let every session on this PC use it (needs a server)";
 /// Test builds only: the QR code's text, which a test cannot read off the picture.
 #[cfg(feature = "fake-hello")]
 const ID_QR_TEXT: usize = 690;
@@ -415,6 +419,7 @@ unsafe fn build() {
                 text("Time offered first", Look::Label);
                 button(ID_TIME, "");
                 check(ID_LOCK, "End allowed times when the screen locks");
+                check(ID_SHARED, SHARE);
                 if kind == Kind::New {
                     check(ID_BACKUP, "Save a backup file (only possible now)");
                     edit(ID_PATH, &path, 0);
@@ -431,8 +436,11 @@ unsafe fn build() {
             }
             Kind::Restore => {}
             Kind::Scan => {
-                let (step, mode, custom) = sheet(|s| (s.scan_step, s.scan_mode, s.scan_custom.clone()))
-                    .unwrap_or((ScanStep::Choose, ConnectMode::Auto, String::new()));
+                let (step, mode, custom) = sheet(|s| (s.scan_step, s.scan_mode, s.scan_custom.clone())).unwrap_or((
+                    ScanStep::Choose,
+                    ConnectMode::Auto,
+                    String::new(),
+                ));
                 match step {
                     ScanStep::Choose => {
                         text("Choose how your phone will reach this PC. Public and work networks stay blocked.", Look::Faint);
@@ -444,7 +452,10 @@ unsafe fn build() {
                             }
                         };
                         radio(ID_MODE_AUTO, "Automatic (Private Wi-Fi + VPN) — Recommended", mode == ConnectMode::Auto);
-                        text("Fast on home Wi-Fi, automatic failover to Tailscale, WireGuard, or ZeroTier away from home.", Look::Faint);
+                        text(
+                            "Fast on home Wi-Fi, automatic failover to Tailscale, WireGuard, or ZeroTier away from home.",
+                            Look::Faint,
+                        );
                         radio(ID_MODE_VPN, "VPN only (Tailscale / WireGuard / ZeroTier)", mode == ConnectMode::VpnOnly);
                         text("Never listens on LAN. Reaches this PC only over your private VPN tunnel.", Look::Faint);
                         radio(ID_MODE_CUSTOM, "Custom address", mode == ConnectMode::Custom);
@@ -619,6 +630,7 @@ fn layout(centre: bool) {
                     y += px(BOX, dpi) + gap;
                 }
                 row(&mut y, &mut placed, ID_LOCK);
+                row(&mut y, &mut placed, ID_SHARED);
                 if kind == Kind::New {
                     row(&mut y, &mut placed, ID_BACKUP);
                     edit(&mut y, &mut placed, &mut boxes, ID_PATH, inner);
@@ -840,13 +852,14 @@ fn focus_first() {
 fn refresh() {
     let Some(view) = view() else { return };
     let now = SystemClock.now();
-    let Some((editable, path_on, path, backup, lock, time, note, deleted, copied)) = state(|s| {
+    let Some(((editable, path_on, path, backup, lock, time, note, deleted, copied), (shared, shareable))) = state(|s| {
         let editable = s.forms.editable();
         s.forms.sheet().map(|f| {
             let path_on = f.kind == Kind::Import || f.backup;
             let deleted = f.outcome.as_ref().is_some_and(|o| o.deleted);
             let copied = f.outcome.as_ref().is_some_and(|o| view.copied.shows(o.key, now));
-            (editable, path_on, f.path.clone(), f.backup, f.end_on_lock, f.time, f.note.clone(), deleted, copied)
+            let shown = (editable, path_on, f.path.clone(), f.backup, f.end_on_lock, f.time, f.note.clone(), deleted, copied);
+            (shown, (f.shared && f.shareable(), f.shareable()))
         })
     })
     .flatten() else {
@@ -865,7 +878,11 @@ fn refresh() {
         enable(control, editable && path_on);
         set_text(control, &path);
     }
-    for (id, on) in [(ID_BACKUP, backup), (ID_LOCK, lock)] {
+    if let Some(check) = find(ID_SHARED) {
+        enable(check, editable && shareable);
+        set_text(check, if shareable { SHARE } else { SHARE_NEEDS_SERVER });
+    }
+    for (id, on) in [(ID_BACKUP, backup), (ID_LOCK, lock), (ID_SHARED, shared)] {
         if let Some(check) = find(id) {
             let wanted = if on { BST_CHECKED } else { BST_UNCHECKED };
             // SAFETY: our own control. Only a change is sent, as each one repaints.
@@ -956,6 +973,10 @@ fn command(id: usize, code: u32) {
         (ID_LOCK, BN_CLICKED) => {
             let on = checked(control(view.window, id));
             state(|s| s.forms.set_lock(on));
+        }
+        (ID_SHARED, BN_CLICKED) => {
+            let on = checked(control(view.window, id));
+            state(|s| s.forms.set_shared(on));
         }
         (ID_BACKUP, BN_CLICKED) => {
             let on = checked(control(view.window, id));

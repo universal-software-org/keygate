@@ -7,7 +7,6 @@
 use std::collections::VecDeque;
 use std::io::Read;
 
-
 use keygate_core::approval;
 use keygate_core::machine::VaultTime;
 use keygate_wire::ipc::{ConnectMode, NetHint, Reach, Transport};
@@ -60,6 +59,8 @@ pub struct PhoneAsk {
     pub command: String,
     /// The time to offer first. `None`: Once only.
     pub window: Option<WindowTime>,
+    /// Whether the key is shared: the phone signs it, and shows that a window covers every session.
+    pub shared: bool,
     /// When it is refused if nobody answers, on the [`Clock::now`] scale.
     pub until: Duration,
 }
@@ -378,18 +379,12 @@ impl<H: Hello, D: Desktop, C: Clock> Broker<H, D, C> {
                 return;
             };
             if let Err(e) = files::save_endpoints(&self.dir, &format!("{}\n", ep.format())) {
-                self.desktop.scan(Some(ScanView {
-                    manual_error: Some(format!("Could not save endpoints.txt: {e}")),
-                    ..base
-                }));
+                self.desktop.scan(Some(ScanView { manual_error: Some(format!("Could not save endpoints.txt: {e}")), ..base }));
                 return;
             }
         }
         if let Err(e) = files::save_connect_mode(&self.dir, mode) {
-            self.desktop.scan(Some(ScanView {
-                manual_error: Some(format!("Could not save bridge-mode.txt: {e}")),
-                ..base
-            }));
+            self.desktop.scan(Some(ScanView { manual_error: Some(format!("Could not save bridge-mode.txt: {e}")), ..base }));
             return;
         }
         self.begin_scan();
@@ -408,10 +403,7 @@ impl<H: Hello, D: Desktop, C: Clock> Broker<H, D, C> {
             return;
         };
         if let Err(e) = files::save_endpoints(&self.dir, &format!("{}\n", ep.format())) {
-            self.desktop.scan(Some(ScanView {
-                manual_error: Some(format!("Could not save endpoints.txt: {e}")),
-                ..base
-            }));
+            self.desktop.scan(Some(ScanView { manual_error: Some(format!("Could not save endpoints.txt: {e}")), ..base }));
             return;
         }
         let _ = files::save_connect_mode(&self.dir, ConnectMode::Custom);
@@ -423,10 +415,7 @@ impl<H: Hello, D: Desktop, C: Clock> Broker<H, D, C> {
             return;
         };
         if let Err(e) = files::backup_endpoints(&self.dir) {
-            self.desktop.scan(Some(ScanView {
-                manual_error: Some(format!("Could not reset endpoints.txt: {e}")),
-                ..base
-            }));
+            self.desktop.scan(Some(ScanView { manual_error: Some(format!("Could not reset endpoints.txt: {e}")), ..base }));
             return;
         }
         let _ = files::save_connect_mode(&self.dir, ConnectMode::Auto);
@@ -777,6 +766,7 @@ impl<H: Hello, D: Desktop, C: Clock> Broker<H, D, C> {
             proof: waiting.tag.clone().filter(|_| request.session.is_some()),
             command: waiting.command.clone(),
             window: self.machine.phone_window(id),
+            shared: request.shared,
             until,
         };
         if !self.link.ask(ask) {

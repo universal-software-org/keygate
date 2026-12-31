@@ -121,11 +121,7 @@ fn make_proof(p: i64) -> Option<Proof> {
 
 fn key_policy(k: &str, end_on_lock: bool) -> KeyPolicy {
     let idx = map_key_idx(k);
-    KeyPolicy {
-        pinned: vec![host_id(idx)],
-        time: WindowTime::Hour,
-        end_on_lock,
-    }
+    KeyPolicy { pinned: vec![host_id(idx)], time: WindowTime::Hour, end_on_lock, shared: k == "w" }
 }
 
 fn all_policies(end_on_lock: bool) -> BTreeMap<KeyId, KeyPolicy> {
@@ -153,10 +149,7 @@ fn as_str(v: &Value) -> &str {
 }
 
 fn as_set(v: &Value) -> &[Value] {
-    v.get("#set")
-        .and_then(Value::as_array)
-        .map(Vec::as_slice)
-        .unwrap_or_else(|| panic!("expected ITF #set, got {v}"))
+    v.get("#set").and_then(Value::as_array).map(Vec::as_slice).unwrap_or_else(|| panic!("expected ITF #set, got {v}"))
 }
 
 fn pick<'a>(state: &'a Value, name: &str) -> &'a Value {
@@ -170,27 +163,14 @@ fn pick<'a>(state: &'a Value, name: &str) -> &'a Value {
 fn row_summary(state: &Value) -> BTreeSet<(i64, bool, bool, String)> {
     as_set(&state["rows"])
         .iter()
-        .map(|w| {
-            (
-                as_int(&w["r"]["id"]),
-                as_bool(&w["pc"]),
-                as_bool(&w["phone"]),
-                as_str(&w["r"]["k"]).to_owned(),
-            )
-        })
+        .map(|w| (as_int(&w["r"]["id"]), as_bool(&w["pc"]), as_bool(&w["phone"]), as_str(&w["r"]["k"]).to_owned()))
         .collect()
 }
 
 fn window_summary(state: &Value) -> BTreeSet<(Option<[u8; 32]>, KeyId, keygate_core::agent::HostKey)> {
     as_set(&state["windows"])
         .iter()
-        .map(|w| {
-            (
-                map_session(as_str(&w["s"])),
-                map_key(as_str(&w["k"])),
-                host_id(map_host_idx(as_str(&w["h"]))),
-            )
-        })
+        .map(|w| (map_session(as_str(&w["s"])), map_key(as_str(&w["k"])), host_id(map_host_idx(as_str(&w["h"])))))
         .collect()
 }
 
@@ -228,6 +208,7 @@ enum StepOutcome {
     StopPartialWindowExpiry,
 }
 
+#[allow(clippy::too_many_arguments)]
 fn check_state(
     path: &Path,
     idx: usize,
@@ -256,11 +237,7 @@ fn check_state(
     for act in actions {
         if let Action::Sign { id, how, .. } = act {
             actual_signed.insert(*id);
-            assert_eq!(
-                Some(*how),
-                expected_approval,
-                "{ctx}: wrong Approval kind for {id:?}"
-            );
+            assert_eq!(Some(*how), expected_approval, "{ctx}: wrong Approval kind for {id:?}");
         }
     }
     let want_signed: BTreeSet<RequestId> = expected_signed
@@ -289,9 +266,8 @@ fn check_state(
     let want_picked = picked_ids(next);
     assert_eq!(actual_picked, want_picked, "{ctx}: picked mismatch");
     for k in ["w", "r"] {
-        let want_hello = as_set(&next["rows"]).iter().any(|w| {
-            as_str(&w["r"]["k"]) == k && want_picked.contains(&as_int(&w["r"]["id"]))
-        });
+        let want_hello =
+            as_set(&next["rows"]).iter().any(|w| as_str(&w["r"]["k"]) == k && want_picked.contains(&as_int(&w["r"]["id"])));
         assert_eq!(machine.needs_hello(&map_key(k)), want_hello, "{ctx}: needs_hello({k}) mismatch");
     }
 
@@ -312,11 +288,8 @@ fn check_state(
     }
 
     // Check open windows (session, key, host).
-    let actual_windows: BTreeSet<(Option<[u8; 32]>, KeyId, keygate_core::agent::HostKey)> = machine
-        .windows()
-        .iter()
-        .map(|w| (Some(*w.session.as_bytes()), w.key.clone(), w.host.clone()))
-        .collect();
+    let actual_windows: BTreeSet<(Option<[u8; 32]>, KeyId, keygate_core::agent::HostKey)> =
+        machine.windows().iter().map(|w| (Some(*w.session.as_bytes()), w.key.clone(), w.host.clone())).collect();
     assert_eq!(actual_windows, window_summary(next), "{ctx}: windows mismatch");
 
     // Check queued count.
@@ -373,18 +346,7 @@ fn validate_trace(path: &Path, stats: &mut Stats) {
     let mut phone_choices: BTreeMap<i64, Option<WindowTime>> = BTreeMap::new();
     let mut not_login_toggle = false;
 
-    check_state(
-        path,
-        0,
-        "init",
-        init,
-        &machine,
-        &req_ids,
-        &[],
-        &BTreeSet::new(),
-        "none",
-        false,
-    );
+    check_state(path, 0, "init", init, &machine, &req_ids, &[], &BTreeSet::new(), "none", false);
 
     let mut completed = true;
     for i in 1..states.len() {
@@ -483,9 +445,7 @@ fn validate_trace(path: &Path, stats: &mut Stats) {
                 let k = as_str(pick(next, "k"));
                 let what = as_str(pick(next, "what"));
                 let policy = if what == "remove" { None } else { Some(key_policy(k, end_on_lock)) };
-                queue_order.retain(|qid| {
-                    as_set(&next["queue"]).iter().any(|r| as_int(&r["id"]) == *qid)
-                });
+                queue_order.retain(|qid| as_set(&next["queue"]).iter().any(|r| as_int(&r["id"]) == *qid));
                 let acts = machine.handle(now, Event::SetKey { key: map_key(k), policy });
                 assert!(
                     !acts.iter().any(|a| matches!(a, Action::Sign { .. })),
@@ -566,18 +526,7 @@ fn validate_trace(path: &Path, stats: &mut Stats) {
 
         match outcome {
             StepOutcome::Continue => {
-                check_state(
-                    path,
-                    i,
-                    action,
-                    next,
-                    &machine,
-                    &req_ids,
-                    &actions,
-                    &expected_signed,
-                    expected_how,
-                    expected_opened,
-                );
+                check_state(path, i, action, next, &machine, &req_ids, &actions, &expected_signed, expected_how, expected_opened);
                 stats.steps += 1;
             }
             StepOutcome::StopQueueOrder => {

@@ -15,7 +15,7 @@ use crate::files;
 use crate::hosts::{fingerprint, keys_for};
 use crate::import::{ImportError, seed_from_openssh};
 use crate::store::{Pinned, Settings, hello_message, new_challenge};
-use crate::text::time_label;
+use crate::text::{NOT_SHARED, time_label};
 
 /// How long a command waits for Hello before closing its prompt.
 pub const HELLO_WAIT: Duration = Duration::from_secs(60);
@@ -108,7 +108,8 @@ pub fn import<H: Hello>(outside: &Outside<H>, key: Zeroizing<String>, args: &Imp
     (outside.create_credential)()?;
     let challenge = new_challenge().map_err(|_| "no random numbers")?;
     let signature = outside.signature(&challenge)?;
-    let settings = Settings { comment: args.comment.clone(), time: args.time, end_on_lock: args.end_on_lock, pinned };
+    let settings =
+        Settings { comment: args.comment.clone(), time: args.time, end_on_lock: args.end_on_lock, shared: false, pinned };
     files::seal(outside.dir, &seed, settings, challenge, &signature)?;
     Ok(format!("imported {print} {}", clean(&args.comment)))
 }
@@ -126,6 +127,9 @@ pub fn list(dir: &Path) -> Result<String, String> {
         }
         if s.pinned.is_empty() {
             out += "  no pinned server\n";
+        }
+        if s.shared {
+            out += "  shared: a time allowed covers every session on this PC\n";
         }
     }
     bad.iter().for_each(|b| out += &format!("unreadable: {b}\n"));
@@ -145,6 +149,10 @@ pub fn policy<H: Hello>(outside: &Outside<H>, key: &str, changes: &Changes) -> R
     settings.comment = changes.comment.clone().unwrap_or(settings.comment);
     settings.time = changes.time.unwrap_or(settings.time);
     settings.end_on_lock = changes.end_on_lock.unwrap_or(settings.end_on_lock);
+    settings.shared = changes.shared.unwrap_or(settings.shared);
+    if settings.shared && settings.pinned.is_empty() {
+        return Err(NOT_SHARED.into());
+    }
     let signature = outside.signature(&old.challenge)?;
     let seed = old.unlock(&signature).map_err(|_| "the key file did not open: it was changed, or Hello was reset")?;
     // The same challenge gives the same file key; the nonce is new.
