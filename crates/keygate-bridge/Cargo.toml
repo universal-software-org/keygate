@@ -17,7 +17,7 @@ keygate-core = { version = "0.2", path = "../keygate-core" }
 keygate-wire = { version = "0.2", path = "../keygate-wire", features = ["phone"] }
 rcgen = { version = "0.14", default-features = false, features = ["ring", "zeroize"] }
 ring = "0.17"
-rustls = { version = "0.23", default-features = false, features = ["ring", "std"] }
+rustls = { version = "0.23", default-features = false, features = ["aws-lc-rs", "prefer-post-quantum", "std"] }
 serde_json = "1.0"
 ureq = { version = "3", default-features = false, features = ["rustls-no-provider", "platform-verifier"] }
 zeroize = "1.8"

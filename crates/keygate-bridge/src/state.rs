@@ -115,7 +115,7 @@ pub struct Shared {
 
 /// A certificate and key for one pairing, which the phone pins.
 fn new_certificate() -> Option<(Vec<u8>, Zeroizing<Vec<u8>>)> {
-    let key = rcgen::KeyPair::generate_for(&rcgen::PKCS_ECDSA_P256_SHA256).ok()?;
+    let key = rcgen::KeyPair::generate_for(&rcgen::PKCS_ECDSA_P384_SHA384).ok()?;
     let certificate = rcgen::CertificateParams::new(vec!["keygate".to_owned()]).ok()?.self_signed(&key).ok()?;
     Some((certificate.der().to_vec(), Zeroizing::new(key.serialize_der())))
 }

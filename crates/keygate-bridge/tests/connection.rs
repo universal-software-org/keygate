@@ -200,6 +200,17 @@ fn only_tls_1_3_is_spoken() {
 }
 
 #[test]
+fn tls_uses_post_quantum_kex_and_p384_cert() {
+    let (_bridge, phone) = paired("tls-pq-p384");
+    let session = phone.connect().expect("TLS 1.3 connection");
+    assert_eq!(session.negotiated_kx_group(), Some(rustls::NamedGroup::X25519MLKEM768));
+    let cert = session.peer_cert_der().expect("peer certificate");
+    // DER OID for secp384r1 (1.3.132.0.34)
+    let p384_oid: &[u8] = &[0x06, 0x05, 0x2b, 0x81, 0x04, 0x00, 0x22];
+    assert!(cert.windows(p384_oid.len()).any(|w| w == p384_oid), "certificate must use P-384");
+}
+
+#[test]
 fn a_fifth_connection_of_the_phone_closes_its_oldest() {
     let (_bridge, phone) = paired("five");
     let mut sessions: Vec<_> = (0..5).map(|_| phone.authenticated().unwrap()).collect();

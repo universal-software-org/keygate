@@ -31,11 +31,9 @@ pub use tailscale::{Network, forwards_to, parse_address, serve_status_from_json}
 /// Pushes that may wait to be sent.
 const PUSH_QUEUE: usize = 16;
 
-/// TLS's primitives, for the listener and the push. rustls wants its users on aws-lc-rs, whose post-quantum key exchange
-/// nothing here needs and which wants cmake and nasm to build for Windows.
-#[allow(deprecated)]
+/// TLS's primitives, for the listener and the push: aws-lc-rs with `prefer-post-quantum` (`X25519MLKEM768` first).
 fn provider() -> Arc<rustls::crypto::CryptoProvider> {
-    Arc::new(rustls::crypto::ring::default_provider())
+    Arc::new(rustls::crypto::aws_lc_rs::default_provider())
 }
 
 /// How long things may take.

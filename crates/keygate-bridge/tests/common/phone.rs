@@ -75,8 +75,7 @@ impl Session {
         fingerprint: [u8; 32],
         version: &'static rustls::SupportedProtocolVersion,
     ) -> Option<Session> {
-        #[allow(deprecated)]
-        let provider = Arc::new(rustls::crypto::ring::default_provider());
+        let provider = Arc::new(rustls::crypto::aws_lc_rs::default_provider());
         let config = ClientConfig::builder_with_provider(provider.clone())
             .with_protocol_versions(&[version])
             .ok()?
@@ -90,6 +89,16 @@ impl Session {
         let Some(ServerMessage::Hello { challenge }) = session.receive() else { return None };
         session.challenge = challenge.try_into().ok()?;
         Some(session)
+    }
+
+    #[allow(dead_code)]
+    pub fn negotiated_kx_group(&self) -> Option<rustls::NamedGroup> {
+        self.tls.conn.negotiated_key_exchange_group().map(|g| g.name())
+    }
+
+    #[allow(dead_code)]
+    pub fn peer_cert_der(&self) -> Option<Vec<u8>> {
+        self.tls.conn.peer_certificates()?.first().map(|c| c.as_ref().to_vec())
     }
 
     pub fn receive(&mut self) -> Option<ServerMessage> {
