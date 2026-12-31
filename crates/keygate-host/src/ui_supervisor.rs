@@ -12,8 +12,7 @@ use crate::bridge::cut;
 use crate::waiting::DEAF;
 
 /// Backoff schedule for repeated UI crashes before `Visible` arrives.
-const RESPAWN_BACKOFF: [Duration; 3] =
-    [Duration::from_millis(250), Duration::from_secs(1), Duration::from_secs(5)];
+const RESPAWN_BACKOFF: [Duration; 3] = [Duration::from_millis(250), Duration::from_secs(1), Duration::from_secs(5)];
 
 /// Pending SSH approval request tracked by [`UiSupervisor`].
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -260,10 +259,7 @@ impl UiSupervisor {
             self.after_layout_change(now, &mut effects);
         }
 
-        if self.live_session == 0
-            && self.respawn_at.is_some_and(|at| now >= at)
-            && (!self.open.is_empty() || self.main_open)
-        {
+        if self.live_session == 0 && self.respawn_at.is_some_and(|at| now >= at) && (!self.open.is_empty() || self.main_open) {
             self.spawn_and_sync(now, &mut effects);
         }
         effects
@@ -293,7 +289,8 @@ impl UiSupervisor {
     pub fn on_from_ui(&mut self, msg: FromUi, now: Duration) -> Vec<SupervisorEffect> {
         match msg {
             FromUi::Visible { session_id, layout_gen } => {
-                if self.is_live(session_id) && layout_gen == self.layout_gen && !self.open.is_empty() && self.visible_at.is_none() {
+                if self.is_live(session_id) && layout_gen == self.layout_gen && !self.open.is_empty() && self.visible_at.is_none()
+                {
                     self.visible_at = Some(now);
                     self.crash_streak = 0;
                 }
@@ -310,9 +307,7 @@ impl UiSupervisor {
                 let valid = match &choice {
                     ClickChoice::Once | ClickChoice::Window(_) | ClickChoice::Deny => self.is_open_unexpired(request_id, now),
                     ClickChoice::DenyAll => self.open.values().any(|r| now < r.until),
-                    ClickChoice::ApproveTicked(ids) => {
-                        !ids.is_empty() && ids.iter().all(|&id| self.is_open_unexpired(id, now))
-                    }
+                    ClickChoice::ApproveTicked(ids) => !ids.is_empty() && ids.iter().all(|&id| self.is_open_unexpired(id, now)),
                 };
                 if !valid {
                     return Vec::new();
@@ -376,10 +371,7 @@ impl UiSupervisor {
         if self.live_session == 0 {
             self.spawn_and_sync(now, &mut effects);
         } else {
-            effects.push(SupervisorEffect::Send(ToUi::ShowMain {
-                session_id: self.live_session,
-                page: self.main_page,
-            }));
+            effects.push(SupervisorEffect::Send(ToUi::ShowMain { session_id: self.live_session, page: self.main_page }));
         }
         effects
     }

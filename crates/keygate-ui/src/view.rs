@@ -111,14 +111,7 @@ mod tests {
 
     #[test]
     fn page_index_round_trips() {
-        let pages = [
-            MainPage::Locked,
-            MainPage::Allowed,
-            MainPage::History,
-            MainPage::Keys,
-            MainPage::Phone,
-            MainPage::About,
-        ];
+        let pages = [MainPage::Locked, MainPage::Allowed, MainPage::History, MainPage::Keys, MainPage::Phone, MainPage::About];
         for (i, page) in pages.into_iter().enumerate() {
             assert_eq!(page_to_index(page), i as i32);
             assert_eq!(index_to_page(i as i32), Some(page));

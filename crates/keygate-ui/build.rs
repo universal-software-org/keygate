@@ -23,11 +23,7 @@ fn main() {
     std::fs::write(&rc_path, format!("1 ICON \"{escaped_icon}\"\n")).expect("write keygate-ui.rc");
 
     let object = out_dir.join("keygate-ui.res.o");
-    let status = Command::new("x86_64-w64-mingw32-windres")
-        .arg(&rc_path)
-        .args(["-O", "coff", "-o"])
-        .arg(&object)
-        .status();
+    let status = Command::new("x86_64-w64-mingw32-windres").arg(&rc_path).args(["-O", "coff", "-o"]).arg(&object).status();
     if status.is_ok_and(|s| s.success()) {
         println!("cargo::rustc-link-arg-bins={}", object.display());
     }

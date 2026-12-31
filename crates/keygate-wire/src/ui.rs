@@ -16,14 +16,8 @@ pub const MAX_NAME: usize = 256;
 pub const MAX_COMMAND: usize = 4096;
 pub const MAX_BATCH: usize = 32;
 
-const MAIN_PAGES: [MainPage; 6] = [
-    MainPage::Locked,
-    MainPage::Allowed,
-    MainPage::History,
-    MainPage::Keys,
-    MainPage::Phone,
-    MainPage::About,
-];
+const MAIN_PAGES: [MainPage; 6] =
+    [MainPage::Locked, MainPage::Allowed, MainPage::History, MainPage::Keys, MainPage::Phone, MainPage::About];
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum MainPage {
@@ -67,27 +61,11 @@ pub struct PromptRow {
 
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub enum ToUi {
-    SyncPrompt {
-        session_id: u64,
-        layout_gen: u64,
-        deaf_ms: u32,
-        locked: bool,
-        rows: Vec<PromptRow>,
-    },
-    HidePrompt {
-        session_id: u64,
-        layout_gen: u64,
-    },
-    ShowMain {
-        session_id: u64,
-        page: MainPage,
-    },
-    HideMain {
-        session_id: u64,
-    },
-    Quit {
-        session_id: u64,
-    },
+    SyncPrompt { session_id: u64, layout_gen: u64, deaf_ms: u32, locked: bool, rows: Vec<PromptRow> },
+    HidePrompt { session_id: u64, layout_gen: u64 },
+    ShowMain { session_id: u64, page: MainPage },
+    HideMain { session_id: u64 },
+    Quit { session_id: u64 },
 }
 
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -109,20 +87,9 @@ pub enum MainUiEvent {
 
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub enum FromUi {
-    Visible {
-        session_id: u64,
-        layout_gen: u64,
-    },
-    Click {
-        session_id: u64,
-        request_id: u64,
-        layout_gen: u64,
-        choice: ClickChoice,
-    },
-    MainEvent {
-        session_id: u64,
-        event: MainUiEvent,
-    },
+    Visible { session_id: u64, layout_gen: u64 },
+    Click { session_id: u64, request_id: u64, layout_gen: u64, choice: ClickChoice },
+    MainEvent { session_id: u64, event: MainUiEvent },
 }
 
 impl ToUi {

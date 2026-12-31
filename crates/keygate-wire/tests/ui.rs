@@ -1,8 +1,8 @@
 use std::io::Cursor;
 
 use keygate_wire::ui::{
-    ClickChoice, FromUi, MAX_BATCH, MAX_COMMAND, MAX_FROM_UI, MAX_NAME, MAX_ROWS, MAX_TO_UI, MainPage, MainUiEvent,
-    PromptRow, ToUi, VERSION, read_from_ui, read_to_ui, write_from_ui, write_to_ui,
+    ClickChoice, FromUi, MAX_BATCH, MAX_COMMAND, MAX_FROM_UI, MAX_NAME, MAX_ROWS, MAX_TO_UI, MainPage, MainUiEvent, PromptRow,
+    ToUi, VERSION, read_from_ui, read_to_ui, write_from_ui, write_to_ui,
 };
 use keygate_wire::{WireError, frame};
 
@@ -61,22 +61,9 @@ fn to_ui_roundtrip_all_variants() {
         locked: false,
         rows: vec![sample_row(1), sample_row(2)],
     });
-    roundtrip_to_ui(&ToUi::SyncPrompt {
-        session_id: 1,
-        layout_gen: 1,
-        deaf_ms: 0,
-        locked: true,
-        rows: vec![],
-    });
+    roundtrip_to_ui(&ToUi::SyncPrompt { session_id: 1, layout_gen: 1, deaf_ms: 0, locked: true, rows: vec![] });
     roundtrip_to_ui(&ToUi::HidePrompt { session_id: 99, layout_gen: 100 });
-    for page in [
-        MainPage::Locked,
-        MainPage::Allowed,
-        MainPage::History,
-        MainPage::Keys,
-        MainPage::Phone,
-        MainPage::About,
-    ] {
+    for page in [MainPage::Locked, MainPage::Allowed, MainPage::History, MainPage::Keys, MainPage::Phone, MainPage::About] {
         roundtrip_to_ui(&ToUi::ShowMain { session_id: 3, page });
     }
     roundtrip_to_ui(&ToUi::HideMain { session_id: 4 });
@@ -158,30 +145,16 @@ fn rejects_invalid_tags_and_booleans() {
     assert_eq!(ToUi::decode(&bad_page), Err(WireError::Format));
 
     // Invalid bool in SyncPrompt locked field
-    let mut bad_bool = ToUi::SyncPrompt {
-        session_id: 1,
-        layout_gen: 1,
-        deaf_ms: 500,
-        locked: false,
-        rows: vec![],
-    }
-    .encode()
-    .unwrap()[4..]
-        .to_vec();
+    let mut bad_bool =
+        ToUi::SyncPrompt { session_id: 1, layout_gen: 1, deaf_ms: 500, locked: false, rows: vec![] }.encode().unwrap()[4..]
+            .to_vec();
     // [version(1), kind(1), session(8), gen(8), deaf(4), locked(1), count(4)]
     bad_bool[22] = 2;
     assert_eq!(ToUi::decode(&bad_bool), Err(WireError::Format));
 
     // Invalid ClickChoice tag
-    let mut bad_choice = FromUi::Click {
-        session_id: 1,
-        request_id: 1,
-        layout_gen: 1,
-        choice: ClickChoice::Once,
-    }
-    .encode()
-    .unwrap()[4..]
-        .to_vec();
+    let mut bad_choice =
+        FromUi::Click { session_id: 1, request_id: 1, layout_gen: 1, choice: ClickChoice::Once }.encode().unwrap()[4..].to_vec();
     *bad_choice.last_mut().unwrap() = 77;
     assert_eq!(FromUi::decode(&bad_choice), Err(WireError::Format));
 
@@ -195,16 +168,9 @@ fn rejects_invalid_tags_and_booleans() {
 fn rejects_invalid_utf8() {
     let mut row = sample_row(1);
     row.session = "abc".to_string();
-    let mut payload = ToUi::SyncPrompt {
-        session_id: 1,
-        layout_gen: 1,
-        deaf_ms: 500,
-        locked: false,
-        rows: vec![row],
-    }
-    .encode()
-    .unwrap()[4..]
-        .to_vec();
+    let mut payload =
+        ToUi::SyncPrompt { session_id: 1, layout_gen: 1, deaf_ms: 500, locked: false, rows: vec![row] }.encode().unwrap()[4..]
+            .to_vec();
     // Replace 'a' in "abc" with invalid UTF-8 byte 0xFF.
     let pos = payload.windows(3).position(|w| w == b"abc").expect("session bytes");
     payload[pos] = 0xFF;
@@ -239,13 +205,7 @@ fn rejects_over_limit_lengths_and_counts() {
     // Over-limit ApproveTicked batch
     let too_many_ids: Vec<u64> = (0..=MAX_BATCH as u64).collect();
     assert_eq!(
-        FromUi::Click {
-            session_id: 1,
-            request_id: 1,
-            layout_gen: 1,
-            choice: ClickChoice::ApproveTicked(too_many_ids),
-        }
-        .encode(),
+        FromUi::Click { session_id: 1, request_id: 1, layout_gen: 1, choice: ClickChoice::ApproveTicked(too_many_ids) }.encode(),
         Err(WireError::TooLarge)
     );
 

@@ -65,10 +65,8 @@ fn rule1_visible_before_deaf_slow_spawn() {
 
     // Even 3 seconds after arrive, before Visible arrives, still deaf.
     assert!(sup.is_deaf(ms(3_000)));
-    let click_early = sup.on_from_ui(
-        FromUi::Click { session_id: s, request_id: 1, layout_gen: g, choice: ClickChoice::Once },
-        ms(3_000),
-    );
+    let click_early =
+        sup.on_from_ui(FromUi::Click { session_id: s, request_id: 1, layout_gen: g, choice: ClickChoice::Once }, ms(3_000));
     assert!(accepted(&click_early).is_empty());
 
     // Now UI reports Visible at 3_000 ms; deaf window starts here!
@@ -91,18 +89,16 @@ fn rule2_deaf_blocks_click_until_500ms_after_visible() {
     sup.on_from_ui(FromUi::Visible { session_id: s, layout_gen: g }, ms(400));
     let almost = ms(400) + DEAF - ms(1);
     assert!(sup.is_deaf(almost));
-    assert!(accepted(&sup.on_from_ui(
-        FromUi::Click { session_id: s, request_id: 1, layout_gen: g, choice: ClickChoice::Once },
-        almost,
-    ))
-    .is_empty());
+    assert!(
+        accepted(
+            &sup.on_from_ui(FromUi::Click { session_id: s, request_id: 1, layout_gen: g, choice: ClickChoice::Once }, almost,)
+        )
+        .is_empty()
+    );
 
     let ready = ms(400) + DEAF;
     assert!(!sup.is_deaf(ready));
-    let eff = sup.on_from_ui(
-        FromUi::Click { session_id: s, request_id: 1, layout_gen: g, choice: ClickChoice::Once },
-        ready,
-    );
+    let eff = sup.on_from_ui(FromUi::Click { session_id: s, request_id: 1, layout_gen: g, choice: ClickChoice::Once }, ready);
     assert_eq!(accepted(&eff), vec![(1, ClickChoice::Once)]);
 }
 
@@ -141,10 +137,8 @@ fn rule3_exact_generation_only_on_mid_prompt_arrival() {
         ms(1_199),
     ))
     .is_empty());
-    let eff = sup.on_from_ui(
-        FromUi::Click { session_id: s, request_id: 1, layout_gen: g2, choice: ClickChoice::Once },
-        ms(1_200),
-    );
+    let eff =
+        sup.on_from_ui(FromUi::Click { session_id: s, request_id: 1, layout_gen: g2, choice: ClickChoice::Once }, ms(1_200));
     assert_eq!(accepted(&eff), vec![(1, ClickChoice::Once)]);
 }
 
@@ -172,15 +166,15 @@ fn rule4_crash_means_no_answer_and_respawns_with_fresh_deaf() {
 
     // New session must send Visible for g2 and wait a fresh 500ms.
     sup.on_from_ui(FromUi::Visible { session_id: s2, layout_gen: g2 }, ms(1_000));
-    assert!(accepted(&sup.on_from_ui(
-        FromUi::Click { session_id: s2, request_id: 1, layout_gen: g2, choice: ClickChoice::Window(300) },
-        ms(1_499),
-    ))
-    .is_empty());
-    let ok = sup.on_from_ui(
-        FromUi::Click { session_id: s2, request_id: 1, layout_gen: g2, choice: ClickChoice::Window(300) },
-        ms(1_500),
+    assert!(
+        accepted(&sup.on_from_ui(
+            FromUi::Click { session_id: s2, request_id: 1, layout_gen: g2, choice: ClickChoice::Window(300) },
+            ms(1_499),
+        ))
+        .is_empty()
     );
+    let ok = sup
+        .on_from_ui(FromUi::Click { session_id: s2, request_id: 1, layout_gen: g2, choice: ClickChoice::Window(300) }, ms(1_500));
     assert_eq!(accepted(&ok), vec![(1, ClickChoice::Window(300))]);
 }
 
@@ -202,21 +196,30 @@ fn rule5_old_session_ignored() {
     sup.on_from_ui(FromUi::Visible { session_id: s2, layout_gen: g2 }, ms(200));
 
     // Late Click from dead s1 is ignored (both with g1 and with g2).
-    assert!(accepted(&sup.on_from_ui(
-        FromUi::Click { session_id: s1, request_id: 1, layout_gen: g1, choice: ClickChoice::Once },
-        ms(1_000),
-    ))
-    .is_empty());
-    assert!(accepted(&sup.on_from_ui(
-        FromUi::Click { session_id: s1, request_id: 1, layout_gen: g2, choice: ClickChoice::Once },
-        ms(1_000),
-    ))
-    .is_empty());
+    assert!(
+        accepted(
+            &sup.on_from_ui(
+                FromUi::Click { session_id: s1, request_id: 1, layout_gen: g1, choice: ClickChoice::Once },
+                ms(1_000),
+            )
+        )
+        .is_empty()
+    );
+    assert!(
+        accepted(
+            &sup.on_from_ui(
+                FromUi::Click { session_id: s1, request_id: 1, layout_gen: g2, choice: ClickChoice::Once },
+                ms(1_000),
+            )
+        )
+        .is_empty()
+    );
 
     // Late MainEvent from dead s1 is ignored.
-    assert!(sup
-        .on_from_ui(FromUi::MainEvent { session_id: s1, event: MainUiEvent::SelectPage(MainPage::Keys) }, ms(1_000))
-        .is_empty());
+    assert!(
+        sup.on_from_ui(FromUi::MainEvent { session_id: s1, event: MainUiEvent::SelectPage(MainPage::Keys) }, ms(1_000))
+            .is_empty()
+    );
     assert!(!sup.main_open());
 }
 
@@ -230,11 +233,12 @@ fn rule6_no_stale_approval_after_external_close_or_expiry() {
     sup.on_from_ui(FromUi::Visible { session_id: s, layout_gen: g }, ms(0));
 
     // Request 1 expires at 1_000ms without tick called yet: click MUST still be rejected.
-    assert!(accepted(&sup.on_from_ui(
-        FromUi::Click { session_id: s, request_id: 1, layout_gen: g, choice: ClickChoice::Once },
-        ms(1_000),
-    ))
-    .is_empty());
+    assert!(
+        accepted(
+            &sup.on_from_ui(FromUi::Click { session_id: s, request_id: 1, layout_gen: g, choice: ClickChoice::Once }, ms(1_000),)
+        )
+        .is_empty()
+    );
 
     // Closed request 1 never re-opens on arrive.
     sup.tick(ms(1_000));
@@ -248,11 +252,12 @@ fn rule6_no_stale_approval_after_external_close_or_expiry() {
     assert_eq!(sup.live_session(), 0);
 
     // Late click for request 2 rejected.
-    assert!(accepted(&sup.on_from_ui(
-        FromUi::Click { session_id: s, request_id: 2, layout_gen: g, choice: ClickChoice::Once },
-        ms(2_000),
-    ))
-    .is_empty());
+    assert!(
+        accepted(
+            &sup.on_from_ui(FromUi::Click { session_id: s, request_id: 2, layout_gen: g, choice: ClickChoice::Once }, ms(2_000),)
+        )
+        .is_empty()
+    );
 }
 
 #[test]
@@ -263,10 +268,7 @@ fn rule7_exit_when_idle_and_respawn_on_next_request() {
     let g1 = sup.layout_gen();
     sup.on_from_ui(FromUi::Visible { session_id: s1, layout_gen: g1 }, ms(0));
 
-    let eff = sup.on_from_ui(
-        FromUi::Click { session_id: s1, request_id: 1, layout_gen: g1, choice: ClickChoice::Deny },
-        ms(500),
-    );
+    let eff = sup.on_from_ui(FromUi::Click { session_id: s1, request_id: 1, layout_gen: g1, choice: ClickChoice::Deny }, ms(500));
     assert_eq!(accepted(&eff), vec![(1, ClickChoice::Deny)]);
     // Broker closes request 1 after acting on the forwarded click -> quits UI when idle.
     let close_eff = sup.close_external(1, ms(510));
@@ -295,10 +297,7 @@ fn rule8_main_window_does_not_approve_or_close_requests() {
     assert!(sup.main_open());
     assert_eq!(sup.open_count(), 1);
 
-    let sel_eff = sup.on_from_ui(
-        FromUi::MainEvent { session_id: s, event: MainUiEvent::SelectPage(MainPage::Keys) },
-        ms(700),
-    );
+    let sel_eff = sup.on_from_ui(FromUi::MainEvent { session_id: s, event: MainUiEvent::SelectPage(MainPage::Keys) }, ms(700));
     assert!(accepted(&sel_eff).is_empty());
     assert_eq!(sup.open_count(), 1);
 
@@ -320,23 +319,18 @@ fn approve_ticked_and_deny_all_behave_safely() {
     sup.on_from_ui(FromUi::Visible { session_id: s, layout_gen: g }, ms(0));
 
     // Batch containing an expired id (req 1 expires at 2_000) is rejected completely.
-    assert!(accepted(&sup.on_from_ui(
-        FromUi::Click {
-            session_id: s,
-            request_id: 1,
-            layout_gen: g,
-            choice: ClickChoice::ApproveTicked(vec![1, 2]),
-        },
-        ms(2_000),
-    ))
-    .is_empty());
+    assert!(
+        accepted(&sup.on_from_ui(
+            FromUi::Click { session_id: s, request_id: 1, layout_gen: g, choice: ClickChoice::ApproveTicked(vec![1, 2]) },
+            ms(2_000),
+        ))
+        .is_empty()
+    );
     assert_eq!(sup.open_count(), 2);
 
     // DenyAll forwards Accept without closing rows until the broker closes them.
-    let eff = sup.on_from_ui(
-        FromUi::Click { session_id: s, request_id: 2, layout_gen: g, choice: ClickChoice::DenyAll },
-        ms(2_000),
-    );
+    let eff =
+        sup.on_from_ui(FromUi::Click { session_id: s, request_id: 2, layout_gen: g, choice: ClickChoice::DenyAll }, ms(2_000));
     assert_eq!(accepted(&eff), vec![(2, ClickChoice::DenyAll)]);
     assert_eq!(sup.open_count(), 2);
 
@@ -364,11 +358,12 @@ fn rule9_vault_lock_blocks_approve_and_bumps_generation() {
     assert!(lock_eff.iter().any(|e| matches!(e, SupervisorEffect::Send(ToUi::SyncPrompt { locked: true, .. }))));
 
     // Pre-lock click with old generation g1 is rejected.
-    assert!(accepted(&sup.on_from_ui(
-        FromUi::Click { session_id: s, request_id: 1, layout_gen: g1, choice: ClickChoice::Once },
-        ms(700),
-    ))
-    .is_empty());
+    assert!(
+        accepted(
+            &sup.on_from_ui(FromUi::Click { session_id: s, request_id: 1, layout_gen: g1, choice: ClickChoice::Once }, ms(700),)
+        )
+        .is_empty()
+    );
 
     // Even after Visible(g2) + DEAF, approve clicks are rejected while locked, but Deny is allowed.
     sup.on_from_ui(FromUi::Visible { session_id: s, layout_gen: g2 }, ms(700));
@@ -377,15 +372,15 @@ fn rule9_vault_lock_blocks_approve_and_bumps_generation() {
         ms(1_200),
     ))
     .is_empty());
-    assert!(accepted(&sup.on_from_ui(
-        FromUi::Click { session_id: s, request_id: 1, layout_gen: g2, choice: ClickChoice::ApproveTicked(vec![1]) },
-        ms(1_200),
-    ))
-    .is_empty());
-    let deny_eff = sup.on_from_ui(
-        FromUi::Click { session_id: s, request_id: 1, layout_gen: g2, choice: ClickChoice::Deny },
-        ms(1_200),
+    assert!(
+        accepted(&sup.on_from_ui(
+            FromUi::Click { session_id: s, request_id: 1, layout_gen: g2, choice: ClickChoice::ApproveTicked(vec![1]) },
+            ms(1_200),
+        ))
+        .is_empty()
     );
+    let deny_eff =
+        sup.on_from_ui(FromUi::Click { session_id: s, request_id: 1, layout_gen: g2, choice: ClickChoice::Deny }, ms(1_200));
     assert_eq!(accepted(&deny_eff), vec![(1, ClickChoice::Deny)]);
 }
 
@@ -455,7 +450,9 @@ fn open_main_during_backoff_syncs_open_requests_and_bumps_gen() {
     let s3 = sup.live_session();
     assert_eq!(spawned(&eff), vec![s3]);
     assert!(sup.layout_gen() > gen_before);
-    assert!(eff.iter().any(|e| matches!(e, SupervisorEffect::Send(ToUi::SyncPrompt { session_id, rows, .. }) if *session_id == s3 && rows.len() == 1)));
+    assert!(eff.iter().any(
+        |e| matches!(e, SupervisorEffect::Send(ToUi::SyncPrompt { session_id, rows, .. }) if *session_id == s3 && rows.len() == 1)
+    ));
     assert!(eff.iter().any(|e| matches!(e, SupervisorEffect::Send(ToUi::ShowMain { session_id, .. }) if *session_id == s3)));
 }
 
@@ -479,7 +476,9 @@ fn close_main_during_backoff_preserves_respawn_for_open_requests() {
     let tick_eff = sup.tick(ms(270));
     let s3 = sup.live_session();
     assert_eq!(spawned(&tick_eff), vec![s3]);
-    assert!(tick_eff.iter().any(|e| matches!(e, SupervisorEffect::Send(ToUi::SyncPrompt { session_id, rows, .. }) if *session_id == s3 && rows.len() == 1)));
+    assert!(tick_eff.iter().any(
+        |e| matches!(e, SupervisorEffect::Send(ToUi::SyncPrompt { session_id, rows, .. }) if *session_id == s3 && rows.len() == 1)
+    ));
 }
 
 #[test]
@@ -584,10 +583,8 @@ fn stateful_property_test_all_eight_rules() {
                 };
                 let vis_before = sup.visible_at();
                 let locked_before = sup.locked();
-                let eff = sup.on_from_ui(
-                    FromUi::Click { session_id: s, request_id: r, layout_gen: g, choice: choice.clone() },
-                    now,
-                );
+                let eff =
+                    sup.on_from_ui(FromUi::Click { session_id: s, request_id: r, layout_gen: g, choice: choice.clone() }, now);
                 for (acc_id, acc_choice) in accepted(&eff) {
                     // Rule 2: deafBlocksClick
                     assert!(vis_before.is_some(), "accepted click before Visible");
@@ -605,10 +602,7 @@ fn stateful_property_test_all_eight_rules() {
                     }
                     // Rule 9: lockedBlocksApprove
                     if locked_before {
-                        assert!(
-                            matches!(acc_choice, ClickChoice::Deny | ClickChoice::DenyAll),
-                            "accepted approve while locked"
-                        );
+                        assert!(matches!(acc_choice, ClickChoice::Deny | ClickChoice::DenyAll), "accepted approve while locked");
                     }
                 }
                 eff
@@ -664,10 +658,8 @@ fn stateful_property_test_all_eight_rules() {
                 } else {
                     live_before
                 };
-                let eff = sup.on_from_ui(
-                    FromUi::MainEvent { session_id: s, event: MainUiEvent::SelectPage(MainPage::About) },
-                    now,
-                );
+                let eff =
+                    sup.on_from_ui(FromUi::MainEvent { session_id: s, event: MainUiEvent::SelectPage(MainPage::About) }, now);
                 assert!(accepted(&eff).is_empty());
                 assert_eq!(sup.open_count(), open_before);
                 eff

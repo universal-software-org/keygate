@@ -38,8 +38,8 @@ fn restrict_process_dacl() {
         ConvertSidToStringSidW, ConvertStringSecurityDescriptorToSecurityDescriptorW, SDDL_REVISION_1,
     };
     use windows_sys::Win32::Security::{
-        DACL_SECURITY_INFORMATION, GetTokenInformation, PSECURITY_DESCRIPTOR, SetKernelObjectSecurity, TOKEN_QUERY,
-        TOKEN_USER, TokenUser,
+        DACL_SECURITY_INFORMATION, GetTokenInformation, PSECURITY_DESCRIPTOR, SetKernelObjectSecurity, TOKEN_QUERY, TOKEN_USER,
+        TokenUser,
     };
     use windows_sys::Win32::System::Threading::{GetCurrentProcess, OpenProcessToken};
     // Terminate, query limited info, and wait only: blocks same-user memory writes and handle duplication.
@@ -69,12 +69,11 @@ fn restrict_process_dacl() {
         }
         let sid = String::from_utf16_lossy(core::slice::from_raw_parts(sid_ptr, len));
         let _ = LocalFree(sid_ptr.cast());
-        let sddl: Vec<u16> = format!("D:P(A;;{PROCESS_OTHERS};;;{sid})(A;;{PROCESS_OTHERS};;;OW)(A;;GA;;;SY)")
-            .encode_utf16()
-            .chain([0])
-            .collect();
+        let sddl: Vec<u16> =
+            format!("D:P(A;;{PROCESS_OTHERS};;;{sid})(A;;{PROCESS_OTHERS};;;OW)(A;;GA;;;SY)").encode_utf16().chain([0]).collect();
         let mut sd: PSECURITY_DESCRIPTOR = core::ptr::null_mut();
-        if ConvertStringSecurityDescriptorToSecurityDescriptorW(sddl.as_ptr(), SDDL_REVISION_1, &mut sd, core::ptr::null_mut()) != 0
+        if ConvertStringSecurityDescriptorToSecurityDescriptorW(sddl.as_ptr(), SDDL_REVISION_1, &mut sd, core::ptr::null_mut())
+            != 0
             && !sd.is_null()
         {
             let _ = SetKernelObjectSecurity(GetCurrentProcess(), DACL_SECURITY_INFORMATION, sd);
@@ -207,9 +206,10 @@ fn sync_rows_to_ui(ui: &ApprovalPrompt, state: &PromptState, now: Instant) {
 
     let model = &state.rows_model;
     let same_ids = model.row_count() == items.len()
-        && items.iter().enumerate().all(|(i, item)| {
-            model.row_data(i).is_some_and(|existing| existing.request_id == item.request_id)
-        });
+        && items
+            .iter()
+            .enumerate()
+            .all(|(i, item)| model.row_data(i).is_some_and(|existing| existing.request_id == item.request_id));
     if same_ids {
         for (i, item) in items.into_iter().enumerate() {
             model.set_row_data(i, item);
@@ -265,9 +265,7 @@ fn apply_prompt_win32_style(ui: &ApprovalPrompt) {
 #[cfg(target_os = "windows")]
 fn apply_main_win32_style(ui: &MainWindow) {
     use slint::winit_030::winit::raw_window_handle::{HasWindowHandle, RawWindowHandle};
-    use windows_sys::Win32::Graphics::Dwm::{
-        DWMWA_CAPTION_COLOR, DWMWA_USE_IMMERSIVE_DARK_MODE, DwmSetWindowAttribute,
-    };
+    use windows_sys::Win32::Graphics::Dwm::{DWMWA_CAPTION_COLOR, DWMWA_USE_IMMERSIVE_DARK_MODE, DwmSetWindowAttribute};
     use windows_sys::Win32::System::LibraryLoader::GetModuleHandleW;
     use windows_sys::Win32::UI::WindowsAndMessaging::{ICON_BIG, ICON_SMALL, LoadIconW, SendMessageW, WM_SETICON};
     let dark = ui.global::<Theme>().get_dark();

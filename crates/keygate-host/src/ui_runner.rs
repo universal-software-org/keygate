@@ -206,21 +206,23 @@ impl Runner {
                 dead.terminate();
             }
             let _ = self.self_tx.send(UiCmd::ChildExited { session_id });
-        } else if is_quit
-            && let Some(child) = self.live.take()
-        {
+        } else if is_quit && let Some(child) = self.live.take() {
             child.reap_gracefully();
         }
     }
 
     fn forward_accept(&self, request_id: u64, choice: ClickChoice) {
         let msg = match choice {
-            ClickChoice::Once => self.from_wire.get(&request_id).copied().map(|id| Msg::Click { rows: vec![id], choice: Choice::Once }),
+            ClickChoice::Once => {
+                self.from_wire.get(&request_id).copied().map(|id| Msg::Click { rows: vec![id], choice: Choice::Once })
+            }
             ClickChoice::Window(secs) => match (self.from_wire.get(&request_id).copied(), window_from_secs(secs)) {
                 (Some(id), Some(wt)) => Some(Msg::Click { rows: vec![id], choice: Choice::Window(wt) }),
                 _ => None,
             },
-            ClickChoice::Deny => self.from_wire.get(&request_id).copied().map(|id| Msg::Click { rows: vec![id], choice: Choice::Deny }),
+            ClickChoice::Deny => {
+                self.from_wire.get(&request_id).copied().map(|id| Msg::Click { rows: vec![id], choice: Choice::Deny })
+            }
             ClickChoice::DenyAll => {
                 let rows: Vec<RequestId> = self.from_wire.values().copied().collect();
                 (!rows.is_empty()).then_some(Msg::Click { rows, choice: Choice::Deny })
@@ -272,8 +274,7 @@ impl Runner {
                         effects.extend(self.supervisor.hide_row(wire_id, now));
                     }
                 }
-                let to_reshow: Vec<u64> =
-                    self.hidden_for_approving.iter().copied().filter(|w| !target.contains(w)).collect();
+                let to_reshow: Vec<u64> = self.hidden_for_approving.iter().copied().filter(|w| !target.contains(w)).collect();
                 self.hidden_for_approving.retain(|w| target.contains(w));
                 for wire_id in to_reshow {
                     effects.extend(self.supervisor.reshow_row(wire_id, now));
@@ -388,10 +389,10 @@ pub fn start_ui_runner_with_fallback(
 #[cfg(test)]
 mod tests {
     use super::*;
-    use std::sync::Mutex;
     use keygate_core::agent::{Connection, Incoming};
     use keygate_core::machine::{Machine, ROW_TIMEOUT};
     use keygate_wire::ui::{read_to_ui, write_from_ui};
+    use std::sync::Mutex;
 
     struct Pipe {
         buf: Arc<Mutex<std::collections::VecDeque<u8>>>,

@@ -102,7 +102,11 @@ impl<'a> Reader<'a> {
     pub(crate) fn option<T>(&mut self, read: impl FnOnce(&mut Self) -> Result<T, WireError>) -> Result<Option<T>, WireError> {
         if self.bool()? { read(self).map(Some) } else { Ok(None) }
     }
-    pub(crate) fn list<T>(&mut self, limit: usize, mut read: impl FnMut(&mut Self) -> Result<T, WireError>) -> Result<Vec<T>, WireError> {
+    pub(crate) fn list<T>(
+        &mut self,
+        limit: usize,
+        mut read: impl FnMut(&mut Self) -> Result<T, WireError>,
+    ) -> Result<Vec<T>, WireError> {
         (0..self.count(limit)?).map(|_| read(self)).collect()
     }
     pub(crate) fn end<T>(self, message: T) -> Result<T, WireError> {

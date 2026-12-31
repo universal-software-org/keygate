@@ -71,7 +71,10 @@ impl UiSpawn for UiBinary {
     }
 }
 
-fn spawn_in_job(program: &std::path::Path, args: Option<&str>) -> io::Result<(io::PipeWriter, io::PipeReader, OwnedHandle, OwnedHandle)> {
+fn spawn_in_job(
+    program: &std::path::Path,
+    args: Option<&str>,
+) -> io::Result<(io::PipeWriter, io::PipeReader, OwnedHandle, OwnedHandle)> {
     super::harden::with_child_dacl(|| {
         let (stdin, input) = io::pipe()?;
         let (output, stdout) = io::pipe()?;
