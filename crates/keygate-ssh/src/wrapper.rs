@@ -30,7 +30,8 @@ pub fn run(name: &str, args: &[OsString]) -> ExitCode {
         return ExitCode::from(127);
     }
     let mut command = args.to_vec();
-    if !tag::given_tag(name, &args[1..]) {
+    let parsed = tag::parse(name, &args[1..]);
+    if !parsed.given_tag {
         match proof() {
             Ok(proof) => {
                 command.splice(1..1, ["-o".into(), format!("Tag={proof}").into()]);
@@ -38,6 +39,9 @@ pub fn run(name: &str, args: &[OsString]) -> ExitCode {
             Err(why) if debug => eprintln!("keygate-ssh: no session proof: {why}"),
             Err(_) => {}
         }
+    }
+    if parsed.detach_tty_stdin {
+        sys::detach_tty_stdin();
     }
     let error = sys::exec(program.as_os_str(), &command);
     eprintln!("keygate-ssh: cannot run {}: {error}", program.display());

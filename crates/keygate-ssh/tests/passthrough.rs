@@ -6,6 +6,7 @@ mod common;
 
 use std::ffi::OsStr;
 use std::io::{BufRead, BufReader, Read, Write};
+use std::os::fd::{FromRawFd, OwnedFd};
 use std::os::unix::ffi::OsStrExt;
 use std::process::{Command, Stdio};
 
@@ -99,4 +100,46 @@ fn a_missing_program_is_reported() {
     let out = run(f.plain("ssh.exe", "").env("KEYGATE_SSH_DIR", f.root.join("none")));
     assert_eq!(out.status.code(), Some(127));
     assert!(String::from_utf8_lossy(&out.stderr).contains("cannot run"));
+}
+
+fn open_pty() -> (OwnedFd, OwnedFd) {
+    let (mut master, mut slave) = (-1, -1);
+    // SAFETY: valid out-pointers for master/slave fds; no name/termios/winsize requested.
+    let rc = unsafe { libc::openpty(&mut master, &mut slave, std::ptr::null_mut(), std::ptr::null_mut(), std::ptr::null_mut()) };
+    assert_eq!(rc, 0, "openpty failed");
+    // SAFETY: `openpty` returned two newly owned file descriptors.
+    unsafe { (OwnedFd::from_raw_fd(master), OwnedFd::from_raw_fd(slave)) }
+}
+
+/// On a headless PTY, non-interactive invocations detach TTY stdin to `/dev/null` so WSL interop does not hang,
+/// while interactive sessions and piped stdin remain untouched.
+#[test]
+fn non_interactive_tty_stdin_is_detached_while_interactive_and_piped_are_kept() {
+    let f = Fixture::new();
+    let probe = "if [ -t 0 ]; then echo tty; else echo notty; fi";
+
+    for (name, args, expect) in [
+        ("ssh.exe", &["-o", "BatchMode=yes", "host", "echo ok"][..], "notty\n"),
+        ("ssh.exe", &["-n", "host"][..], "notty\n"),
+        ("ssh.exe", &["-o", "BatchMode=yes", "-T", "host"][..], "notty\n"),
+        ("scp.exe", &["-B", "src", "host:dst"][..], "notty\n"),
+        ("ssh.exe", &["host"][..], "tty\n"),
+        ("ssh.exe", &["-o", "BatchMode=yes", "host"][..], "tty\n"),
+        ("ssh.exe", &["-o", "BatchMode=yes", "-t", "host", "top"][..], "tty\n"),
+    ] {
+        let (_master, slave) = open_pty();
+        let mut cmd = f.plain(name, probe);
+        cmd.args(args).stdin(Stdio::from(slave));
+        let out = run(&mut cmd);
+        assert!(out.status.success(), "{name} {args:?}: {:?}", out.stderr);
+        assert_eq!(String::from_utf8_lossy(&out.stdout), expect, "{name} {args:?}");
+    }
+
+    // Piped stdin must still pass through even with BatchMode=yes and a remote command.
+    let mut piped = f.plain("ssh.exe", "cat");
+    piped.args(["-o", "BatchMode=yes", "host", "cat"]).stdin(Stdio::piped()).stdout(Stdio::piped()).stderr(Stdio::piped());
+    let mut child = piped.spawn().unwrap();
+    child.stdin.take().unwrap().write_all(b"payload").unwrap();
+    let out = child.wait_with_output().unwrap();
+    assert_eq!(out.stdout, b"payload");
 }

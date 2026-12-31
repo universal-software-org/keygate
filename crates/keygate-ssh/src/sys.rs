@@ -30,6 +30,23 @@ fn check(result: libc::c_long) -> io::Result<libc::c_long> {
     if result < 0 { Err(io::Error::last_os_error()) } else { Ok(result) }
 }
 
+/// Redirects stdin to `/dev/null` when stdin is a terminal, preventing WSL2 ConPTY hangs on headless PTYs.
+pub fn detach_tty_stdin() {
+    // SAFETY: `isatty`, `open`, `dup2`, and `close` take scalar fds and a static NUL-terminated path.
+    unsafe {
+        if libc::isatty(libc::STDIN_FILENO) != 1 {
+            return;
+        }
+        let fd = libc::open(c"/dev/null".as_ptr(), libc::O_RDONLY);
+        if fd >= 0 {
+            let _ = libc::dup2(fd, libc::STDIN_FILENO);
+            if fd != libc::STDIN_FILENO {
+                libc::close(fd);
+            }
+        }
+    }
+}
+
 /// Replaces this process with `program`, leaving the environment, descriptors, folder and signal settings as they came.
 /// Returns only on failure.
 pub fn exec(program: &OsStr, args: &[OsString]) -> io::Error {
