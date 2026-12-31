@@ -13,7 +13,7 @@ use std::sync::{Arc, Mutex};
 use std::time::Duration;
 
 use keygate_core::machine::RequestId;
-use keygate_host::ui_runner::{UiRunnerHandle, start_ui_runner};
+use keygate_host::ui_runner::{UiRunnerHandle, start_ui_runner_with_fallback};
 use keygate_win::broker::{
     Clock, Desktop, Job, KeysView, LogEntry, Msg, News, Notice, PairView, RowView, ScanView, VaultView, WindowRow,
 };
@@ -95,6 +95,8 @@ enum UiCommand {
     UpdateDownloaded {
         result: Result<(), String>,
     },
+    /// Automatic fallback to Win32 `prompt` after repeated `keygate-ui.exe` failures before `Visible`.
+    FallbackWin32,
     Finished,
 }
 
@@ -309,7 +311,13 @@ impl MainWindow {
             let prefs = UpdateState::load(&dir);
             let slint_ui = if std::env::var_os("KEYGATE_WIN32_UI").is_none() {
                 super::child::UiBinary::beside_this_program().ok().map(|bin| {
-                    let runner = start_ui_runner(Box::new(bin), broker.clone(), Arc::new(|| SystemClock.now()));
+                    let fb_link = Link { queue: queue.clone(), window: window.0 as isize, log: log.clone() };
+                    let runner = start_ui_runner_with_fallback(
+                        Box::new(bin),
+                        broker.clone(),
+                        Arc::new(|| SystemClock.now()),
+                        Some(Box::new(move || fb_link.post(UiCommand::FallbackWin32))),
+                    );
                     runner.set_locked(true);
                     runner
                 })
@@ -526,6 +534,9 @@ fn run_commands(window: HWND) {
                 sync_both(Raise::Keep);
             }
             Some(UiCommand::Approving(rows)) => {
+                if let Some(runner) = state(|s| s.slint_ui.clone()).flatten() {
+                    runner.set_approving(rows.clone());
+                }
                 let front = state(|s| s.waiting.approving(rows, now)) == Some(true);
                 sync_both(if front { Raise::Front } else { Raise::Keep });
             }
@@ -694,6 +705,14 @@ fn run_commands(window: HWND) {
                     }
                 });
                 window::sync(Show::Keep);
+            }
+            Some(UiCommand::FallbackWin32) => {
+                state(|s| {
+                    if let Some(runner) = s.slint_ui.take() {
+                        runner.shutdown();
+                    }
+                });
+                sync_both(Raise::Front);
             }
             Some(UiCommand::Finished) => {
                 if let Some(runner) = state(|s| s.slint_ui.take()).flatten() {

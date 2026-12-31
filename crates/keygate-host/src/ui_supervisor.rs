@@ -210,7 +210,7 @@ impl UiSupervisor {
         effects
     }
 
-    /// Temporarily hides a row on screen lock (`HideRow`) without permanently closing it.
+    /// Temporarily hides a row on screen lock or while Hello is up (`HideRow`) without permanently closing it.
     pub fn hide_row(&mut self, request_id: u64, now: Duration) -> Vec<SupervisorEffect> {
         let Some(req) = self.open.remove(&request_id) else {
             return Vec::new();
@@ -219,6 +219,14 @@ impl UiSupervisor {
         let mut effects = Vec::new();
         self.after_layout_change(now, &mut effects);
         effects
+    }
+
+    /// Re-shows a row previously hidden by [`Self::hide_row`].
+    pub fn reshow_row(&mut self, request_id: u64, now: Duration) -> Vec<SupervisorEffect> {
+        let Some(req) = self.hidden.remove(&request_id) else {
+            return Vec::new();
+        };
+        self.arrive(req, now)
     }
 
     /// Updates vault lock state (`lockedBlocksApprove`). Bumps `layout_gen` and clears `visible_at` if requests are open.

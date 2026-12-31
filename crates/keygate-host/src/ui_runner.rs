@@ -15,6 +15,7 @@ use crate::ui_supervisor::{SupervisorEffect, UiRequest, UiSupervisor};
 
 const TICK_INTERVAL: Duration = Duration::from_millis(200);
 const QUIT_REAP_GRACE: Duration = Duration::from_secs(2);
+const MAX_UNSEEN_FAILURES: u32 = 3;
 
 /// Inherited-pipe child process running `keygate-ui`.
 pub struct UiChild {
@@ -37,6 +38,7 @@ pub fn window_from_secs(secs: u32) -> Option<WindowTime> {
 enum UiCmd {
     ShowRow(RowView),
     CloseRow(RequestId),
+    SetApproving(Vec<RequestId>),
     SetLocked(bool),
     SetVaultTime(VaultTime),
     OpenMain,
@@ -59,6 +61,10 @@ impl UiRunnerHandle {
 
     pub fn close_row(&self, id: RequestId) {
         let _ = self.tx.send(UiCmd::CloseRow(id));
+    }
+
+    pub fn set_approving(&self, rows: Vec<RequestId>) {
+        let _ = self.tx.send(UiCmd::SetApproving(rows));
     }
 
     pub fn set_locked(&self, locked: bool) {
@@ -110,11 +116,15 @@ struct Runner {
     broker: Sender<Msg>,
     self_tx: Sender<UiCmd>,
     clock: Arc<dyn Fn() -> Duration + Send + Sync>,
+    on_fallback: Option<Box<dyn FnOnce() + Send>>,
     live: Option<LiveChild>,
     next_wire_id: u64,
     to_wire: BTreeMap<RequestId, u64>,
     from_wire: BTreeMap<u64, RequestId>,
+    hidden_for_approving: Vec<u64>,
     vault_time: VaultTime,
+    saw_visible_session: u64,
+    consecutive_unseen_failures: u32,
 }
 
 impl Runner {
@@ -248,10 +258,28 @@ impl Runner {
             UiCmd::CloseRow(id) => match self.to_wire.remove(&id) {
                 Some(wire_id) => {
                     self.from_wire.remove(&wire_id);
+                    self.hidden_for_approving.retain(|&w| w != wire_id);
                     self.supervisor.close_external(wire_id, now)
                 }
                 None => Vec::new(),
             },
+            UiCmd::SetApproving(rows) => {
+                let target: Vec<u64> = rows.iter().filter_map(|id| self.to_wire.get(id).copied()).collect();
+                let mut effects = Vec::new();
+                for &wire_id in &target {
+                    if !self.hidden_for_approving.contains(&wire_id) {
+                        self.hidden_for_approving.push(wire_id);
+                        effects.extend(self.supervisor.hide_row(wire_id, now));
+                    }
+                }
+                let to_reshow: Vec<u64> =
+                    self.hidden_for_approving.iter().copied().filter(|w| !target.contains(w)).collect();
+                self.hidden_for_approving.retain(|w| target.contains(w));
+                for wire_id in to_reshow {
+                    effects.extend(self.supervisor.reshow_row(wire_id, now));
+                }
+                effects
+            }
             UiCmd::SetLocked(locked) => self.supervisor.set_locked(locked, now),
             UiCmd::SetVaultTime(time) => {
                 self.vault_time = time;
@@ -263,10 +291,28 @@ impl Runner {
                 if session_id != self.supervisor.live_session() {
                     Vec::new()
                 } else {
+                    if matches!(msg, FromUi::Visible { .. }) {
+                        self.saw_visible_session = session_id;
+                        self.consecutive_unseen_failures = 0;
+                    }
                     self.supervisor.on_from_ui(msg, now)
                 }
             }
-            UiCmd::ChildExited { session_id } => self.supervisor.on_ui_exit(session_id, now),
+            UiCmd::ChildExited { session_id } => {
+                if session_id != 0 && self.saw_visible_session != session_id {
+                    self.consecutive_unseen_failures = self.consecutive_unseen_failures.saturating_add(1);
+                    if self.consecutive_unseen_failures >= MAX_UNSEEN_FAILURES
+                        && let Some(cb) = self.on_fallback.take()
+                    {
+                        if let Some(old) = self.live.take() {
+                            old.terminate();
+                        }
+                        cb();
+                        return false;
+                    }
+                }
+                self.supervisor.on_ui_exit(session_id, now)
+            }
             UiCmd::Shutdown => {
                 if let Some(old) = self.live.take() {
                     old.terminate();
@@ -285,6 +331,17 @@ pub fn start_ui_runner(
     broker: Sender<Msg>,
     clock: Arc<dyn Fn() -> Duration + Send + Sync>,
 ) -> UiRunnerHandle {
+    start_ui_runner_with_fallback(spawn, broker, clock, None)
+}
+
+/// Like [`start_ui_runner`], but invokes `on_fallback` and stops respawning if `keygate-ui` fails to start or exits
+/// before reporting `Visible` three consecutive times.
+pub fn start_ui_runner_with_fallback(
+    spawn: Box<dyn UiSpawn>,
+    broker: Sender<Msg>,
+    clock: Arc<dyn Fn() -> Duration + Send + Sync>,
+    on_fallback: Option<Box<dyn FnOnce() + Send>>,
+) -> UiRunnerHandle {
     let (tx, rx) = mpsc::channel::<UiCmd>();
     let self_tx = tx.clone();
     thread::spawn(move || {
@@ -294,11 +351,15 @@ pub fn start_ui_runner(
             broker,
             self_tx,
             clock,
+            on_fallback,
             live: None,
             next_wire_id: 1,
             to_wire: BTreeMap::new(),
             from_wire: BTreeMap::new(),
+            hidden_for_approving: Vec::new(),
             vault_time: VaultTime::Hours4,
+            saw_visible_session: 0,
+            consecutive_unseen_failures: 0,
         };
         loop {
             match rx.recv_timeout(TICK_INTERVAL) {
@@ -465,6 +526,19 @@ mod tests {
         id
     }
 
+    fn sample_row(id: RequestId) -> RowView {
+        RowView {
+            id,
+            key: "id_ed25519".into(),
+            server: Server::Pinned("prod-01".into()),
+            session: Some("deploy".into()),
+            command: "uptime".into(),
+            window: Some(WindowTime::Hour),
+            shared: false,
+            until: Duration::from_secs(10) + ROW_TIMEOUT,
+        }
+    }
+
     #[test]
     fn window_from_secs_matches_known_values() {
         assert_eq!(window_from_secs(900), Some(WindowTime::Minutes15));
@@ -475,26 +549,22 @@ mod tests {
         assert_eq!(window_from_secs(123), None);
     }
 
+    fn atomic_clock(initial_ms: u64) -> (Arc<std::sync::atomic::AtomicU64>, Arc<dyn Fn() -> Duration + Send + Sync>) {
+        let now_ms = Arc::new(std::sync::atomic::AtomicU64::new(initial_ms));
+        let clock_ms = Arc::clone(&now_ms);
+        let clock = Arc::new(move || Duration::from_millis(clock_ms.load(std::sync::atomic::Ordering::SeqCst)));
+        (now_ms, clock)
+    }
+
     #[test]
     fn runner_spawns_sends_sync_forwards_click_and_quits_on_close() {
         let (broker_tx, broker_rx) = mpsc::channel();
         let (ev_tx, ev_rx) = mpsc::channel();
-        let now_ms = Arc::new(std::sync::atomic::AtomicU64::new(10_000));
-        let clock_ms = Arc::clone(&now_ms);
-        let clock = Arc::new(move || Duration::from_millis(clock_ms.load(std::sync::atomic::Ordering::SeqCst)));
+        let (now_ms, clock) = atomic_clock(10_000);
         let handle = start_ui_runner(Box::new(MockSpawn { events: ev_tx, now_ms }), broker_tx, clock);
 
         let id = make_request_id();
-        handle.show_row(RowView {
-            id,
-            key: "id_ed25519".into(),
-            server: Server::Pinned("prod-01".into()),
-            session: Some("deploy".into()),
-            command: "uptime".into(),
-            window: Some(WindowTime::Hour),
-            shared: false,
-            until: Duration::from_secs(10) + ROW_TIMEOUT,
-        });
+        handle.show_row(sample_row(id));
 
         let ev = ev_rx.recv_timeout(Duration::from_secs(2)).expect("expected sync event");
         assert!(ev.starts_with("sync:1:"), "got {ev}");
@@ -523,6 +593,91 @@ mod tests {
         }
         assert!(saw_quit, "expected UI to quit after closing last row");
         assert!(saw_reap, "expected UI child to be reaped gracefully after quit");
+        handle.shutdown();
+    }
+
+    struct PassiveSpawn {
+        events: Sender<String>,
+    }
+
+    impl UiSpawn for PassiveSpawn {
+        fn spawn(&mut self) -> io::Result<UiChild> {
+            let (host_in, mut child_in) = Pipe::pair();
+            let (mut child_out, host_out) = Pipe::pair();
+            let events = self.events.clone();
+            thread::spawn(move || {
+                while let Ok(Some(msg)) = read_to_ui(&mut child_in) {
+                    match msg {
+                        ToUi::SyncPrompt { session_id, layout_gen, rows, .. } => {
+                            let _ = events.send(format!("sync:{session_id}:{layout_gen}:{}", rows.len()));
+                            let _ = write_from_ui(&mut child_out, &FromUi::Visible { session_id, layout_gen });
+                        }
+                        ToUi::HidePrompt { session_id, layout_gen } => {
+                            let _ = events.send(format!("hide:{session_id}:{layout_gen}"));
+                        }
+                        ToUi::Quit { session_id } => {
+                            let _ = events.send(format!("quit:{session_id}"));
+                            break;
+                        }
+                        _ => {}
+                    }
+                }
+            });
+            Ok(UiChild { input: Box::new(host_in), output: Box::new(host_out), reap: Box::new(|_| {}) })
+        }
+    }
+
+    #[test]
+    fn approving_hides_prompt_during_hello_and_reshows_after() {
+        let (broker_tx, _broker_rx) = mpsc::channel();
+        let (ev_tx, ev_rx) = mpsc::channel();
+        let (_now_ms, clock) = atomic_clock(10_000);
+        let handle = start_ui_runner(Box::new(PassiveSpawn { events: ev_tx }), broker_tx, clock);
+
+        let id = make_request_id();
+        handle.show_row(sample_row(id));
+        assert!(ev_rx.recv_timeout(Duration::from_secs(2)).unwrap().starts_with("sync:1:"));
+
+        handle.set_approving(vec![id]);
+        assert!(ev_rx.recv_timeout(Duration::from_secs(2)).unwrap().starts_with("quit:1"));
+
+        handle.set_approving(vec![]);
+        assert!(ev_rx.recv_timeout(Duration::from_secs(2)).unwrap().starts_with("sync:2:"));
+        handle.shutdown();
+    }
+
+    struct FailingSpawn {
+        attempts: Arc<std::sync::atomic::AtomicU32>,
+    }
+
+    impl UiSpawn for FailingSpawn {
+        fn spawn(&mut self) -> io::Result<UiChild> {
+            self.attempts.fetch_add(1, std::sync::atomic::Ordering::SeqCst);
+            Err(io::Error::other("simulated spawn failure"))
+        }
+    }
+
+    #[test]
+    fn repeated_failures_before_visible_trigger_fallback_and_stop_respawning() {
+        let (broker_tx, _broker_rx) = mpsc::channel();
+        let (fb_tx, fb_rx) = mpsc::channel();
+        let attempts = Arc::new(std::sync::atomic::AtomicU32::new(0));
+        let start = std::time::Instant::now();
+        let clock = Arc::new(move || Duration::from_secs(10) + start.elapsed() * 10);
+        let handle = start_ui_runner_with_fallback(
+            Box::new(FailingSpawn { attempts: Arc::clone(&attempts) }),
+            broker_tx,
+            clock,
+            Some(Box::new(move || {
+                let _ = fb_tx.send(());
+            })),
+        );
+
+        let id = make_request_id();
+        handle.show_row(sample_row(id));
+
+        fb_rx.recv_timeout(Duration::from_secs(3)).expect("expected fallback after 3 unseen failures");
+        assert_eq!(attempts.load(std::sync::atomic::Ordering::SeqCst), MAX_UNSEEN_FAILURES);
         handle.shutdown();
     }
 }
