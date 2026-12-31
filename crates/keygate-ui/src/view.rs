@@ -79,6 +79,31 @@ pub fn display_session(session: &str) -> &str {
     if session.is_empty() { "no session" } else { session }
 }
 
+/// Logical pixel margin between the approval prompt and the monitor work area edge (matches `EDGE` in `keygate-win`).
+pub const PROMPT_EDGE_MARGIN_LOGICAL: f64 = 12.0;
+
+/// Usable monitor work area in physical screen coordinates (excluding taskbar/dock where available).
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct WorkArea {
+    pub left: i32,
+    pub top: i32,
+    pub right: i32,
+    pub bottom: i32,
+}
+
+/// Scales the logical prompt edge margin to physical pixels for a monitor's DPI scale factor.
+pub fn scaled_prompt_margin(scale_factor: f64) -> i32 {
+    (PROMPT_EDGE_MARGIN_LOGICAL * scale_factor.max(0.5)).round() as i32
+}
+
+/// Top-left physical coordinates that anchor a `win_w`×`win_h` window to the bottom-right corner of `work`,
+/// inset by `margin` and clamped so the window never starts outside `work`'s top-left corner.
+pub fn bottom_right_position(work: WorkArea, win_w: i32, win_h: i32, margin: i32) -> (i32, i32) {
+    let x = (work.right - win_w - margin).max(work.left);
+    let y = (work.bottom - win_h - margin).max(work.top);
+    (x, y)
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -154,5 +179,25 @@ mod tests {
     fn display_session_handles_empty() {
         assert_eq!(display_session(""), "no session");
         assert_eq!(display_session("deploy"), "deploy");
+    }
+
+    #[test]
+    fn bottom_right_position_places_window_above_taskbar_and_clamps() {
+        // 1920x1080 with 40px bottom taskbar, 12px margin.
+        let primary = WorkArea { left: 0, top: 0, right: 1920, bottom: 1040 };
+        assert_eq!(bottom_right_position(primary, 364, 372, 12), (1544, 656));
+
+        // Secondary monitor to the left of primary (negative coordinates).
+        let left_mon = WorkArea { left: -1920, top: 0, right: 0, bottom: 1040 };
+        assert_eq!(bottom_right_position(left_mon, 364, 372, 12), (-376, 656));
+
+        // Tiny work area clamps to work_left / work_top rather than pushing off-screen.
+        let tiny = WorkArea { left: 100, top: 50, right: 300, bottom: 250 };
+        assert_eq!(bottom_right_position(tiny, 364, 372, 12), (100, 50));
+
+        // Scaled margin rounds cleanly.
+        assert_eq!(scaled_prompt_margin(1.0), 12);
+        assert_eq!(scaled_prompt_margin(1.5), 18);
+        assert_eq!(scaled_prompt_margin(2.0), 24);
     }
 }

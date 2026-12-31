@@ -263,6 +263,80 @@ fn apply_prompt_win32_style(ui: &ApprovalPrompt) {
 }
 
 #[cfg(target_os = "windows")]
+fn position_prompt_bottom_right(ui: &ApprovalPrompt, follow_pointer: bool) {
+    use slint::winit_030::winit::raw_window_handle::{HasWindowHandle, RawWindowHandle};
+    use windows_sys::Win32::Foundation::{POINT, RECT};
+    use windows_sys::Win32::Graphics::Gdi::{
+        GetMonitorInfoW, MONITOR_DEFAULTTONEAREST, MONITOR_DEFAULTTOPRIMARY, MONITORINFO, MonitorFromPoint, MonitorFromWindow,
+    };
+    use windows_sys::Win32::UI::WindowsAndMessaging::{
+        GetCursorPos, GetWindowRect, HWND_TOPMOST, SWP_NOACTIVATE, SWP_NOSIZE, SetWindowPos,
+    };
+    ui.window().with_winit_window(|w| {
+        if let Ok(handle) = w.window_handle()
+            && let RawWindowHandle::Win32(win32) = handle.as_raw()
+        {
+            let hwnd = win32.hwnd.get() as *mut core::ffi::c_void;
+            // SAFETY: Win32 structs are zero-initialized with valid sizes and `hwnd` is owned by this UI thread.
+            unsafe {
+                let monitor = if follow_pointer {
+                    let mut cursor = POINT { x: 0, y: 0 };
+                    let _ = GetCursorPos(&mut cursor);
+                    MonitorFromPoint(cursor, MONITOR_DEFAULTTOPRIMARY)
+                } else {
+                    MonitorFromWindow(hwnd, MONITOR_DEFAULTTONEAREST)
+                };
+                let mut info = MONITORINFO {
+                    cbSize: core::mem::size_of::<MONITORINFO>() as u32,
+                    rcMonitor: RECT { left: 0, top: 0, right: 0, bottom: 0 },
+                    rcWork: RECT { left: 0, top: 0, right: 0, bottom: 0 },
+                    dwFlags: 0,
+                };
+                if GetMonitorInfoW(monitor, &mut info) == 0 {
+                    return;
+                }
+                let mut rect = RECT { left: 0, top: 0, right: 0, bottom: 0 };
+                let (win_w, win_h) = if GetWindowRect(hwnd, &mut rect) != 0 && rect.right > rect.left && rect.bottom > rect.top {
+                    (rect.right - rect.left, rect.bottom - rect.top)
+                } else {
+                    let sz = w.outer_size();
+                    (sz.width as i32, sz.height as i32)
+                };
+                let work = view::WorkArea {
+                    left: info.rcWork.left,
+                    top: info.rcWork.top,
+                    right: info.rcWork.right,
+                    bottom: info.rcWork.bottom,
+                };
+                let margin = view::scaled_prompt_margin(w.scale_factor());
+                let (x, y) = view::bottom_right_position(work, win_w, win_h, margin);
+                let _ = SetWindowPos(hwnd, HWND_TOPMOST, x, y, 0, 0, SWP_NOSIZE | SWP_NOACTIVATE);
+            }
+        }
+    });
+}
+
+#[cfg(not(target_os = "windows"))]
+fn position_prompt_bottom_right(ui: &ApprovalPrompt, _follow_pointer: bool) {
+    use slint::winit_030::winit::dpi::PhysicalPosition;
+    ui.window().with_winit_window(|w| {
+        let Some(monitor) = w.current_monitor().or_else(|| w.primary_monitor()) else { return };
+        let pos = monitor.position();
+        let size = monitor.size();
+        let win = w.outer_size();
+        let work = view::WorkArea {
+            left: pos.x,
+            top: pos.y,
+            right: pos.x.saturating_add(size.width as i32),
+            bottom: pos.y.saturating_add(size.height as i32),
+        };
+        let margin = view::scaled_prompt_margin(w.scale_factor());
+        let (x, y) = view::bottom_right_position(work, win.width as i32, win.height as i32, margin);
+        w.set_outer_position(PhysicalPosition::new(x, y));
+    });
+}
+
+#[cfg(target_os = "windows")]
 fn apply_main_win32_style(ui: &MainWindow) {
     use slint::winit_030::winit::raw_window_handle::{HasWindowHandle, RawWindowHandle};
     use windows_sys::Win32::Graphics::Dwm::{DWMWA_CAPTION_COLOR, DWMWA_USE_IMMERSIVE_DARK_MODE, DwmSetWindowAttribute};
@@ -309,6 +383,16 @@ fn ensure_winit_redraw_hook(ui: &ApprovalPrompt, state: &Rc<RefCell<PromptState>
     let st = Rc::clone(state);
     let ui_weak = ui.as_weak();
     ui.window().on_winit_window_event(move |win, event| {
+        if matches!(event, WindowEvent::Resized(_)) && win.is_visible() {
+            let ui_resize = ui_weak.clone();
+            Timer::single_shot(Duration::ZERO, move || {
+                if let Some(ui) = ui_resize.upgrade()
+                    && ui.window().is_visible()
+                {
+                    position_prompt_bottom_right(&ui, false);
+                }
+            });
+        }
         if matches!(event, WindowEvent::RedrawRequested) && win.is_visible() {
             let pending = {
                 let mut s = st.borrow_mut();
@@ -391,6 +475,7 @@ fn apply_sync_prompt(
         ensure_winit_redraw_hook(ui, state);
         #[cfg(target_os = "windows")]
         apply_prompt_win32_style(ui);
+        position_prompt_bottom_right(ui, true);
     }
     ui.window().request_redraw();
 }
