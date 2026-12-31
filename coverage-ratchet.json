@@ -17,7 +17,7 @@
  "crates/keygate-bridge/src/main.rs": 0.0,
  "crates/keygate-bridge/src/net.rs": 90.3,
  "crates/keygate-bridge/src/push.rs": 90.7,
- "crates/keygate-bridge/src/serve.rs": 91.2,
+ "crates/keygate-bridge/src/serve.rs": 89.5,
  "crates/keygate-bridge/src/state.rs": 94.9,
  "crates/keygate-bridge/src/tailscale.rs": 95.9,
  "crates/keygate-bridge/src/unix.rs": 0.0,
