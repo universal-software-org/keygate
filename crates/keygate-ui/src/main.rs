@@ -225,6 +225,21 @@ fn win32_colorref(r: u8, g: u8, b: u8) -> u32 {
 }
 
 #[cfg(target_os = "windows")]
+unsafe fn set_win32_window_icon(hwnd: *mut core::ffi::c_void) {
+    use windows_sys::Win32::System::LibraryLoader::GetModuleHandleW;
+    use windows_sys::Win32::UI::WindowsAndMessaging::{ICON_BIG, ICON_SMALL, LoadIconW, SendMessageW, WM_SETICON};
+    // SAFETY: caller guarantees `hwnd` is a valid Win32 window handle owned by this UI thread.
+    unsafe {
+        let hinst = GetModuleHandleW(core::ptr::null());
+        let icon = LoadIconW(hinst, core::ptr::without_provenance::<u16>(1));
+        if !icon.is_null() {
+            let _ = SendMessageW(hwnd, WM_SETICON, ICON_SMALL as usize, icon as isize);
+            let _ = SendMessageW(hwnd, WM_SETICON, ICON_BIG as usize, icon as isize);
+        }
+    }
+}
+
+#[cfg(target_os = "windows")]
 fn apply_prompt_win32_style(ui: &ApprovalPrompt) {
     use slint::winit_030::winit::raw_window_handle::{HasWindowHandle, RawWindowHandle};
     use windows_sys::Win32::Graphics::Dwm::{
@@ -244,6 +259,7 @@ fn apply_prompt_win32_style(ui: &ApprovalPrompt) {
             unsafe {
                 let style = GetWindowLongPtrW(hwnd, GWL_EXSTYLE);
                 SetWindowLongPtrW(hwnd, GWL_EXSTYLE, style | (WS_EX_NOACTIVATE as isize) | (WS_EX_TOPMOST as isize));
+                set_win32_window_icon(hwnd);
                 let corners = DWMWCP_ROUND;
                 let _ = DwmSetWindowAttribute(
                     hwnd,
@@ -340,8 +356,6 @@ fn position_prompt_bottom_right(ui: &ApprovalPrompt, _follow_pointer: bool) {
 fn apply_main_win32_style(ui: &MainWindow) {
     use slint::winit_030::winit::raw_window_handle::{HasWindowHandle, RawWindowHandle};
     use windows_sys::Win32::Graphics::Dwm::{DWMWA_CAPTION_COLOR, DWMWA_USE_IMMERSIVE_DARK_MODE, DwmSetWindowAttribute};
-    use windows_sys::Win32::System::LibraryLoader::GetModuleHandleW;
-    use windows_sys::Win32::UI::WindowsAndMessaging::{ICON_BIG, ICON_SMALL, LoadIconW, SendMessageW, WM_SETICON};
     let dark = ui.global::<Theme>().get_dark();
     let dark_val: i32 = i32::from(dark);
     let caption = if dark { win32_colorref(0x20, 0x22, 0x25) } else { win32_colorref(0xf7, 0xf8, 0xf9) };
@@ -364,12 +378,7 @@ fn apply_main_win32_style(ui: &MainWindow) {
                     (&raw const caption).cast(),
                     core::mem::size_of_val(&caption) as u32,
                 );
-                let hinst = GetModuleHandleW(core::ptr::null());
-                let icon = LoadIconW(hinst, core::ptr::without_provenance::<u16>(1));
-                if !icon.is_null() {
-                    let _ = SendMessageW(hwnd, WM_SETICON, ICON_SMALL as usize, icon as isize);
-                    let _ = SendMessageW(hwnd, WM_SETICON, ICON_BIG as usize, icon as isize);
-                }
+                set_win32_window_icon(hwnd);
             }
         }
     });

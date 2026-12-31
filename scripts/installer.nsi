@@ -88,33 +88,60 @@ Function .onInstSuccess
 FunctionEnd
 
 ; Stop a running process cleanly using system taskkill, wait up to 5s (locale-independent), then force-kill if stuck.
-!macro StopProcess PROC_NAME
-  nsExec::Exec '"$SYSDIR\taskkill.exe" /IM ${PROC_NAME}'
-  StrCpy $R2 0
-  ${DoWhile} $R2 < 10
-    nsExec::Exec '"$SYSDIR\cmd.exe" /S /C ""$SYSDIR\tasklist.exe" /FI "IMAGENAME eq ${PROC_NAME}" /NH | "$SYSDIR\find.exe" /I "${PROC_NAME}""'
+; Defined as Functions (not inlined Section macros) so the retry loop never causes NSIS's instruction-counted
+; progress bar to jump backward or skew most of the bar before files are extracted.
+!macro DefineStopProcess UN
+  Function ${UN}StopProcess
+    Exch $0 ; process image name
+    Push $R2
+    Push $R3
+
+    nsExec::Exec '"$SYSDIR\cmd.exe" /S /C ""$SYSDIR\tasklist.exe" /FI "IMAGENAME eq $0" /NH | "$SYSDIR\find.exe" /I "$0""'
     Pop $R3
     ${If} $R3 != 0
-      ${ExitDo}
+      Goto done
     ${EndIf}
-    Sleep 500
-    IntOp $R2 $R2 + 1
-  ${Loop}
-  nsExec::Exec '"$SYSDIR\taskkill.exe" /F /IM ${PROC_NAME}'
-  Sleep 250
+
+    DetailPrint "Stopping $0..."
+    nsExec::Exec '"$SYSDIR\taskkill.exe" /IM $0'
+    Pop $R3
+    StrCpy $R2 0
+    ${DoWhile} $R2 < 10
+      nsExec::Exec '"$SYSDIR\cmd.exe" /S /C ""$SYSDIR\tasklist.exe" /FI "IMAGENAME eq $0" /NH | "$SYSDIR\find.exe" /I "$0""'
+      Pop $R3
+      ${If} $R3 != 0
+        Goto done
+      ${EndIf}
+      Sleep 500
+      IntOp $R2 $R2 + 1
+    ${Loop}
+    nsExec::Exec '"$SYSDIR\taskkill.exe" /F /IM $0'
+    Pop $R3
+    Sleep 250
+
+    done:
+    Pop $R3
+    Pop $R2
+    Pop $0
+  FunctionEnd
 !macroend
+
+!insertmacro DefineStopProcess ""
+!insertmacro DefineStopProcess "un."
 
 Section "Install"
   SetRegView 64
   SetOutPath "$INSTDIR"
 
   ; Stop any running agent, bridge, UI, or CLI cleanly before replacing binaries.
-  !insertmacro StopProcess "keygate-agent.exe"
-  !insertmacro StopProcess "keygate-bridge.exe"
-  !insertmacro StopProcess "keygate-ui.exe"
-  !insertmacro StopProcess "keygate.exe"
-
-  nsExec::Exec '"$SYSDIR\netsh.exe" advfirewall firewall delete rule name="Keygate Phone Bridge"'
+  Push "keygate-agent.exe"
+  Call StopProcess
+  Push "keygate-bridge.exe"
+  Call StopProcess
+  Push "keygate-ui.exe"
+  Call StopProcess
+  Push "keygate.exe"
+  Call StopProcess
 
   ClearErrors
   File "${SRCDIR}\keygate.exe"
@@ -141,6 +168,7 @@ Section "Install"
 
   ; Allow inbound TCP 7390 to keygate-bridge.exe on Private networks only (Public/Domain stay blocked).
   nsExec::Exec '"$SYSDIR\netsh.exe" advfirewall firewall delete rule name="Keygate Phone Bridge"'
+  Pop $R4
   nsExec::Exec '"$SYSDIR\netsh.exe" advfirewall firewall add rule name="Keygate Phone Bridge" dir=in action=allow program="$INSTDIR\keygate-bridge.exe" protocol=TCP localport=7390 profile=private edge=no remoteip=LocalSubnet,10.0.0.0/8,172.16.0.0/12,192.168.0.0/16,100.64.0.0/10'
   Pop $R4
   ${If} $R4 != 0
@@ -164,12 +192,17 @@ SectionEnd
 Section "Uninstall"
   SetRegView 64
 
-  !insertmacro StopProcess "keygate-agent.exe"
-  !insertmacro StopProcess "keygate-bridge.exe"
-  !insertmacro StopProcess "keygate-ui.exe"
-  !insertmacro StopProcess "keygate.exe"
+  Push "keygate-agent.exe"
+  Call un.StopProcess
+  Push "keygate-bridge.exe"
+  Call un.StopProcess
+  Push "keygate-ui.exe"
+  Call un.StopProcess
+  Push "keygate.exe"
+  Call un.StopProcess
 
   nsExec::Exec '"$SYSDIR\netsh.exe" advfirewall firewall delete rule name="Keygate Phone Bridge"'
+  Pop $R4
 
   SetShellVarContext current
   Delete "$SMPROGRAMS\Keygate.lnk"
