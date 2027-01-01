@@ -7,9 +7,9 @@ use std::path::Path;
 use std::sync::Mutex;
 use std::time::{SystemTime, UNIX_EPOCH};
 
-use p384::ecdsa::SigningKey;
 use keygate_core::proof::{self, MAX_NAME_BYTES};
 use keygate_host::cmdline;
+use p384::ecdsa::SigningKey;
 
 use crate::sys;
 

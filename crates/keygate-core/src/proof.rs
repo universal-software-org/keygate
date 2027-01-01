@@ -201,7 +201,11 @@ mod kani_proofs {
         match fields(payload) {
             Some((key, nonce, issued, name)) => {
                 assert!(good);
-                assert!(key[..] == payload[..PUB_LEN] && nonce[..] == payload[PUB_LEN..PUB_LEN + 16] && issued[..] == payload[PUB_LEN + 16..PUB_LEN + 24]);
+                assert!(
+                    key[..] == payload[..PUB_LEN]
+                        && nonce[..] == payload[PUB_LEN..PUB_LEN + 16]
+                        && issued[..] == payload[PUB_LEN + 16..PUB_LEN + 24]
+                );
                 assert!(name == &payload[FIXED..]);
             }
             None => assert!(!good),

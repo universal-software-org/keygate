@@ -6,9 +6,7 @@ use std::collections::BTreeSet;
 use std::time::Duration;
 
 use keygate_core::approval;
-use keygate_core::machine::{
-    Action, Approval, Event, KeyPolicy, Machine, Phone, VaultTime, WARM_TIMEOUT, WindowTime,
-};
+use keygate_core::machine::{Action, Approval, Event, KeyPolicy, Machine, Phone, VaultTime, WARM_TIMEOUT, WindowTime};
 use keygate_core::proof;
 use world::{Kind, WALL, key_id, phone, phone_signs, pinned, policies, request, secs, tag};
 

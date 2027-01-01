@@ -603,12 +603,8 @@ impl Machine {
         }
         self.windows.clear();
         self.picked.clear();
-        let can_wait: BTreeSet<RequestId> = self
-            .rows
-            .iter()
-            .filter(|(_, r)| !r.pc && self.warm_usable(&r.key))
-            .map(|(_, r)| r.id)
-            .collect();
+        let can_wait: BTreeSet<RequestId> =
+            self.rows.iter().filter(|(_, r)| !r.pc && self.warm_usable(&r.key)).map(|(_, r)| r.id).collect();
         self.refuse_unreachable(actions, |r| !r.pc && !can_wait.contains(&r.id));
         self.withdraw_rows(actions, |_| true);
         for (_, row) in &mut self.rows {
@@ -663,11 +659,7 @@ impl Machine {
         keys.retain(|k| self.keys.contains_key(k));
         if self.phone.as_ref().is_some_and(|p| p.allow_warm) {
             self.warm_epoch = self.warm_epoch.saturating_add(1);
-            self.warm = Some(Warm {
-                until: self.now.saturating_add(WARM_TIMEOUT),
-                keys: keys.clone(),
-                epoch: self.warm_epoch,
-            });
+            self.warm = Some(Warm { until: self.now.saturating_add(WARM_TIMEOUT), keys: keys.clone(), epoch: self.warm_epoch });
         }
         self.offer_vault_rows(&keys, actions);
         self.vault = Some(Vault { until: self.now.saturating_add(time.duration()), keys });

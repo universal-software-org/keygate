@@ -212,10 +212,7 @@ fn read_key() -> Result<Zeroizing<String>, String> {
 fn serve(name: &str, tray: bool, places: Places) -> Result<(), String> {
     setup::check_pipe(name)?;
     if ui::open_running(name, !tray) {
-        eprintln!(
-            "{}",
-            if tray { "keygate: already running" } else { "keygate: already running; its window was opened" }
-        );
+        eprintln!("{}", if tray { "keygate: already running" } else { "keygate: already running; its window was opened" });
         return Ok(());
     }
     let (records, bad) = files::load(&places.dir).map_err(|e| format!("could not read the keys: {e}"))?;

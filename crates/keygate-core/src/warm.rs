@@ -206,9 +206,8 @@ pub fn seal_reply(
 
     let aad = reply_aad(&ephemeral_pub, &kem_ciphertext, &offer.host_keys_hash, nonce);
     let cipher = Aes256Gcm::new_from_slice(&*key).map_err(|_| WarmError::Decrypt)?;
-    let ciphertext = cipher
-        .encrypt(Nonce::from_slice(&gcm_nonce), Payload { msg: &plain[..], aad: &aad })
-        .map_err(|_| WarmError::Decrypt)?;
+    let ciphertext =
+        cipher.encrypt(Nonce::from_slice(&gcm_nonce), Payload { msg: &plain[..], aad: &aad }).map_err(|_| WarmError::Decrypt)?;
     Ok(ReplyCipher { ephemeral_pub, kem_ciphertext, ciphertext })
 }
 
@@ -289,9 +288,7 @@ fn derive_reply_key(
     ikm.extend_from_slice(ss_kem);
     ikm.extend_from_slice(ss_p384);
     let mut okm = Zeroizing::new([0u8; 44]);
-    Hkdf::<Sha384>::new(Some(&salt), &ikm)
-        .expand(REPLY_DOMAIN, &mut *okm)
-        .map_err(|_| WarmError::Decrypt)?;
+    Hkdf::<Sha384>::new(Some(&salt), &ikm).expand(REPLY_DOMAIN, &mut *okm).map_err(|_| WarmError::Decrypt)?;
     let mut key = Zeroizing::new([0u8; 32]);
     key.copy_from_slice(&okm[..32]);
     let mut gcm_nonce = [0u8; 12];

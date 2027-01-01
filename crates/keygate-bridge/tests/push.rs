@@ -364,7 +364,7 @@ fn the_token_is_kept_for_this_pairing_only() {
         let mut config = config(0);
         config.endpoints = Endpoints::local(&server.url);
         let mut bridge = Bridge::start(dir.clone(), config);
-        let connection = common::phone::point(6).try_into().unwrap();
+        let connection = common::phone::connection_point(6).try_into().unwrap();
         bridge.send(ToBridge::Phone(Some(ipc::Phone { pairing, connection })));
         bridge.send(ask(1, 42_000));
         bridge

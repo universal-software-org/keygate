@@ -8,9 +8,7 @@ use ed25519_dalek::SigningKey;
 use hkdf::Hkdf;
 use keygate_core::approval::PhoneKey;
 use keygate_core::machine::{Phone, VaultTime};
-use keygate_core::warm::{
-    OfferPlain, P384_POINT_LEN, ReplyCipher, Rsa2048PublicKey, WarmHostKeys, open_reply,
-};
+use keygate_core::warm::{OfferPlain, P384_POINT_LEN, ReplyCipher, Rsa2048PublicKey, WarmHostKeys, open_reply};
 use ml_kem::kem::KeyExport;
 use ml_kem::{DecapsulationKey, MlKem1024, Seed};
 use p384::elliptic_curve::sec1::ToSec1Point;
@@ -35,11 +33,7 @@ pub struct PairedPhone {
 impl PairedPhone {
     /// What the machine knows of it. `None`: the approval key is not a P-256 key.
     pub fn machine_phone(&self) -> Option<Phone> {
-        Some(Phone {
-            pairing: self.pairing,
-            key: PhoneKey::from_sec1(&self.approval).ok()?,
-            allow_warm: self.unlock.is_some(),
-        })
+        Some(Phone { pairing: self.pairing, key: PhoneKey::from_sec1(&self.approval).ok()?, allow_warm: self.unlock.is_some() })
     }
 }
 
@@ -309,12 +303,8 @@ impl WarmBlob {
                 break sk;
             }
         };
-        let p384_pub: [u8; P384_POINT_LEN] = host_p384
-            .public_key()
-            .to_sec1_point(false)
-            .as_bytes()
-            .try_into()
-            .map_err(|_| VaultError::Format)?;
+        let p384_pub: [u8; P384_POINT_LEN] =
+            host_p384.public_key().to_sec1_point(false).as_bytes().try_into().map_err(|_| VaultError::Format)?;
         let host_mlkem = DecapsulationKey::<MlKem1024>::from_seed(Seed::from(*kem_seed));
         let mlkem_ek = host_mlkem.encapsulation_key().to_bytes().as_slice().to_vec();
         let host_keys = WarmHostKeys { p384_pub, mlkem_ek };
@@ -371,8 +361,8 @@ impl WarmBlob {
     }
 
     pub fn open(&self, reply: &ReplyCipher) -> Result<(VaultTime, Vec<(Entry, Zeroizing<[u8; SEED]>)>), VaultError> {
-        let opened = open_reply(reply, &self.host_p384, &self.host_mlkem, &self.pairing, &self.nonce)
-            .map_err(|_| VaultError::Decrypt)?;
+        let opened =
+            open_reply(reply, &self.host_p384, &self.host_mlkem, &self.pairing, &self.nonce).map_err(|_| VaultError::Decrypt)?;
         if opened.epoch != self.epoch {
             return Err(VaultError::Decrypt);
         }

@@ -290,7 +290,9 @@ impl Shared {
             ToBridge::WarmOffer(offer) => {
                 let mut state = self.state();
                 state.warm = if state.phone.is_some() {
-                    offer.filter(|o| o.left_secs > 0).map(|o| (o.clone(), Instant::now() + Duration::from_secs(o.left_secs.into())))
+                    offer
+                        .filter(|o| o.left_secs > 0)
+                        .map(|o| (o.clone(), Instant::now() + Duration::from_secs(o.left_secs.into())))
                 } else {
                     None
                 };

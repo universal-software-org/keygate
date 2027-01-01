@@ -484,7 +484,8 @@ fn layout() {
         for n in 0..NAMES.len() {
             at(ID_TABS + n, None);
         }
-        for id in [ID_LOCK_NOW, ID_TIMES, ID_END_WINDOWS, ID_REMOVE_PHONE, ID_LOCKED_ABOUT, ID_DISABLE_PHONE_UNLOCK, ID_HARD_LOCK] {
+        for id in [ID_LOCK_NOW, ID_TIMES, ID_END_WINDOWS, ID_REMOVE_PHONE, ID_LOCKED_ABOUT, ID_DISABLE_PHONE_UNLOCK, ID_HARD_LOCK]
+        {
             at(id, None);
         }
         for id in ABOUT_CONTROLS {
@@ -552,7 +553,16 @@ fn layout() {
         for n in 0..NAMES.len() {
             at(ID_TABS + n, None);
         }
-        for id in [ID_LOCK_NOW, ID_NOTE, ID_END_WINDOWS, ID_IMPORT_KEY, ID_NEW_KEY, ID_PAIR_PHONE, ID_DISABLE_PHONE_UNLOCK, ID_HARD_LOCK] {
+        for id in [
+            ID_LOCK_NOW,
+            ID_NOTE,
+            ID_END_WINDOWS,
+            ID_IMPORT_KEY,
+            ID_NEW_KEY,
+            ID_PAIR_PHONE,
+            ID_DISABLE_PHONE_UNLOCK,
+            ID_HARD_LOCK,
+        ] {
             at(id, None);
         }
         for id in ABOUT_CONTROLS {
@@ -753,10 +763,10 @@ fn layout() {
     at(ID_IMPORT_KEY, (shape.page == Page::Keys).then(|| rect(left, y, half, tall)));
     at(ID_NEW_KEY, (shape.page == Page::Keys).then(|| rect(left + half + gap, y, width - half - gap, tall)));
     at(ID_PAIR_PHONE, (shape.page == Page::Phone && !card.paired).then(|| rect(left, y, fit("Pair a phone"), tall)));
-    let warm_enabled = state(|s| s.vault.as_ref().and_then(|v| v.phone.as_ref()).is_some_and(|p| p.warm_enabled))
-        .unwrap_or(false);
-    let warm_armed = state(|s| s.vault.as_ref().and_then(|v| v.phone.as_ref()).is_some_and(|p| p.warm_until.is_some()))
-        .unwrap_or(false);
+    let warm_enabled =
+        state(|s| s.vault.as_ref().and_then(|v| v.phone.as_ref()).is_some_and(|p| p.warm_enabled)).unwrap_or(false);
+    let warm_armed =
+        state(|s| s.vault.as_ref().and_then(|v| v.phone.as_ref()).is_some_and(|p| p.warm_until.is_some())).unwrap_or(false);
     let dis_w = fit("Disable phone unlock");
     at(ID_DISABLE_PHONE_UNLOCK, (shape.page == Page::Phone && card.paired && warm_enabled).then(|| rect(left, y, dis_w, tall)));
     at(

@@ -245,14 +245,11 @@ fn verify(host: &[u8], session_id: &[u8], sig: &[u8]) -> bool {
                 return false;
             };
             let mut sr = Reader(sig);
-            let Some(sig_bytes) =
-                (sr.string() == Some(ED25519)).then(|| sr.string()).flatten().filter(|_| sr.is_empty())
-            else {
+            let Some(sig_bytes) = (sr.string() == Some(ED25519)).then(|| sr.string()).flatten().filter(|_| sr.is_empty()) else {
                 return false;
             };
             let Ok(sig_arr) = <[u8; 64]>::try_from(sig_bytes) else { return false };
-            VerifyingKey::from_bytes(&key)
-                .is_ok_and(|k| k.verify_strict(session_id, &Signature::from_bytes(&sig_arr)).is_ok())
+            VerifyingKey::from_bytes(&key).is_ok_and(|k| k.verify_strict(session_id, &Signature::from_bytes(&sig_arr)).is_ok())
         }
         ECDSA_P384 => {
             let (Some(curve), Some(point), true) = (hr.string(), hr.string(), hr.is_empty()) else { return false };
@@ -261,8 +258,7 @@ fn verify(host: &[u8], session_id: &[u8], sig: &[u8]) -> bool {
             }
             let Ok(vk) = P384VerifyingKey::from_sec1_bytes(point) else { return false };
             let mut sr = Reader(sig);
-            let Some(sig_blob) =
-                (sr.string() == Some(ECDSA_P384)).then(|| sr.string()).flatten().filter(|_| sr.is_empty())
+            let Some(sig_blob) = (sr.string() == Some(ECDSA_P384)).then(|| sr.string()).flatten().filter(|_| sr.is_empty())
             else {
                 return false;
             };
@@ -276,8 +272,7 @@ fn verify(host: &[u8], session_id: &[u8], sig: &[u8]) -> bool {
                 return false;
             }
             let mut sr = Reader(sig);
-            let Some(comp_sig) =
-                (sr.string() == Some(MLDSA44_ED25519)).then(|| sr.string()).flatten().filter(|_| sr.is_empty())
+            let Some(comp_sig) = (sr.string() == Some(MLDSA44_ED25519)).then(|| sr.string()).flatten().filter(|_| sr.is_empty())
             else {
                 return false;
             };
@@ -318,7 +313,7 @@ fn decode_ecdsa_mpint_pair<const N: usize>(blob: &[u8]) -> Option<Vec<u8>> {
 fn copy_mpint<const N: usize>(mpint: &[u8], dst: &mut [u8]) -> Option<()> {
     let trimmed = match mpint.strip_prefix(&[0x00]) {
         Some(rest) if rest.first().is_some_and(|&b| b & 0x80 != 0) => rest,
-        Some(_) => return None, // non-minimal leading zero
+        Some(_) => return None,                                               // non-minimal leading zero
         None if mpint.first().is_some_and(|&b| b & 0x80 != 0) => return None, // negative mpint
         None => mpint,
     };

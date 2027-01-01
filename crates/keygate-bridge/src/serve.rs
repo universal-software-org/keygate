@@ -323,7 +323,10 @@ fn converse(shared: &Shared, id: u64, tls: &mut Tls, fingerprint: &[u8; 32]) {
         return;
     }
     if let Some(group) = tls.conn.negotiated_key_exchange_group()
-        && !matches!(group.name(), rustls::NamedGroup::X25519MLKEM768 | rustls::NamedGroup::secp256r1MLKEM768 | rustls::NamedGroup::secp384r1MLKEM1024)
+        && !matches!(
+            group.name(),
+            rustls::NamedGroup::X25519MLKEM768 | rustls::NamedGroup::secp256r1MLKEM768 | rustls::NamedGroup::secp384r1MLKEM1024
+        )
     {
         eprintln!("keygate-bridge: peer negotiated classical TLS KEX group {:?}", group.name());
     }
@@ -432,17 +435,12 @@ fn serve_phone(shared: &Shared, tls: &mut Tls, pairing: &[u8; 16]) {
                         if kem_ciphertext.len() == keygate_core::warm::MLKEM1024_CT_LEN
                             && ciphertext.len() == keygate_core::warm::REPLY_CIPHER_LEN =>
                     {
-                        let offered = shared
-                            .state()
-                            .warm
-                            .as_ref()
-                            .is_some_and(|(o, until)| Instant::now() < *until && o.epoch == epoch);
+                        let offered =
+                            shared.state().warm.as_ref().is_some_and(|(o, until)| Instant::now() < *until && o.epoch == epoch);
                         if !offered {
                             ServerMessage::Result { outcome: Outcome::Gone }
                         } else if shared.tell(&FromBridge::WarmUnlock { epoch, ephemeral_pub, kem_ciphertext, ciphertext }) {
-                            shared.wait_until(Duration::from_secs(5), |s| {
-                                s.warm.as_ref().is_none_or(|(o, _)| o.epoch != epoch)
-                            });
+                            shared.wait_until(Duration::from_secs(5), |s| s.warm.as_ref().is_none_or(|(o, _)| o.epoch != epoch));
                             ServerMessage::Ok {}
                         } else {
                             ServerMessage::Result { outcome: Outcome::NotAccepted }
@@ -499,15 +497,13 @@ fn list(state: &State) -> ServerMessage {
             seconds_ago: now.duration_since(at).as_secs() as u32,
         }),
         endpoints: (!state.advertised_endpoints.is_empty()).then(|| state.advertised_endpoints.clone()),
-        warm: state.warm.as_ref().filter(|(_, until)| *until > now).map(|(o, until)| {
-            keygate_wire::phone::WarmOffer {
-                epoch: o.epoch,
-                ciphertext: o.ciphertext.clone(),
-                host_p384_pub: o.host_p384_pub.to_vec(),
-                host_mlkem_ek: o.host_mlkem_ek.clone(),
-                nonce: o.nonce.to_vec(),
-                seconds_left: seconds(*until),
-            }
+        warm: state.warm.as_ref().filter(|(_, until)| *until > now).map(|(o, until)| keygate_wire::phone::WarmOffer {
+            epoch: o.epoch,
+            ciphertext: o.ciphertext.clone(),
+            host_p384_pub: o.host_p384_pub.to_vec(),
+            host_mlkem_ek: o.host_mlkem_ek.clone(),
+            nonce: o.nonce.to_vec(),
+            seconds_left: seconds(*until),
         }),
     }
 }

@@ -216,7 +216,10 @@ fn aes_128_only_client_is_rejected() {
     let (_bridge, phone) = paired("tls-no-aes128");
     let mut provider = rustls::crypto::aws_lc_rs::default_provider();
     provider.cipher_suites.retain(|s| s.suite() == rustls::CipherSuite::TLS13_AES_128_GCM_SHA256);
-    assert!(Session::open_with_provider(phone.address, phone.fingerprint, &rustls::version::TLS13, std::sync::Arc::new(provider)).is_none());
+    assert!(
+        Session::open_with_provider(phone.address, phone.fingerprint, &rustls::version::TLS13, std::sync::Arc::new(provider))
+            .is_none()
+    );
 }
 
 #[test]

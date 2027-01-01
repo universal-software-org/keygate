@@ -11,8 +11,8 @@ use std::path::{Path, PathBuf};
 use std::process::ExitCode;
 use std::time::{SystemTime, UNIX_EPOCH};
 
-use p384::ecdsa::SigningKey;
 use keygate_core::proof;
+use p384::ecdsa::SigningKey;
 
 use crate::session::{self, Leader};
 use crate::{place, sys};

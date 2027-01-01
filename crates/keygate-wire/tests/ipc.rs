@@ -93,12 +93,7 @@ fn from_bridge() -> Vec<FromBridge> {
         FromBridge::Approve { id: [1; 16], choice: 900, signature: vec![3; 71] },
         FromBridge::Deny { id: [1; 16] },
         FromBridge::Push { ready: false },
-        FromBridge::WarmUnlock {
-            epoch: 4,
-            ephemeral_pub: [4; 97],
-            kem_ciphertext: vec![6; 1568],
-            ciphertext: vec![7; 76],
-        },
+        FromBridge::WarmUnlock { epoch: 4, ephemeral_pub: [4; 97], kem_ciphertext: vec![6; 1568], ciphertext: vec![7; 76] },
         FromBridge::LockVault,
     ]
 }
