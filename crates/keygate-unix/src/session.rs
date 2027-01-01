@@ -10,7 +10,6 @@ use std::time::{SystemTime, UNIX_EPOCH};
 use p384::ecdsa::SigningKey;
 use keygate_core::proof::{self, MAX_NAME_BYTES};
 use keygate_host::cmdline;
-use zeroize::Zeroizing;
 
 use crate::sys;
 
@@ -241,13 +240,7 @@ impl SessionStore {
             if keys.len() >= MAX_SESSIONS {
                 keys.pop_first();
             }
-            let mut seed = Zeroizing::new([0u8; 48]);
-            let key = loop {
-                getrandom::fill(seed.as_mut()).ok()?;
-                if let Ok(sk) = SigningKey::from_slice(&*seed) {
-                    break Box::new(sk);
-                }
-            };
+            let key = Box::new(proof::generate_key(getrandom::fill)?);
             sys::lock_memory(&*key);
             keys.insert(session_key.clone(), key);
         }

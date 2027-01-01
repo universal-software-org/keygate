@@ -48,16 +48,9 @@ pub fn openssh_from_seed(seed: &[u8; 32], comment: &str) -> Option<Zeroizing<Str
 }
 
 pub fn seed_from_openssh(text: &str) -> Result<Zeroizing<[u8; 32]>, ImportError> {
-    // Room for the whole text up front, so no half-filled copy of the key is left behind by a reallocation.
-    let mut pem = Zeroizing::new(String::with_capacity(text.len() + 1));
-    pem.extend(text.trim().chars().filter(|&c| c != '\r'));
-    pem.push('\n');
-    let key = PrivateKey::from_openssh(pem.as_bytes()).map_err(|_| ImportError::Format)?;
-    if key.is_encrypted() {
-        return Err(ImportError::Encrypted);
-    }
-    match key.key_data() {
-        KeypairData::Ed25519(pair) => Ok(Zeroizing::new(pair.private.to_bytes())),
-        _ => Err(ImportError::NotEd25519),
+    match key_from_openssh(text) {
+        Ok(ImportedKey::Ed25519(seed)) => Ok(seed),
+        Ok(_) | Err(ImportError::Unsupported) => Err(ImportError::NotEd25519),
+        Err(e) => Err(e),
     }
 }

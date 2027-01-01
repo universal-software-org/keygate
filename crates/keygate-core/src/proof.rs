@@ -4,6 +4,18 @@ use base64ct::{Base64UrlUnpadded as B64, Encoding};
 use p384::ecdsa::signature::{Signer, Verifier};
 use p384::ecdsa::{Signature, SigningKey, VerifyingKey};
 use sha2::{Digest, Sha384};
+use zeroize::Zeroizing;
+
+/// Generate a fresh P-384 session-proof signing key from caller-supplied OS randomness.
+pub fn generate_key<E>(mut fill: impl FnMut(&mut [u8]) -> Result<(), E>) -> Option<SigningKey> {
+    let mut seed = Zeroizing::new([0u8; 48]);
+    loop {
+        fill(seed.as_mut()).ok()?;
+        if let Ok(sk) = SigningKey::from_slice(&*seed) {
+            return Some(sk);
+        }
+    }
+}
 
 pub const LIFETIME_S: u64 = 30;
 /// How far the signer's wall clock may differ from ours.
