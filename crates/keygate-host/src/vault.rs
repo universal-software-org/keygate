@@ -76,6 +76,8 @@ const KEY_DOMAIN: &[u8] = b"keygate-vault-key-v2\0";
 const WARM_BLOB_DOMAIN: &[u8] = b"keygate-warm-blob-v2\0";
 const SEED: usize = 32;
 const TAG: usize = 16;
+/// The unlock duration and key seeds recovered from a warm phone-unlock reply.
+pub type WarmSeeds = (VaultTime, Vec<(Entry, Zeroizing<[u8; SEED]>)>);
 
 /// What to give to Hello for the vault with this challenge.
 pub fn hello_message(challenge: &[u8; 32]) -> Vec<u8> {
@@ -360,7 +362,7 @@ impl WarmBlob {
         }
     }
 
-    pub fn open(&self, reply: &ReplyCipher) -> Result<(VaultTime, Vec<(Entry, Zeroizing<[u8; SEED]>)>), VaultError> {
+    pub fn open(&self, reply: &ReplyCipher) -> Result<WarmSeeds, VaultError> {
         let opened =
             open_reply(reply, &self.host_p384, &self.host_mlkem, &self.pairing, &self.nonce).map_err(|_| VaultError::Decrypt)?;
         if opened.epoch != self.epoch {

@@ -222,7 +222,7 @@ fn main() -> ExitCode {
     };
 
     let result = match cmd {
-        Command::Run { pipe } => run_agent(&places, &pipe, cli_only).map(|()| String::new()),
+        Command::Run { pipe, .. } => run_agent(&places, &pipe, cli_only).map(|()| String::new()),
         Command::List => commands::list(&places.dir),
         Command::Import(import_args) => {
             let hello = setup::hello(&places);

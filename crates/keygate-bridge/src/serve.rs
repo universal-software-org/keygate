@@ -374,6 +374,7 @@ fn same(a: &[u8], b: &[u8]) -> bool {
     a.len() == b.len() && std::hint::black_box(a.iter().zip(b).fold(0, |all, (x, y)| all | (x ^ y))) == 0
 }
 
+#[allow(clippy::too_many_arguments)]
 fn pair(
     shared: &Shared,
     tls: &mut Tls,
