@@ -22,6 +22,29 @@ data class Pairing(
     val list: String = "",
     val endpoints: List<Endpoint> = listOf(Endpoint(address, port)),
 ) {
+    override fun equals(other: Any?): Boolean =
+        this === other || (
+            other is Pairing &&
+                id.contentEquals(other.id) &&
+                address == other.address &&
+                port == other.port &&
+                fingerprint.contentEquals(other.fingerprint) &&
+                approval.contentEquals(other.approval) &&
+                list == other.list &&
+                endpoints == other.endpoints
+            )
+
+    override fun hashCode(): Int {
+        var r = id.contentHashCode()
+        r = 31 * r + address.hashCode()
+        r = 31 * r + port
+        r = 31 * r + fingerprint.contentHashCode()
+        r = 31 * r + approval.contentHashCode()
+        r = 31 * r + list.hashCode()
+        r = 31 * r + endpoints.hashCode()
+        return r
+    }
+
     fun toJson(): JSONObject = JSONObject()
         .put("id", b64(id))
         .put("address", address)
@@ -52,6 +75,25 @@ data class Invite(
     val fingerprint: ByteArray,
     val endpoints: List<Endpoint> = listOf(Endpoint(address, port)),
 ) {
+    override fun equals(other: Any?): Boolean =
+        this === other || (
+            other is Invite &&
+                qr == other.qr &&
+                address == other.address &&
+                port == other.port &&
+                fingerprint.contentEquals(other.fingerprint) &&
+                endpoints == other.endpoints
+            )
+
+    override fun hashCode(): Int {
+        var r = qr.hashCode()
+        r = 31 * r + address.hashCode()
+        r = 31 * r + port
+        r = 31 * r + fingerprint.contentHashCode()
+        r = 31 * r + endpoints.hashCode()
+        return r
+    }
+
     fun toJson(): JSONObject = JSONObject()
         .put("qr", qr)
         .put("address", address)
@@ -87,6 +129,39 @@ data class Request(
     val shared: Boolean = false,
 ) {
     val name: String get() = b64(id)
+
+    override fun equals(other: Any?): Boolean =
+        this === other || (
+            other is Request &&
+                id.contentEquals(other.id) &&
+                secondsLeft == other.secondsLeft &&
+                invalid == other.invalid &&
+                handle == other.handle &&
+                server == other.server &&
+                fingerprint == other.fingerprint &&
+                key == other.key &&
+                session == other.session &&
+                command == other.command &&
+                choices == other.choices &&
+                window == other.window &&
+                shared == other.shared
+            )
+
+    override fun hashCode(): Int {
+        var r = id.contentHashCode()
+        r = 31 * r + secondsLeft
+        r = 31 * r + (invalid?.hashCode() ?: 0)
+        r = 31 * r + handle.hashCode()
+        r = 31 * r + (server?.hashCode() ?: 0)
+        r = 31 * r + (fingerprint?.hashCode() ?: 0)
+        r = 31 * r + key.hashCode()
+        r = 31 * r + (session?.hashCode() ?: 0)
+        r = 31 * r + command.hashCode()
+        r = 31 * r + choices.hashCode()
+        r = 31 * r + (window ?: 0)
+        r = 31 * r + shared.hashCode()
+        return r
+    }
 
     fun toJson(): JSONObject = JSONObject()
         .put("id", b64(id))
@@ -137,6 +212,27 @@ data class WarmOffer(
     val nonce: ByteArray,
     val secondsLeft: Int,
 ) {
+    override fun equals(other: Any?): Boolean =
+        this === other || (
+            other is WarmOffer &&
+                epoch == other.epoch &&
+                ciphertext.contentEquals(other.ciphertext) &&
+                hostP384Pub.contentEquals(other.hostP384Pub) &&
+                hostMlkemEk.contentEquals(other.hostMlkemEk) &&
+                nonce.contentEquals(other.nonce) &&
+                secondsLeft == other.secondsLeft
+            )
+
+    override fun hashCode(): Int {
+        var r = epoch.hashCode()
+        r = 31 * r + ciphertext.contentHashCode()
+        r = 31 * r + hostP384Pub.contentHashCode()
+        r = 31 * r + hostMlkemEk.contentHashCode()
+        r = 31 * r + nonce.contentHashCode()
+        r = 31 * r + secondsLeft
+        return r
+    }
+
     fun toJson(): JSONObject = JSONObject()
         .put("epoch", epoch)
         .put("ciphertext", b64(ciphertext))

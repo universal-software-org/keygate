@@ -404,4 +404,35 @@ class ModelTest {
         assertEquals("192.168.51.99", w.store.pairing?.address)
         assertEquals(7390, w.store.pairing?.port)
     }
+
+    @Test
+    fun byteArrayModelsCompareByContent() {
+        val req1 = Request(id = byteArrayOf(1, 2, 3), secondsLeft = 30, handle = 7, key = "github")
+        val req2 = Request(id = byteArrayOf(1, 2, 3), secondsLeft = 30, handle = 7, key = "github")
+        val reqDiff = Request(id = byteArrayOf(1, 2, 4), secondsLeft = 30, handle = 7, key = "github")
+        assertEquals(req1, req2)
+        assertEquals(req1.hashCode(), req2.hashCode())
+        assertNotEquals(req1, reqDiff)
+
+        val warm1 = WarmOffer(1L, byteArrayOf(10), byteArrayOf(20), byteArrayOf(30), byteArrayOf(40), 60)
+        val warm2 = WarmOffer(1L, byteArrayOf(10), byteArrayOf(20), byteArrayOf(30), byteArrayOf(40), 60)
+        val warmDiff = WarmOffer(1L, byteArrayOf(10), byteArrayOf(20), byteArrayOf(30), byteArrayOf(41), 60)
+        assertEquals(warm1, warm2)
+        assertEquals(warm1.hashCode(), warm2.hashCode())
+        assertNotEquals(warm1, warmDiff)
+
+        val pair1 = Pairing(byteArrayOf(5), "10.0.0.1", 7390, byteArrayOf(6), byteArrayOf(7))
+        val pair2 = Pairing(byteArrayOf(5), "10.0.0.1", 7390, byteArrayOf(6), byteArrayOf(7))
+        val pairDiff = Pairing(byteArrayOf(5), "10.0.0.1", 7390, byteArrayOf(6), byteArrayOf(8))
+        assertEquals(pair1, pair2)
+        assertEquals(pair1.hashCode(), pair2.hashCode())
+        assertNotEquals(pair1, pairDiff)
+
+        val inv1 = Invite("qr", "10.0.0.1", 7390, byteArrayOf(9))
+        val inv2 = Invite("qr", "10.0.0.1", 7390, byteArrayOf(9))
+        val invDiff = Invite("qr", "10.0.0.1", 7390, byteArrayOf(10))
+        assertEquals(inv1, inv2)
+        assertEquals(inv1.hashCode(), inv2.hashCode())
+        assertNotEquals(inv1, invDiff)
+    }
 }
