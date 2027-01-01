@@ -14,6 +14,7 @@ use std::time::{Duration, SystemTime, UNIX_EPOCH};
 use base64ct::{Base64, Encoding};
 use ed25519_dalek::{Signature, Signer, SigningKey, Verifier};
 use keygate_core::proof;
+use sha2::Digest;
 
 fn put(out: &mut Vec<u8>, s: &[u8]) {
     out.extend((s.len() as u32).to_be_bytes());
