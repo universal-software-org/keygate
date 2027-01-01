@@ -92,8 +92,10 @@ impl<H: Hello> Outside<'_, H> {
 
 pub fn import<H: Hello>(outside: &Outside<H>, key: Zeroizing<String>, args: &ImportArgs) -> Result<String, String> {
     let seed = seed_from_openssh(&key).map_err(|e| match e {
-        ImportError::Encrypted => "the key is encrypted; give it without a passphrase",
-        ImportError::NotEd25519 | ImportError::Unsupported | ImportError::Format => "not an unencrypted OpenSSH Ed25519 private key",
+        ImportError::Encrypted | ImportError::WrongPassphrase => "the key is encrypted; give it without a passphrase",
+        ImportError::NotEd25519 | ImportError::Unsupported | ImportError::Format => {
+            "not an unencrypted OpenSSH Ed25519 private key"
+        }
     })?;
     drop(key);
     let public = SigningKey::from_bytes(&seed).verifying_key().to_bytes();

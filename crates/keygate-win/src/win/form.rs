@@ -7,7 +7,7 @@ use std::os::windows::process::CommandExt;
 use std::process::{Command, Stdio};
 use std::rc::Rc;
 
-use keygate_win::broker::{Clock, MAX_KEY_NAME, Msg};
+use keygate_win::broker::{Clock, Did, MAX_KEY_NAME, MAX_KEY_TEXT, Msg};
 use keygate_win::forms::{Cancel, Copied, Kind, Note, Open, ScanStep, Sheet};
 use keygate_win::style::Rgb;
 use keygate_win::text::{scan_words, time_label};
@@ -30,6 +30,8 @@ use super::draw::{self, Look as ButtonLook, Press, ROUND, Theme, fonts, px};
 use super::sys::{self, SystemClock, wide};
 use super::times;
 use super::ui::{self, state, tell};
+
+mod source;
 
 // The control ids, which `scripts/e2e-windows.sh` also uses. Cancel and Close are IDCANCEL (2), which Esc also sends.
 const ID_NAME: usize = 601;
@@ -54,6 +56,7 @@ const ID_MODE_VPN: usize = 616;
 const ID_MODE_CUSTOM: usize = 617;
 const ID_SHOW_QR: usize = 618;
 const ID_CHANGE_CONN: usize = 619;
+const ID_IMPORT_ANOTHER: usize = 663;
 /// After the texts, which count up from [`ID_TEXT`].
 const ID_SHARED: usize = 680;
 const SHARE: &str = "Let every session on this PC use a time allowed for this key";
@@ -152,6 +155,8 @@ pub struct FormView {
     focus: HWND,
     copied: Copied,
     pickers: u64,
+    /// What of the import's controls was placed.
+    source: source::Shape,
 }
 
 fn view() -> Option<FormView> {
@@ -290,6 +295,7 @@ fn create() -> Result<HWND> {
             focus: HWND::default(),
             copied: Copied::default(),
             pickers: 0,
+            source: source::Shape::default(),
         });
     });
     // SAFETY: our own window.
@@ -319,6 +325,27 @@ fn child(parent: HWND, class: PCWSTR, label: &str, style: u32, extended: WINDOW_
     }
 }
 
+/// A button of the form, painted by [`draw_item`].
+fn push_button(window: HWND, id: usize, label: &str) {
+    let style = WS_TABSTOP.0 | (BS_OWNERDRAW | BS_NOTIFY) as u32;
+    child(window, w!("BUTTON"), label, style, WINDOW_EX_STYLE(0), id);
+}
+
+/// # Safety
+/// `window` must be the form, on its own thread, while the shared state is not borrowed.
+unsafe fn push_edit(window: HWND, id: usize, content: &str, style: u32) {
+    let style = WS_TABSTOP.0 | ES_AUTOHSCROLL as u32 | style;
+    if let Some(edit) = child(window, w!("EDIT"), "", style, WINDOW_EX_STYLE(0), id) {
+        let limit = if id == ID_NAME { MAX_KEY_NAME } else { 32767 };
+        let content = wide(content);
+        // SAFETY: our own control; the text is NUL-terminated and lives through the call.
+        unsafe {
+            SendMessageW(edit, EM_SETLIMITTEXT, Some(WPARAM(limit)), None);
+            let _ = SetWindowTextW(edit, PCWSTR(content.as_ptr()));
+        }
+    }
+}
+
 /// Makes the controls of the page, in the order of the Tab key.
 ///
 /// # Safety
@@ -327,7 +354,10 @@ unsafe fn build() {
     let Some(view) = view() else { return };
     let Some((kind, name, path, servers, public, file, code)) = sheet(|s| {
         let outcome = s.outcome.clone();
-        let public = outcome.as_ref().map(|o| (o.did, o.public_line.clone()));
+        let public = outcome.as_ref().map(|o| {
+            let pasted = o.imported_from_clipboard.then(|| s.clipboard_warning.clone().unwrap_or_default());
+            (o.did, o.public_line.clone(), pasted)
+        });
         let servers: Vec<(String, bool)> =
             s.servers.iter().map(|t| (format!("{}\n{}", t.server.name, t.server.fingerprint), t.ticked)).collect();
         (s.kind, s.name.clone(), s.path.clone(), servers, public, outcome.and_then(|o| o.file), s.code.clone())
@@ -351,28 +381,18 @@ unsafe fn build() {
             }
             next += 1;
         };
-        let button = |id, label: &str| {
-            let style = WS_TABSTOP.0 | (BS_OWNERDRAW | BS_NOTIFY) as u32;
-            child(window, w!("BUTTON"), label, style, WINDOW_EX_STYLE(0), id);
-        };
+        let button = |id, label: &str| push_button(window, id, label);
         let check = |id, label: &str| {
             let style = WS_TABSTOP.0 | (BS_AUTOCHECKBOX | BS_NOTIFY) as u32;
             if let Some(check) = child(window, w!("BUTTON"), label, style, WINDOW_EX_STYLE(0), id) {
                 own_look(check);
             }
         };
-        let edit = |id, content: &str, style: u32| {
-            let style = WS_TABSTOP.0 | ES_AUTOHSCROLL as u32 | style;
-            let edit = child(window, w!("EDIT"), "", style, WINDOW_EX_STYLE(0), id);
-            if let Some(edit) = edit {
-                let limit = if id == ID_NAME { MAX_KEY_NAME } else { 32767 };
-                SendMessageW(edit, EM_SETLIMITTEXT, Some(WPARAM(limit)), None);
-                let content = wide(content);
-                let _ = SetWindowTextW(edit, PCWSTR(content.as_ptr()));
-            }
-        };
+        let edit = |id, content: &str, style: u32| push_edit(window, id, content, style);
         let mut container = None;
         let mut ticks = vec![];
+        let mut sources = vec![];
+        let mut another = false;
         let (title, action) = match kind {
             Kind::New => ("New key".to_owned(), "Create"),
             Kind::Import => ("Import key".to_owned(), "Import"),
@@ -389,9 +409,7 @@ unsafe fn build() {
         match kind {
             Kind::New | Kind::Import | Kind::Edit => {
                 if kind == Kind::Import {
-                    text("File", Look::Label);
-                    edit(ID_PATH, &path, 0);
-                    button(ID_BROWSE, "Browse...");
+                    sources = source::build(window, &path);
                 }
                 text("Name", Look::Label);
                 edit(ID_NAME, &name, 0);
@@ -492,16 +510,15 @@ unsafe fn build() {
                 text(body, Look::Plain);
             }
             Kind::Result => {
-                let (did, line) = public.unwrap_or((keygate_win::broker::Did::Created, String::new()));
-                let imported = did == keygate_win::broker::Did::Imported;
-                text(
-                    if imported {
-                        "Imported."
-                    } else {
-                        "Add this public key to the server's authorized_keys (or to your account on GitHub):"
-                    },
-                    Look::Plain,
-                );
+                let (did, line, pasted) = public.unwrap_or((Did::Created, String::new(), None));
+                let imported = did == Did::Imported;
+                another = imported;
+                let words = match pasted {
+                    Some(warning) => format!("Key imported from clipboard. Clipboard cleared. {warning}"),
+                    None if imported => "Imported.".into(),
+                    None => "Add this public key to the server's authorized_keys (or to your account on GitHub):".into(),
+                };
+                text(&words, Look::Plain);
                 edit(ID_PUBLIC, &line, ES_READONLY as u32);
                 button(ID_COPY, "Copy");
                 if let Some(file) = &file {
@@ -520,6 +537,10 @@ unsafe fn build() {
         }
         if let Some(message) = child(window, w!("STATIC"), "", STATIC_STYLE, WINDOW_EX_STYLE(0), ID_MESSAGE) {
             texts.push((message, Look::Plain));
+        }
+        texts.extend(sources);
+        if another {
+            button(ID_IMPORT_ANOTHER, "Import another");
         }
         if !matches!(kind, Kind::Result | Kind::Scan) {
             button(ID_ACTION, action);
@@ -575,7 +596,9 @@ fn layout(centre: bool) {
         let mut placed: Vec<(HWND, i32, i32, i32, i32)> = vec![];
         let mut boxes = vec![];
         let message = control(view.window, ID_MESSAGE);
-        let mut texts = view.texts.iter().filter(|(c, _)| Some(*c) != message);
+        // The texts that are placed in turn; the message and those of the import's source have their own places.
+        let in_turn = |c: HWND| (ID_TEXT..source::ID_FIRST).contains(&(GetDlgCtrlID(c) as usize));
+        let mut texts = view.texts.iter().filter(|(c, _)| in_turn(*c));
         let mut y = px(14, dpi);
         let gap = px(10, dpi);
         let mut text = |y: &mut i32, placed: &mut Vec<_>, after: i32| {
@@ -586,13 +609,7 @@ fn layout(centre: bool) {
             }
         };
         let edit = |y: &mut i32, placed: &mut Vec<_>, boxes: &mut Vec<_>, id: usize, width: i32| {
-            if let Some(edit) = control(view.window, id) {
-                let frame = RECT { left, top: *y, right: left + width, bottom: *y + px(BOX, dpi) };
-                let (pad, line) = (px(PAD, dpi), px(20, dpi));
-                placed.push((edit, left + pad, *y + (px(BOX, dpi) - line) / 2, width - 2 * pad, line));
-                boxes.push((edit, frame));
-                *y += px(BOX, dpi);
-            }
+            place_edit(view.window, dpi, y, placed, boxes, id, width);
         };
         let side = |placed: &mut Vec<_>, id: usize, y: i32, width: i32| {
             if let Some(button) = control(view.window, id) {
@@ -612,10 +629,12 @@ fn layout(centre: bool) {
         match kind {
             Kind::New | Kind::Import | Kind::Edit => {
                 if kind == Kind::Import {
-                    text(&mut y, &mut placed, 4);
-                    side(&mut placed, ID_BROWSE, y, px(96, dpi));
-                    edit(&mut y, &mut placed, &mut boxes, ID_PATH, inner - px(104, dpi));
-                    y += gap;
+                    let tall = |c: HWND, width| {
+                        let look = view.texts.iter().find(|t| t.0 == c).map_or(Look::Plain, |t| t.1);
+                        height(&read_text(c), skin.font(look), width)
+                    };
+                    let screen = (work.bottom - work.top) * 96 / dpi;
+                    source::layout(&view, dpi, screen, &mut y, &mut placed, &mut boxes, &tall);
                 }
                 text(&mut y, &mut placed, 4);
                 edit(&mut y, &mut placed, &mut boxes, ID_NAME, inner);
@@ -740,7 +759,7 @@ fn layout(centre: bool) {
         // At the right, as wide as their words: the action last.
         let dc = GetDC(Some(view.window));
         let mut right = left + inner;
-        for id in [ID_ACTION, IDCANCEL.0 as usize] {
+        for id in [ID_ACTION, IDCANCEL.0 as usize, ID_IMPORT_ANOTHER] {
             if let Some(control) = control(view.window, id) {
                 let width = (draw::size(dc, &skin.fonts.body, &read_text(control)).0 + px(30, dpi)).max(px(92, dpi));
                 placed.push((control, right - width, y, width, button));
@@ -780,6 +799,26 @@ fn layout(centre: bool) {
     }
     place_ticks();
     refresh();
+}
+
+/// An edit in its painted box, at `y`, which moves below it.
+fn place_edit(
+    window: HWND,
+    dpi: i32,
+    y: &mut i32,
+    placed: &mut Vec<(HWND, i32, i32, i32, i32)>,
+    boxes: &mut Vec<(HWND, RECT)>,
+    id: usize,
+    width: i32,
+) {
+    if let Some(edit) = control(window, id) {
+        let left = px(MARGIN, dpi);
+        let frame = RECT { left, top: *y, right: left + width, bottom: *y + px(BOX, dpi) };
+        let (pad, line) = (px(PAD, dpi), px(20, dpi));
+        placed.push((edit, left + pad, *y + (px(BOX, dpi) - line) / 2, width - 2 * pad, line));
+        boxes.push((edit, frame));
+        *y += px(BOX, dpi);
+    }
 }
 
 fn place_ticks() {
@@ -852,14 +891,14 @@ fn focus_first() {
 fn refresh() {
     let Some(view) = view() else { return };
     let now = SystemClock.now();
-    let Some(((editable, path_on, path, backup, lock, time, note, deleted, copied), (shared, shareable))) = state(|s| {
+    let Some(((editable, path_on, path, backup, lock, time, note, deleted, copied), (shared, shareable, name))) = state(|s| {
         let editable = s.forms.editable();
         s.forms.sheet().map(|f| {
             let path_on = f.kind == Kind::Import || f.backup;
             let deleted = f.outcome.as_ref().is_some_and(|o| o.deleted);
             let copied = f.outcome.as_ref().is_some_and(|o| view.copied.shows(o.key, now));
             let shown = (editable, path_on, f.path.clone(), f.backup, f.end_on_lock, f.time, f.note.clone(), deleted, copied);
-            (shown, (f.shared && f.shareable(), f.shareable()))
+            (shown, (f.shared && f.shareable(), f.shareable(), f.name.clone()))
         })
     })
     .flatten() else {
@@ -877,6 +916,10 @@ fn refresh() {
     if let Some(control) = find(ID_PATH) {
         enable(control, editable && path_on);
         set_text(control, &path);
+    }
+    // Filled in from an imported key, until one is typed.
+    if let Some(control) = find(ID_NAME) {
+        set_text(control, &name);
     }
     if let Some(check) = find(ID_SHARED) {
         enable(check, editable && shareable);
@@ -922,6 +965,8 @@ fn refresh() {
             set_text(message, &words);
         }
     }
+    // Last, as it may place everything again.
+    source::refresh(&view, editable);
 }
 
 /// Makes the form show what the state says, or go.
@@ -929,6 +974,7 @@ pub fn sync() {
     let Some(view) = view() else { return };
     let Some(kind) = sheet(|s| s.kind) else {
         stop_picker();
+        source::wipe(view.window);
         state(|s| s.form = None);
         // SAFETY: our own window, no longer in the state.
         let _ = unsafe { DestroyWindow(view.window) };
@@ -957,6 +1003,9 @@ fn command(id: usize, code: u32) {
         // SAFETY: our own control.
         control.is_some_and(|c| unsafe { SendMessageW(c, BM_GETCHECK, None, None) }.0 == BST_CHECKED.0 as isize)
     };
+    if source::command(&view, id, code) {
+        return refresh();
+    }
     match (id, code) {
         (ID_NAME, EN_CHANGE) => {
             if let Some(edit) = control(view.window, ID_NAME) {
@@ -1188,13 +1237,14 @@ fn colours(dc: HDC, control: HWND) -> Option<LRESULT> {
     let theme = draw::theme(view.dark);
     // SAFETY: asks for the id of our own control.
     let id = unsafe { GetDlgCtrlID(control) } as usize;
-    let edit = matches!(id, ID_NAME | ID_PATH | ID_PUBLIC | ID_COMMAND | ID_MANUAL);
+    let edit = matches!(id, ID_NAME | ID_PATH | ID_PUBLIC | ID_COMMAND | ID_MANUAL | source::ID_PASSPHRASE);
     let colour = match view.texts.iter().find(|t| t.0 == control) {
         _ if id == ID_MESSAGE => match sheet(|s| s.note.clone()) {
             Some(Note::Error(_)) => theme.warn,
             Some(Note::Waiting) => theme.accent,
             _ => theme.ink,
         },
+        _ if id == source::ID_CLIP_WARNING => theme.warn,
         Some((_, Look::Faint)) => theme.dim,
         _ => theme.ink,
     };
@@ -1227,7 +1277,10 @@ unsafe fn draw_item(item: &DRAWITEMSTRUCT) {
         let dpi = draw::dpi_of(item.hwndItem);
         draw::offscreen(item.hDC, area, |dc| {
             let area = RECT { left: 0, top: 0, right: area.right - area.left, bottom: area.bottom - area.top };
-            draw::button(dc, area, &label, &theme, dpi, theme.bg, look, ROUND, &state);
+            match source::is_row(item.CtlID as usize) {
+                true => source::draw_row(dc, area, &label, &theme, dpi, &state),
+                false => draw::button(dc, area, &label, &theme, dpi, theme.bg, look, ROUND, &state),
+            }
         });
     }
 }

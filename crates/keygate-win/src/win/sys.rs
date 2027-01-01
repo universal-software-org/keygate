@@ -3,13 +3,13 @@
 use std::time::{Duration, SystemTime, UNIX_EPOCH};
 
 use keygate_win::broker::Clock;
-use windows::Win32::Foundation::{CloseHandle, GlobalFree, HANDLE, HLOCAL, HWND, LocalFree};
+use windows::Win32::Foundation::{CloseHandle, GlobalFree, HANDLE, HGLOBAL, HLOCAL, HWND, LocalFree};
 use windows::Win32::Security::Authorization::{
     ConvertSidToStringSidW, ConvertStringSecurityDescriptorToSecurityDescriptorW, SDDL_REVISION_1,
 };
 use windows::Win32::Security::{GetTokenInformation, PSECURITY_DESCRIPTOR, TOKEN_QUERY, TOKEN_USER, TokenUser};
-use windows::Win32::System::DataExchange::{CloseClipboard, EmptyClipboard, OpenClipboard, SetClipboardData};
-use windows::Win32::System::Memory::{GMEM_MOVEABLE, GlobalAlloc, GlobalLock, GlobalUnlock};
+use windows::Win32::System::DataExchange::{CloseClipboard, EmptyClipboard, GetClipboardData, OpenClipboard, SetClipboardData};
+use windows::Win32::System::Memory::{GMEM_MOVEABLE, GlobalAlloc, GlobalLock, GlobalSize, GlobalUnlock};
 use windows::Win32::System::Registry::{HKEY_CURRENT_USER, RRF_RT_REG_DWORD, RegGetValueW};
 use windows::Win32::System::RemoteDesktop::{
     WTS_CURRENT_SESSION, WTSFreeMemory, WTSINFOEXW, WTSQuerySessionInformationW, WTSSessionInfoEx,
@@ -20,6 +20,10 @@ use windows::Win32::System::Threading::{
 };
 use windows::Win32::System::WindowsProgramming::QueryInterruptTimePrecise;
 use windows::core::{PCWSTR, PWSTR, Result, w};
+use zeroize::Zeroizing;
+
+/// `CF_UNICODETEXT`
+const UNICODE_TEXT: u32 = 13;
 
 /// A NUL-terminated UTF-16 copy.
 pub fn wide(text: &str) -> Vec<u16> {
@@ -28,8 +32,6 @@ pub fn wide(text: &str) -> Vec<u16> {
 
 /// Puts `text` on the clipboard, for `owner`. False: another program holds it.
 pub fn copy_text(owner: HWND, text: &str) -> bool {
-    /// `CF_UNICODETEXT`
-    const UNICODE_TEXT: u32 = 13;
     let units = wide(text);
     // SAFETY: the block is as large as what is copied into it. The clipboard takes it over if it accepts it, and it is
     // freed here if it does not. The clipboard is closed again.
@@ -54,6 +56,57 @@ pub fn copy_text(owner: HWND, text: &str) -> bool {
         let _ = CloseClipboard();
         copied
     }
+}
+
+/// The text of a secret, made without leaving a copy behind.
+pub fn secret_text(units: &[u16]) -> Zeroizing<String> {
+    // No unit takes more than three bytes, so the string never moves.
+    let mut text = Zeroizing::new(String::with_capacity(units.len() * 3));
+    text.extend(char::decode_utf16(units.iter().copied()).map(|c| c.unwrap_or(char::REPLACEMENT_CHARACTER)));
+    text
+}
+
+/// Takes the text off the clipboard and empties it. `None`: it holds no text, more than `limit` units of it, or another
+/// program holds it.
+pub fn take_text(owner: HWND, limit: usize) -> Option<Zeroizing<String>> {
+    // SAFETY: the clipboard's block is locked while it is read, no further than its size, and stays the clipboard's. The
+    // clipboard is closed again.
+    unsafe {
+        OpenClipboard(Some(owner)).ok()?;
+        let mut taken = None;
+        if let Ok(data) = GetClipboardData(UNICODE_TEXT) {
+            let block = HGLOBAL(data.0);
+            let source = GlobalLock(block).cast::<u16>();
+            if !source.is_null() {
+                let units = std::slice::from_raw_parts(source, GlobalSize(block) / 2);
+                let length = units.iter().position(|&u| u == 0).unwrap_or(units.len());
+                taken = (length <= limit).then(|| secret_text(&units[..length]));
+                let _ = GlobalUnlock(block);
+            }
+            if taken.as_ref().is_some_and(|s| s.contains("PRIVATE KEY")) {
+                let _ = EmptyClipboard();
+            }
+        }
+        let _ = CloseClipboard();
+        taken
+    }
+}
+
+/// Whether Windows keeps what was on the clipboard: its history, or the copy it sends to other devices.
+pub fn clipboard_history_on() -> bool {
+    let key = w!(r"Software\Microsoft\Clipboard");
+    let on = |name| user_dword(key, name) == Some(1);
+    on(w!("EnableClipboardHistory")) || on(w!("EnableCloudClipboard"))
+}
+
+/// A number from the user's part of the registry.
+fn user_dword(key: PCWSTR, name: PCWSTR) -> Option<u32> {
+    let (mut value, mut size) = (0u32, size_of::<u32>() as u32);
+    // SAFETY: the value and its size are locals of the type asked for, and RRF_RT_REG_DWORD limits the type to that.
+    let read = unsafe {
+        RegGetValueW(HKEY_CURRENT_USER, key, name, RRF_RT_REG_DWORD, None, Some((&raw mut value).cast()), Some(&mut size))
+    };
+    read.is_ok().then_some(value)
 }
 
 /// Time since boot, counting sleep, and the wall clock.
@@ -119,39 +172,14 @@ pub fn same_program(process: u32) -> bool {
 
 /// Whether the taskbar is light; it has its own setting.
 pub fn taskbar_light() -> bool {
-    let (mut value, mut size) = (0u32, size_of::<u32>() as u32);
-    // SAFETY: the value and its size are locals of the type asked for.
-    let read = unsafe {
-        RegGetValueW(
-            HKEY_CURRENT_USER,
-            w!("Software\\Microsoft\\Windows\\CurrentVersion\\Themes\\Personalize"),
-            w!("SystemUsesLightTheme"),
-            RRF_RT_REG_DWORD,
-            None,
-            Some((&raw mut value).cast()),
-            Some(&mut size),
-        )
-    };
-    read.is_ok() && value != 0
+    let key = w!(r"Software\Microsoft\Windows\CurrentVersion\Themes\Personalize");
+    user_dword(key, w!("SystemUsesLightTheme")).is_some_and(|light| light != 0)
 }
 
 /// Whether apps are set to dark mode.
 pub fn dark_mode() -> bool {
-    let mut light: u32 = 1;
-    let mut size = size_of::<u32>() as u32;
-    // SAFETY: the value pointer and its size describe the local u32, and RRF_RT_REG_DWORD limits the type to that.
-    let status = unsafe {
-        RegGetValueW(
-            HKEY_CURRENT_USER,
-            w!(r"Software\Microsoft\Windows\CurrentVersion\Themes\Personalize"),
-            w!("AppsUseLightTheme"),
-            RRF_RT_REG_DWORD,
-            None,
-            Some((&raw mut light).cast()),
-            Some(&mut size),
-        )
-    };
-    status.is_ok() && light == 0
+    let key = w!(r"Software\Microsoft\Windows\CurrentVersion\Themes\Personalize");
+    user_dword(key, w!("AppsUseLightTheme")) == Some(0)
 }
 
 /// The current user's SID as text.

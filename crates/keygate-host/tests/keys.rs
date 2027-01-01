@@ -11,7 +11,7 @@ use keygate_core::agent::{KeyId, failure, identities};
 use keygate_core::machine::WindowTime;
 use keygate_host::broker::*;
 use keygate_host::files::{self, KEEP_REMOVED};
-use keygate_host::import::{openssh_from_seed, seed_from_openssh};
+use keygate_host::import::{Secret, inspect_openssh, openssh_from_seed, seed_from_openssh};
 use keygate_host::store::hello_message;
 use keygate_host::text::NOT_SHARED;
 
@@ -40,6 +40,14 @@ fn host(n: u8) -> Vec<u8> {
 fn form(name: &str, servers: &[u8]) -> Form {
     let servers = servers.iter().map(|&n| host(n)).collect();
     Form { name: name.into(), time: WindowTime::Hour, end_on_lock: false, shared: false, servers }
+}
+
+fn secret(text: &str) -> Secret {
+    Secret(zeroize::Zeroizing::new(text.to_owned()))
+}
+
+fn import(form: Form, source: ImportSource, passphrase: Option<&str>) -> Job {
+    Job::Import { form, source, passphrase: passphrase.map(secret) }
 }
 
 fn cancelled() -> Option<HelloResult> {
@@ -222,7 +230,7 @@ fn an_imported_key_signs() {
     let mut t = Keys::new("import");
     let source = t.top.join("id_ed25519");
     fs::write(&source, openssh_from_seed(&user_key(2).to_bytes(), "old name").unwrap().as_bytes()).unwrap();
-    let job = Job::Import { form: form("third", &[22]), file: source.clone() };
+    let job = import(form("third", &[22]), ImportSource::File(source.clone()), None);
     assert_eq!(t.done(job.clone()), (Did::Imported, public(2), Some(source.clone())));
     assert!(source.exists(), "the original stays until the user says so");
     let answer = t.rig.sign(1, login(2, 2, 1), Some(tag(0, 1, WALL)));
@@ -233,9 +241,9 @@ fn an_imported_key_signs() {
 
     assert_eq!(t.refused(job), "Keygate already has this key.");
     fs::write(&source, "text").unwrap();
-    assert_eq!(t.refused(Job::Import { form: form("x", &[]), file: source }), "That is not an OpenSSH private key.");
+    assert_eq!(t.refused(import(form("x", &[]), ImportSource::File(source), None)), "That is not an OpenSSH private key.");
     let missing = t.top.join("missing");
-    t.refused(Job::Import { form: form("x", &[]), file: missing });
+    t.refused(import(form("x", &[]), ImportSource::File(missing), None));
 }
 
 #[test]
@@ -491,4 +499,35 @@ fn known_hosts_is_read_again_when_it_changes() {
     assert_eq!(read().as_deref(), Some("three"));
     fs::remove_file(&file).unwrap();
     assert_eq!(read(), None);
+}
+
+/// `ssh-keygen -N 'correct horse'`.
+const LOCKED: &str = include_str!("common/locked.key");
+
+#[test]
+fn an_encrypted_key_is_imported_with_its_passphrase_and_its_file_deleted_without_it() {
+    let mut t = Keys::new("locked");
+    let source = t.top.join("id_ed25519");
+    fs::write(&source, LOCKED).unwrap();
+    let job = |pw| import(form("locked", &[]), ImportSource::File(source.clone()), pw);
+    assert_eq!(t.refused(job(None)), "The key has a passphrase. Enter it.");
+    assert_eq!(t.refused(job(Some("wrong"))), "The passphrase is wrong.");
+    let key = inspect_openssh(LOCKED).unwrap().public;
+    assert_eq!(t.done(job(Some("correct horse"))), (Did::Imported, key, Some(source.clone())));
+
+    t.rig.send(Msg::DeleteFile { ticket: t.ticket, key, file: source.clone() });
+    assert_eq!(t.last(), News::Done { did: Did::FileDeleted, key, file: None });
+    assert!(!source.exists());
+}
+
+#[test]
+fn a_pasted_key_is_imported_with_no_file_and_never_shown_in_debug() {
+    let mut t = Keys::new("pasted");
+    let pem = openssh_from_seed(&[7; 32], "pasted").unwrap();
+    let key = inspect_openssh(&pem).unwrap().public;
+    let job = import(form("clip", &[]), ImportSource::Pasted(secret(&pem)), Some("hunter2"));
+    let shown = format!("{job:?}");
+    let body = pem.lines().nth(1).unwrap();
+    assert!(!shown.contains(body) && !shown.contains("hunter2"), "{shown}");
+    assert_eq!(t.done(job), (Did::Imported, key, None));
 }

@@ -14,7 +14,7 @@ use super::*;
 use crate::commands::HELLO_WAIT;
 use crate::files::{self, KEEP_REMOVED};
 use crate::hosts;
-use crate::import::{ImportError, openssh_from_seed, seed_from_openssh};
+use crate::import::{ImportError, Secret, inspect_openssh, openssh_from_seed, seed_from_openssh_with_passphrase};
 use crate::store::{Pinned, Settings, new_challenge, new_seed};
 use crate::text::NOT_SHARED;
 use crate::vault;
@@ -44,6 +44,15 @@ pub struct Form {
     pub servers: Vec<Vec<u8>>,
 }
 
+/// Where the key to import is.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub enum ImportSource {
+    /// An OpenSSH private key file, which stays as it is.
+    File(PathBuf),
+    /// The text of one, from the clipboard.
+    Pasted(Secret),
+}
+
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub enum Job {
     /// A new key. `backup`: a file that does not exist yet, for an unprotected copy in OpenSSH's format.
@@ -51,10 +60,11 @@ pub enum Job {
         form: Form,
         backup: Option<PathBuf>,
     },
-    /// The key in an OpenSSH private key file, which stays as it is.
     Import {
         form: Form,
-        file: PathBuf,
+        source: ImportSource,
+        /// For an encrypted key.
+        passphrase: Option<Secret>,
     },
     Edit {
         key: [u8; 32],
@@ -97,7 +107,7 @@ pub enum Did {
 pub enum News {
     /// Hello's prompt is about to open and needs to be in front.
     Waiting,
-    /// `file` holds an unprotected copy of the key: the backup, or the file it was imported from.
+    /// `file` holds a copy of the key outside keygate: the backup, or the file it was imported from.
     Done { did: Did, key: [u8; 32], file: Option<PathBuf> },
     /// Nothing was changed. The text is for the user.
     Failed(String),
@@ -151,14 +161,36 @@ pub struct KeysView {
 
 /// A checked job that waits for a Hello signature.
 pub(super) enum Step {
-    Add { seed: Zeroizing<[u8; 32]>, challenge: [u8; 32], settings: Settings, backup: Option<PathBuf>, source: Option<PathBuf> },
-    Edit { record: Record, settings: Settings },
-    Remove { record: Record },
-    Restore { record: Record, file: String },
+    Add {
+        did: Did,
+        seed: Zeroizing<[u8; 32]>,
+        challenge: [u8; 32],
+        settings: Settings,
+        backup: Option<PathBuf>,
+        source: Option<PathBuf>,
+    },
+    Edit {
+        record: Record,
+        settings: Settings,
+    },
+    Remove {
+        record: Record,
+    },
+    Restore {
+        record: Record,
+        file: String,
+    },
     Vault(Box<VaultJob>),
-    Pair { phone: PairedPhone, challenge: [u8; 32] },
-    Unpair { challenge: [u8; 32] },
-    DisablePhoneUnlock { challenge: [u8; 32] },
+    Pair {
+        phone: PairedPhone,
+        challenge: [u8; 32],
+    },
+    Unpair {
+        challenge: [u8; 32],
+    },
+    DisablePhoneUnlock {
+        challenge: [u8; 32],
+    },
 }
 
 impl Step {
@@ -212,16 +244,18 @@ pub(super) fn policy(record: &Record) -> KeyPolicy {
     KeyPolicy { pinned, time: s.time, end_on_lock: s.end_on_lock, shared: s.shared }
 }
 
-fn read_seed(file: &Path) -> Result<Zeroizing<[u8; 32]>, String> {
-    let text = files::read_secret(file, MAX_KEY_TEXT).map_err(|e| format!("Could not read the file: {e}"))?;
-    seed_from_openssh(&text).map_err(|e| {
-        match e {
-            ImportError::Encrypted => "The key has a passphrase. Save it without one first.",
-            ImportError::NotEd25519 | ImportError::Unsupported => "Only Ed25519 keys can be used.",
-            ImportError::Format => "That is not an OpenSSH private key.",
-        }
-        .into()
-    })
+fn read_key_file(file: &Path) -> Result<Zeroizing<String>, String> {
+    files::read_secret(file, MAX_KEY_TEXT).map_err(|e| format!("Could not read the file: {e}"))
+}
+
+fn import_error(e: ImportError) -> String {
+    match e {
+        ImportError::Encrypted => "The key has a passphrase. Enter it.",
+        ImportError::WrongPassphrase => "The passphrase is wrong.",
+        ImportError::NotEd25519 | ImportError::Unsupported => "Only Ed25519 keys can be used.",
+        ImportError::Format => "That is not an OpenSSH private key.",
+    }
+    .into()
 }
 
 fn public_of(seed: &[u8; 32]) -> [u8; 32] {
@@ -356,9 +390,17 @@ impl<H: Hello, D: Desktop, C: Clock> Broker<H, D, C> {
                     return Err("The backup file is already there. Choose a new name.".into());
                 }
                 let seed = new_seed().map_err(|_| "Windows gave no random numbers.")?;
-                self.add(seed, &form, backup, None)
+                self.add(Did::Created, seed, &form, backup, None)
             }
-            Job::Import { form, file } => self.add(read_seed(&file)?, &form, None, Some(file)),
+            Job::Import { form, source, passphrase } => {
+                let (text, file) = match source {
+                    ImportSource::File(file) => (read_key_file(&file)?, Some(file)),
+                    ImportSource::Pasted(text) => (text.0, None),
+                };
+                let passphrase = passphrase.as_ref().map(|p| p.0.as_str());
+                let seed = seed_from_openssh_with_passphrase(&text, passphrase).map_err(import_error)?;
+                self.add(Did::Imported, seed, &form, None, file)
+            }
             Job::Edit { key, form } => {
                 let record = self.current(&key)?;
                 let settings = self.settings(&form, Some(&record))?;
@@ -376,6 +418,7 @@ impl<H: Hello, D: Desktop, C: Clock> Broker<H, D, C> {
 
     fn add(
         &self,
+        did: Did,
         seed: Zeroizing<[u8; 32]>,
         form: &Form,
         backup: Option<PathBuf>,
@@ -384,7 +427,7 @@ impl<H: Hello, D: Desktop, C: Clock> Broker<H, D, C> {
         self.not_there_yet(&public_of(&seed))?;
         let settings = self.settings(form, None)?;
         let challenge = new_challenge().map_err(|_| "Windows gave no random numbers.")?;
-        Ok(Step::Add { seed, challenge, settings, backup, source })
+        Ok(Step::Add { did, seed, challenge, settings, backup, source })
     }
 
     fn not_there_yet(&self, public: &[u8; 32]) -> Result<(), String> {
@@ -500,7 +543,7 @@ impl<H: Hello, D: Desktop, C: Clock> Broker<H, D, C> {
     /// Changes the disk first; the machine follows only if that worked. `now` is when the vault was last found unlocked.
     fn carry_out(&mut self, step: Step, signature: &[u8], now: Duration) -> Result<Finished, String> {
         let (did, record, file) = match step {
-            Step::Add { seed, challenge, settings, backup, source } => {
+            Step::Add { did, seed, challenge, settings, backup, source } => {
                 self.not_there_yet(&public_of(&seed))?;
                 if let Some(path) = &backup {
                     write_backup(path, &seed, &settings.comment)?;
@@ -509,7 +552,7 @@ impl<H: Hello, D: Desktop, C: Clock> Broker<H, D, C> {
                     // Just made here, and worth nothing without the key.
                     backup.as_ref().map(std::fs::remove_file);
                 })?;
-                (if source.is_some() { Did::Imported } else { Did::Created }, record, backup.or(source))
+                (did, record, backup.or(source))
             }
             Step::Edit { record, settings } => {
                 let seed = record.unlock(signature).map_err(|_| NOT_OPENED)?;
@@ -578,11 +621,12 @@ impl<H: Hello, D: Desktop, C: Clock> Broker<H, D, C> {
         self.managing.as_ref().map(|m| m.until)
     }
 
-    /// Deletes an unprotected copy of a key that keygate has, once sure that the file is one.
+    /// Deletes a copy of a key that keygate has, once sure that the file is one.
     pub(super) fn delete_file(&self, ticket: u64, key: [u8; 32], file: &Path) {
         let done = (|| {
             let record = self.records.get(&key_id(&key)).ok_or(NOT_THERE)?;
-            if public_of(&*read_seed(file)?) != key {
+            // The public key is outside the encrypted part, so no passphrase is needed.
+            if inspect_openssh(&read_key_file(file)?).map_err(import_error)?.public != key {
                 return Err("That file is not a copy of this key, so it was left alone.".to_owned());
             }
             // The copy may be the last one: keygate's own has to be there.

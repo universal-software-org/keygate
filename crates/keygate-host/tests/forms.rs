@@ -1,14 +1,16 @@
 //! The forms for adding, changing and removing keys: fields, tickets, what each click and each news does.
 mod common;
 
-use std::path::PathBuf;
+use std::path::{Path, PathBuf};
 use std::time::Duration;
 
 use keygate_core::machine::WindowTime;
-use keygate_host::broker::{Did, Job, KeyView, KeysView, Msg, News, RemovedView, ScanView, ServerView};
+use keygate_host::broker::{Did, ImportSource, Job, KeyView, KeysView, Msg, News, RemovedView, ScanView, ServerView};
 use keygate_host::forms::*;
+use keygate_host::import::{inspect_openssh, openssh_from_seed};
 use keygate_host::waiting::DEAF;
 use keygate_wire::ipc::Reach;
+use zeroize::Zeroizing;
 
 const HOME: &str = r"C:\Users\me";
 
@@ -189,7 +191,9 @@ fn a_path_has_to_be_complete() {
     }
     f.set_path(r#""\\nas\share\key""#);
     let (_, got) = job(f.submit(DEAF));
-    assert!(matches!(got, Job::Import { file, .. } if file == std::path::Path::new(r"\\nas\share\key")));
+    assert!(
+        matches!(got, Job::Import { source: ImportSource::File(file), .. } if file == std::path::Path::new(r"\\nas\share\key"))
+    );
 }
 
 #[test]
@@ -524,4 +528,177 @@ fn unix_home_uses_forward_slashes_and_accepts_unix_absolute_paths() {
     }
     f.set_path("/home/me/.ssh/id_ed25519");
     assert!(matches!(f.submit(DEAF), Some(Msg::Manage { job: Job::Import { .. }, .. })));
+}
+
+/// `ssh-keygen -N 'correct horse'`.
+const LOCKED: &str = include_str!("common/locked.key");
+
+fn pem(seed: u8, comment: &str) -> Zeroizing<String> {
+    openssh_from_seed(&[seed; 32], comment).unwrap()
+}
+
+fn typed(text: &str) -> Zeroizing<String> {
+    Zeroizing::new(text.to_owned())
+}
+
+/// A home folder with these files in `.ssh`.
+fn home(name: &str, files: &[(&str, &str)]) -> PathBuf {
+    let home = std::env::temp_dir().join(format!("keygate-forms-{name}-{}", std::process::id()));
+    let _ = std::fs::remove_dir_all(&home);
+    std::fs::create_dir_all(home.join(".ssh")).unwrap();
+    for (file, text) in files {
+        std::fs::write(home.join(".ssh").join(file), text).unwrap();
+    }
+    home
+}
+
+fn importing(home: &Path) -> Forms {
+    let mut f = Forms::default();
+    assert!(f.open(Open::Import, &view(), home.to_str().unwrap(), ms(0)));
+    f
+}
+
+fn note(f: &Forms) -> &str {
+    match &sheet(f).note {
+        Note::Error(why) => why,
+        other => panic!("{other:?}"),
+    }
+}
+
+#[test]
+fn a_pasted_key_is_sent_once_and_the_result_says_where_it_came_from() {
+    let mut f = opened(Open::Import);
+    f.set_path(r"C:\keys\old");
+    let key = pem(7, "work laptop");
+    f.set_pasted(key.clone(), Some("history is on".into()));
+    let s = sheet(&f);
+    assert_eq!((s.name.as_str(), s.path.as_str(), s.encrypted), ("work laptop", "", false));
+    assert_eq!(s.pasted_fingerprint, Some(inspect_openssh(&key).unwrap().fingerprint));
+    assert!(!format!("{s:?}").contains(key.lines().nth(1).unwrap()), "the key shows in Debug");
+
+    let (ticket, got) = job(f.submit(DEAF));
+    let Job::Import { source: ImportSource::Pasted(sent), passphrase: None, .. } = got else { panic!("{got:?}") };
+    assert_eq!(sent.0, key);
+
+    f.news(ticket, done(Did::Imported, 1, None), &view(), DEAF);
+    assert!(sheet(&f).pasted.is_none() && sheet(&f).pasted_fingerprint.is_none());
+    let outcome = sheet(&f).outcome.as_ref().unwrap();
+    assert!(outcome.imported_from_clipboard && outcome.file.is_none());
+    assert_eq!(sheet(&f).clipboard_warning.as_deref(), Some("history is on"));
+    assert!(f.delete_file(DEAF * 3).is_none());
+}
+
+#[test]
+fn an_encrypted_key_needs_its_passphrase_which_goes_with_the_job() {
+    let mut f = opened(Open::Import);
+    f.set_pasted(typed(LOCKED), None);
+    assert!(sheet(&f).encrypted && sheet(&f).name.is_empty());
+    // Nothing is sent, so the paste is not lost, while something is missing.
+    assert!(f.submit(DEAF).is_none());
+    assert_eq!(note(&f), "Enter the key's passphrase.");
+    f.set_passphrase(typed("correct horse"));
+    assert!(f.submit(DEAF).is_none());
+    assert_eq!(note(&f), "Give the key a name.");
+    assert!(sheet(&f).pasted.is_some());
+    assert!(!format!("{:?}", sheet(&f)).contains("correct horse"));
+
+    f.set_name("locked");
+    let (ticket, got) = job(f.submit(DEAF));
+    let Job::Import { passphrase: Some(passphrase), .. } = got else { panic!("{got:?}") };
+    assert_eq!(passphrase.0.as_str(), "correct horse");
+    assert!(sheet(&f).passphrase.0.is_empty() && sheet(&f).pasted.is_some());
+
+    f.news(ticket, News::Failed("The passphrase is wrong.".into()), &view(), DEAF);
+    assert_eq!(note(&f), "The passphrase is wrong.");
+    assert!(sheet(&f).pasted.is_some() && sheet(&f).encrypted);
+}
+
+#[test]
+fn a_paste_that_cannot_be_imported_says_why_and_is_not_kept() {
+    let had = pem(7, "had");
+    let mut view = view();
+    view.keys[0].key = inspect_openssh(&had).unwrap().public;
+    let mut f = Forms::default();
+    assert!(f.open(Open::Import, &view, HOME, ms(0)));
+    let ecdsa = "-----BEGIN OPENSSH PRIVATE KEY-----\nnot one\n-----END OPENSSH PRIVATE KEY-----\n";
+    for (text, why) in [
+        (typed("hello"), "The clipboard has no OpenSSH private key."),
+        (typed(ecdsa), "The clipboard has no OpenSSH private key."),
+        (had, "Keygate already has this key."),
+    ] {
+        f.set_pasted(text, None);
+        assert_eq!(note(&f), why);
+        assert!(sheet(&f).pasted.is_none());
+    }
+}
+
+#[test]
+fn choosing_a_file_or_clearing_wipes_the_paste_and_the_passphrase() {
+    let mut f = opened(Open::Import);
+    let wiped = |f: &Forms| {
+        let s = sheet(f);
+        assert!(s.pasted.is_none() && s.pasted_fingerprint.is_none() && s.clipboard_warning.is_none());
+        assert!(!s.encrypted && s.passphrase.0.is_empty());
+    };
+    let paste = |f: &mut Forms| {
+        f.set_pasted(typed(LOCKED), Some("on".into()));
+        f.set_passphrase(typed("pw"));
+    };
+    paste(&mut f);
+    f.clear_pasted();
+    wiped(&f);
+    paste(&mut f);
+    f.set_path(r"C:\keys\other");
+    wiped(&f);
+    paste(&mut f);
+    assert!(f.browse());
+    f.picked(Some(r"C:\keys\third".into()));
+    wiped(&f);
+}
+
+#[test]
+fn the_name_comes_from_the_comment_or_the_file_until_one_is_typed() {
+    let home = home("name", &[("plain", &pem(7, "work laptop")), ("id_locked.key", LOCKED)]);
+    let file = |name: &str| home.join(".ssh").join(name).to_str().unwrap().to_owned();
+    let mut f = importing(&home);
+    f.set_path(&file("plain"));
+    assert_eq!((sheet(&f).name.as_str(), sheet(&f).encrypted), ("work laptop", false));
+    // The window writes back what it was told to show; that is not typing.
+    f.set_name("work laptop");
+    f.set_path(&file("id_locked.key"));
+    assert_eq!((sheet(&f).name.as_str(), sheet(&f).encrypted), ("id_locked", true));
+    f.set_name("mine");
+    f.set_path(&file("plain"));
+    assert_eq!(sheet(&f).name, "mine");
+    f.set_name("");
+    assert!(f.browse());
+    f.picked(Some(file("id_locked.key")));
+    assert_eq!((sheet(&f).name.as_str(), sheet(&f).encrypted), ("id_locked", true));
+    std::fs::remove_dir_all(home).unwrap();
+}
+
+#[test]
+fn keys_in_the_ssh_folder_are_offered_and_another_can_follow() {
+    let (first, second) = (pem(7, "first key"), pem(8, "second key"));
+    let home = home("offer", &[("a", &first), ("b", &second)]);
+    let mut f = importing(&home);
+    assert_eq!(sheet(&f).ssh_keys.iter().map(|k| k.file_name.as_str()).collect::<Vec<_>>(), ["a", "b"]);
+    f.pick_ssh(1);
+    assert_eq!(sheet(&f).path, home.join(".ssh").join("b").to_str().unwrap());
+    assert_eq!(sheet(&f).name, "second key");
+
+    // Only after an import.
+    f.import_another(&view(), &home);
+    assert_eq!(sheet(&f).name, "second key");
+
+    let (ticket, _) = job(f.submit(DEAF));
+    let mut after = view();
+    after.keys[0].key = inspect_openssh(&second).unwrap().public;
+    f.news(ticket, done(Did::Imported, 1, Some("b")), &after, DEAF);
+    assert!(!sheet(&f).outcome.as_ref().unwrap().imported_from_clipboard);
+    f.import_another(&after, &home);
+    let s = sheet(&f);
+    assert_eq!((s.kind, s.name.as_str(), s.path.as_str()), (Kind::Import, "", ""));
+    assert_eq!(s.ssh_keys.iter().map(|k| k.file_name.as_str()).collect::<Vec<_>>(), ["a"]);
+    std::fs::remove_dir_all(home).unwrap();
 }

@@ -18,7 +18,7 @@ ml-kem = { version = "0.3", default-features = false, features = ["alloc", "getr
 p256 = { version = "0.14", default-features = false, features = ["ecdsa", "ecdh"] }
 p384 = { version = "0.14", default-features = false, features = ["ecdsa", "ecdh", "sha384"] }
 sha2 = "0.11"
-ssh-key = { version = "0.6", default-features = false, features = ["alloc", "ecdsa"] }
+ssh-key = { version = "0.6", default-features = false, features = ["alloc", "ecdsa", "encryption"] }
 zeroize = "1.8"
 
 [lints.rust]

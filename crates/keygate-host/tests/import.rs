@@ -49,3 +49,70 @@ fn only_unencrypted_ed25519() {
         assert_eq!(seed_from_openssh(junk).unwrap_err(), ImportError::Format);
     }
 }
+
+/// `ssh-keygen -N 'correct horse' -C locked@test`.
+const LOCKED: &str = include_str!("common/locked.key");
+const LOCKED_PUBLIC: &str = "AAAAC3NzaC1lZDI1NTE5AAAAIKiCMqtx61k7JtaB+4fa4wgp8D650WmP8s9h0A16li6H";
+
+#[test]
+fn a_key_is_inspected_without_its_passphrase() {
+    let plain = inspect_openssh(&ED.replace('\n', "\r\n")).unwrap();
+    assert!(Base64::decode_vec(PUBLIC).unwrap().ends_with(&plain.public));
+    assert_eq!((plain.comment.as_str(), plain.encrypted), ("fixture", false));
+    assert!(plain.fingerprint.starts_with("SHA256:"), "{}", plain.fingerprint);
+
+    let locked = inspect_openssh(LOCKED).unwrap();
+    assert!(Base64::decode_vec(LOCKED_PUBLIC).unwrap().ends_with(&locked.public));
+    // The comment is inside the encrypted part.
+    assert_eq!((locked.comment.as_str(), locked.encrypted), ("", true));
+
+    assert_eq!(inspect_openssh(ECDSA).unwrap_err(), ImportError::NotEd25519);
+    assert_eq!(inspect_openssh("hello").unwrap_err(), ImportError::Format);
+}
+
+#[test]
+fn the_passphrase_opens_an_encrypted_key() {
+    let seed = seed_from_openssh_with_passphrase(LOCKED, Some("correct horse")).unwrap();
+    let public = SigningKey::from_bytes(&seed).verifying_key().to_bytes();
+    assert!(Base64::decode_vec(LOCKED_PUBLIC).unwrap().ends_with(&public));
+    for none in [None, Some("")] {
+        assert_eq!(seed_from_openssh_with_passphrase(LOCKED, none).unwrap_err(), ImportError::Encrypted);
+    }
+    assert_eq!(seed_from_openssh_with_passphrase(LOCKED, Some("wrong")).unwrap_err(), ImportError::WrongPassphrase);
+    assert_eq!(*seed_from_openssh_with_passphrase(ED, Some("not needed")).unwrap(), *seed_from_openssh(ED).unwrap());
+}
+
+#[test]
+fn the_ssh_folder_offers_the_ed25519_keys_keygate_does_not_have() {
+    let dir = std::env::temp_dir().join(format!("keygate-ssh-dir-{}", std::process::id()));
+    let _ = std::fs::remove_dir_all(&dir);
+    std::fs::create_dir_all(dir.join("folder")).unwrap();
+    for (name, text) in [
+        ("zeta", LOCKED),
+        ("alpha", ED),
+        ("alpha.pub", ED),
+        ("config", ED),
+        ("known_hosts.old", ED),
+        ("authorized_keys2", ED),
+        ("ecdsa", ECDSA),
+        ("junk", "hello"),
+        ("folder/nested", ED),
+    ] {
+        std::fs::write(dir.join(name), text).unwrap();
+    }
+    std::fs::write(dir.join("huge"), format!("{ED}{}", " ".repeat(20_000))).unwrap();
+    #[cfg(unix)]
+    std::os::unix::fs::symlink(dir.join("alpha"), dir.join("link")).unwrap();
+
+    let found = discover_ssh_keys(&dir, &[]);
+    let seen: Vec<_> = found.iter().map(|k| (k.file_name.as_str(), k.comment.as_str(), k.encrypted)).collect();
+    assert_eq!(seen, [("alpha", "fixture", false), ("zeta", "", true)]);
+    assert_eq!(found[0].path, dir.join("alpha"));
+    assert_eq!(found[0].fingerprint, inspect_openssh(ED).unwrap().fingerprint);
+
+    let had = inspect_openssh(ED).unwrap().public;
+    let names: Vec<_> = discover_ssh_keys(&dir, &[had]).into_iter().map(|k| k.file_name).collect();
+    assert_eq!(names, ["zeta"]);
+    assert!(discover_ssh_keys(&dir.join("missing"), &[]).is_empty());
+    std::fs::remove_dir_all(&dir).unwrap();
+}
