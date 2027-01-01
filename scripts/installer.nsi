@@ -37,6 +37,8 @@ VIAddVersionKey "ProductVersion" "${VERSION}"
 VIAddVersionKey "LegalCopyright" "MIT License"
 
 !define UNINST_KEY "Software\Microsoft\Windows\CurrentVersion\Uninstall\Keygate"
+!define MUI_ICON "..\crates\keygate-win\icon\keygate.ico"
+!define MUI_UNICON "..\crates\keygate-win\icon\keygate.ico"
 !define MUI_ABORTWARNING
 !define MUI_FINISHPAGE_NOAUTOCLOSE
 !define MUI_FINISHPAGE_RUN
