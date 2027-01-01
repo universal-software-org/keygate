@@ -7,8 +7,10 @@ fn p(line: &str) -> Result<Command, String> {
 
 #[test]
 fn run_serves_the_test_pipe_unless_told_otherwise() {
-    assert_eq!(p("run"), Ok(Command::Run { pipe: "keygate-test".into() }));
-    assert_eq!(p("run --pipe openssh-ssh-agent"), Ok(Command::Run { pipe: "openssh-ssh-agent".into() }));
+    assert_eq!(p("run"), Ok(Command::Run { pipe: "keygate-test".into(), tray: false }));
+    assert_eq!(p("run --tray"), Ok(Command::Run { pipe: "keygate-test".into(), tray: true }));
+    assert_eq!(p("run --pipe openssh-ssh-agent"), Ok(Command::Run { pipe: "openssh-ssh-agent".into(), tray: false }));
+    assert_eq!(p("run --pipe openssh-ssh-agent --tray"), Ok(Command::Run { pipe: "openssh-ssh-agent".into(), tray: true }));
     for bad in ["run --pipe", r"run --pipe \\.\pipe\x", "run --pipe a/b", "run openssh-ssh-agent", "run --pipes x", "", "serve"] {
         assert!(p(bad).is_err(), "{bad}");
     }

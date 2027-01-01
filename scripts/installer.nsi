@@ -166,7 +166,7 @@ Section "Install"
 
   SetShellVarContext all
   CreateShortcut "$SMPROGRAMS\Keygate.lnk" "$INSTDIR\keygate-agent.exe" "run --pipe openssh-ssh-agent" "$INSTDIR\keygate-agent.exe" 0
-  CreateShortcut "$SMSTARTUP\Keygate.lnk" "$INSTDIR\keygate-agent.exe" "run --pipe openssh-ssh-agent" "$INSTDIR\keygate-agent.exe" 0
+  CreateShortcut "$SMSTARTUP\Keygate.lnk" "$INSTDIR\keygate-agent.exe" "run --pipe openssh-ssh-agent --tray" "$INSTDIR\keygate-agent.exe" 0
 
   ; Allow inbound TCP 7390 to keygate-bridge.exe on Private networks only (Public/Domain stay blocked).
   nsExec::Exec '"$SYSDIR\netsh.exe" advfirewall firewall delete rule name="Keygate Phone Bridge"'

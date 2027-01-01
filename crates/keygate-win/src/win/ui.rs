@@ -243,8 +243,8 @@ impl Desktop for Link {
     }
 }
 
-/// Opens the window of the keygate that already serves this pipe, if it is this same program file.
-pub fn open_running(pipe: &str) -> bool {
+/// Finds the keygate that already serves this pipe (if it is this same program file) and opens its window when `show`.
+pub fn open_running(pipe: &str, show: bool) -> bool {
     let title = wide(pipe);
     let mut last = None;
     // SAFETY: the strings live through the calls, which only look for windows and post to one.
@@ -253,6 +253,9 @@ pub fn open_running(pipe: &str) -> bool {
             let mut process = 0;
             GetWindowThreadProcessId(window, Some(&mut process));
             if sys::same_program(process) {
+                if !show {
+                    return true;
+                }
                 // The user started this process, so it may hand the front to the other one.
                 let _ = AllowSetForegroundWindow(process);
                 return PostMessageW(Some(window), WM_COMMAND, WPARAM(ID_OPEN), LPARAM(0)).is_ok();
@@ -372,6 +375,12 @@ impl MainWindow {
 
     pub fn trim_log(&self) {
         trim(&self.log);
+    }
+
+    /// Queues opening the main window once the message loop starts.
+    pub fn open(&self) {
+        // SAFETY: our own message window.
+        let _ = unsafe { PostMessageW(Some(self.window), WM_COMMAND, WPARAM(ID_OPEN), LPARAM(0)) };
     }
 
     /// Runs the message loop until the broker has ended.

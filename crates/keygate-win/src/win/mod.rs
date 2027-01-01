@@ -209,10 +209,13 @@ fn read_key() -> Result<Zeroizing<String>, String> {
     Ok(Zeroizing::new(text.trim_start_matches('\u{feff}').to_owned()))
 }
 
-fn serve(name: &str, places: Places) -> Result<(), String> {
+fn serve(name: &str, tray: bool, places: Places) -> Result<(), String> {
     setup::check_pipe(name)?;
-    if ui::open_running(name) {
-        eprintln!("keygate: already running; its window was opened");
+    if ui::open_running(name, !tray) {
+        eprintln!(
+            "{}",
+            if tray { "keygate: already running" } else { "keygate: already running; its window was opened" }
+        );
         return Ok(());
     }
     let (records, bad) = files::load(&places.dir).map_err(|e| format!("could not read the keys: {e}"))?;
@@ -241,6 +244,9 @@ fn serve(name: &str, places: Places) -> Result<(), String> {
     window.trim_log();
     update::cleanup_old_updates(&dir);
     eprintln!("keygate: serving {count} key(s) on \\\\.\\pipe\\{name}");
+    if !tray {
+        window.open();
+    }
     window.run();
     MAIN_WINDOW.store(0, Ordering::SeqCst);
     let _ = broker.join();
@@ -304,7 +310,7 @@ fn command(command: Command) -> Result<(), String> {
         wait: HELLO_WAIT,
     };
     let said = match command {
-        Command::Run { pipe } => return serve(&pipe, places),
+        Command::Run { pipe, tray } => return serve(&pipe, tray, places),
         Command::Import(args) => commands::import(&outside, read_key()?, &args)?,
         Command::List => commands::list(&places.dir)?,
         Command::Policy { key, changes } => commands::policy(&outside, &key, &changes)?,
@@ -345,7 +351,12 @@ pub fn main(windowed: bool) -> std::process::ExitCode {
     }
     // SAFETY: the handler is a function with the right signature that stays for the life of the process.
     let _ = unsafe { SetConsoleCtrlHandler(Some(on_console_end), true) };
-    let result = match cli::parse(&args) {
+    let parsed = if windowed && args.is_empty() {
+        Ok(Command::Run { pipe: "openssh-ssh-agent".into(), tray: false })
+    } else {
+        cli::parse(&args)
+    };
+    let result = match parsed {
         Ok(parsed) => command(parsed),
         Err(why) => Err(format!("{why}\n\n{}", cli::USAGE)),
     };

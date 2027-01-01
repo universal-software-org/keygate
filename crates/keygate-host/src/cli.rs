@@ -25,9 +25,10 @@ pub struct Changes {
 
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub enum Command {
-    /// `pipe` is the name after `\\.\pipe\`.
+    /// `pipe` is the name after `\\.\pipe\`. `tray`: start hidden in the notification area instead of opening the window.
     Run {
         pipe: String,
+        tray: bool,
     },
     Import(ImportArgs),
     List,
@@ -53,7 +54,8 @@ pub enum Command {
 }
 
 pub const USAGE: &str = "\
-keygate run [--pipe NAME]        serve the pipe (default keygate-test; the real one is openssh-ssh-agent)
+keygate run [--pipe NAME] [--tray]
+                                 serve the pipe (default keygate-test; the real one is openssh-ssh-agent)
 keygate import --comment TEXT [--time TIME] [--host NAME]... [--end-on-lock] [--replace] < private-key
 keygate list
 keygate policy KEY [--comment TEXT] [--time TIME] [--host NAME]... [--no-hosts] [--end-on-lock yes|no] [--shared yes|no]
@@ -87,9 +89,11 @@ pub fn parse(args: &[String]) -> Result<Command, String> {
     match args.next() {
         Some("run") => {
             let mut pipe = DEFAULT_PIPE;
+            let mut tray = false;
             while let Some(arg) = args.next() {
                 match arg {
                     "--pipe" => pipe = value(arg, args.next())?,
+                    "--tray" => tray = true,
                     _ => return Err(unknown(arg)),
                 }
             }
@@ -97,7 +101,7 @@ pub fn parse(args: &[String]) -> Result<Command, String> {
             if !plain {
                 return Err("--pipe takes a name, without \\\\.\\pipe\\".into());
             }
-            Ok(Command::Run { pipe: pipe.into() })
+            Ok(Command::Run { pipe: pipe.into(), tray })
         }
         Some("import") => {
             let mut comment = None;
