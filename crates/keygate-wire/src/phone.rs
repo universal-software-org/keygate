@@ -106,6 +106,8 @@ pub enum ClientMessage {
         #[serde(with = "base64")]
         ephemeral_pub: Vec<u8>,
         #[serde(with = "base64")]
+        kem_ciphertext: Vec<u8>,
+        #[serde(with = "base64")]
         ciphertext: Vec<u8>,
     },
     /// Request soft "Lock now" from the paired phone.
@@ -176,6 +178,10 @@ pub struct WarmOffer {
     #[serde(with = "base64")]
     pub ciphertext: Vec<u8>,
     #[serde(with = "base64")]
+    pub host_p384_pub: Vec<u8>,
+    #[serde(with = "base64")]
+    pub host_mlkem_ek: Vec<u8>,
+    #[serde(with = "base64")]
     pub nonce: Vec<u8>,
     pub seconds_left: u32,
 }
@@ -226,6 +232,7 @@ pub struct Refused {
     pub seconds_ago: u32,
 }
 
+#[allow(clippy::large_enum_variant)]
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(tag = "type", rename_all = "snake_case")]
 pub enum ServerMessage {

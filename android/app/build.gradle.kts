@@ -42,7 +42,7 @@ android {
 
     defaultConfig {
         applicationId = appId
-        minSdk = 33
+        minSdk = 35
         targetSdk = 37
         versionCode = ((findProperty("keygate.versionCode") as String?) ?: System.getenv("KEYGATE_VERSION_CODE"))?.toIntOrNull() ?: 1
         versionName = ((findProperty("keygate.versionName") as String?) ?: System.getenv("KEYGATE_VERSION_NAME"))?.takeIf { it.isNotBlank() } ?: "0.1.0"

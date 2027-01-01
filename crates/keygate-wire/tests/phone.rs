@@ -26,7 +26,12 @@ fn client() -> Vec<ClientMessage> {
         ClientMessage::Deny { id: vec![5; 16] },
         ClientMessage::PushToken { token: "fcm:token".into(), kind: None, env: None },
         ClientMessage::PushToken { token: "a".repeat(64), kind: Some(PushKind::Apns), env: Some(PushEnv::Production) },
-        ClientMessage::WarmUnlock { epoch: 5, ephemeral_pub: vec![4; 65], ciphertext: vec![9; 76] },
+        ClientMessage::WarmUnlock {
+            epoch: 5,
+            ephemeral_pub: vec![4; 97],
+            kem_ciphertext: vec![6; 1568],
+            ciphertext: vec![9; 76],
+        },
         ClientMessage::LockVault {},
     ]
 }
@@ -67,7 +72,14 @@ fn server() -> Vec<ServerMessage> {
             refused,
             unlock_seconds: None,
             endpoints: Some(vec!["192.168.1.5:7390".into(), "pc.local:7390".into()]),
-            warm: Some(WarmOffer { epoch: 3, ciphertext: vec![8; 256], nonce: vec![9; 32], seconds_left: 7200 }),
+            warm: Some(WarmOffer {
+                epoch: 3,
+                ciphertext: vec![8; 256],
+                host_p384_pub: vec![4; 97],
+                host_mlkem_ek: vec![5; 1568],
+                nonce: vec![9; 32],
+                seconds_left: 7200,
+            }),
         },
         ServerMessage::Result { outcome: Outcome::NotAccepted },
         ServerMessage::Error { error: ErrorCode::Denied },

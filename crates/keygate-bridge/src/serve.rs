@@ -15,7 +15,7 @@ use std::time::{Duration, Instant};
 use keygate_wire::ipc::{Attempt, FromBridge, MAX_NAME};
 use keygate_wire::phone::*;
 use keygate_wire::read_frame;
-use ring::signature::{ECDSA_P256_SHA256_ASN1, UnparsedPublicKey};
+use ring::signature::{ECDSA_P384_SHA384_ASN1, UnparsedPublicKey};
 use rustls::{ServerConnection, StreamOwned};
 
 use crate::state::{Candidate, Shared, State};
@@ -306,7 +306,7 @@ fn receive(tls: &mut Tls) -> Option<ClientMessage> {
 }
 
 fn verified(point: &[u8], signed: &[u8], signature: &[u8]) -> bool {
-    UnparsedPublicKey::new(&ECDSA_P256_SHA256_ASN1, point).verify(signed, signature).is_ok()
+    UnparsedPublicKey::new(&ECDSA_P384_SHA384_ASN1, point).verify(signed, signature).is_ok()
 }
 
 /// Says no, and says no more.
@@ -321,6 +321,11 @@ fn converse(shared: &Shared, id: u64, tls: &mut Tls, fingerprint: &[u8; 32]) {
     let mut challenge = [0; 32];
     if getrandom::fill(&mut challenge).is_err() || !send(tls, &ServerMessage::Hello { challenge: challenge.into() }) {
         return;
+    }
+    if let Some(group) = tls.conn.negotiated_key_exchange_group()
+        && !matches!(group.name(), rustls::NamedGroup::X25519MLKEM768 | rustls::NamedGroup::secp256r1MLKEM768 | rustls::NamedGroup::secp384r1MLKEM1024)
+    {
+        eprintln!("keygate-bridge: peer negotiated classical TLS KEX group {:?}", group.name());
     }
     match receive(tls) {
         Some(ClientMessage::Auth { signature }) => {
@@ -376,7 +381,7 @@ fn pair(
     name: String,
     unlock: Option<Vec<u8>>,
 ) {
-    let Ok(point) = <[u8; 65]>::try_from(connection.as_slice()) else {
+    let Ok(point) = <[u8; keygate_core::warm::P384_POINT_LEN]>::try_from(connection.as_slice()) else {
         send(tls, &ServerMessage::Error { error: ErrorCode::Bad });
         return;
     };
@@ -421,9 +426,12 @@ fn serve_phone(shared: &Shared, tls: &mut Tls, pairing: &[u8; 16]) {
                 true => ServerMessage::Ok {},
                 false => ServerMessage::Error { error: ErrorCode::Bad },
             },
-            ClientMessage::WarmUnlock { epoch, ephemeral_pub, ciphertext } => {
-                match <[u8; 65]>::try_from(ephemeral_pub.as_slice()) {
-                    Ok(ephemeral_pub) if ciphertext.len() == keygate_core::warm::REPLY_CIPHER_LEN => {
+            ClientMessage::WarmUnlock { epoch, ephemeral_pub, kem_ciphertext, ciphertext } => {
+                match <[u8; keygate_core::warm::P384_POINT_LEN]>::try_from(ephemeral_pub.as_slice()) {
+                    Ok(ephemeral_pub)
+                        if kem_ciphertext.len() == keygate_core::warm::MLKEM1024_CT_LEN
+                            && ciphertext.len() == keygate_core::warm::REPLY_CIPHER_LEN =>
+                    {
                         let offered = shared
                             .state()
                             .warm
@@ -431,7 +439,7 @@ fn serve_phone(shared: &Shared, tls: &mut Tls, pairing: &[u8; 16]) {
                             .is_some_and(|(o, until)| Instant::now() < *until && o.epoch == epoch);
                         if !offered {
                             ServerMessage::Result { outcome: Outcome::Gone }
-                        } else if shared.tell(&FromBridge::WarmUnlock { epoch, ephemeral_pub, ciphertext }) {
+                        } else if shared.tell(&FromBridge::WarmUnlock { epoch, ephemeral_pub, kem_ciphertext, ciphertext }) {
                             shared.wait_until(Duration::from_secs(5), |s| {
                                 s.warm.as_ref().is_none_or(|(o, _)| o.epoch != epoch)
                             });
@@ -495,6 +503,8 @@ fn list(state: &State) -> ServerMessage {
             keygate_wire::phone::WarmOffer {
                 epoch: o.epoch,
                 ciphertext: o.ciphertext.clone(),
+                host_p384_pub: o.host_p384_pub.to_vec(),
+                host_mlkem_ek: o.host_mlkem_ek.clone(),
                 nonce: o.nonce.to_vec(),
                 seconds_left: seconds(*until),
             }

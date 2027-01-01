@@ -139,7 +139,8 @@ pub enum FromPhone {
     /// Encrypted warm unlock/refresh reply from the paired phone.
     WarmUnlock {
         epoch: u64,
-        ephemeral_pub: [u8; 65],
+        ephemeral_pub: [u8; keygate_core::warm::P384_POINT_LEN],
+        kem_ciphertext: Vec<u8>,
         ciphertext: Vec<u8>,
     },
     /// Paired phone requested soft "Lock now".
@@ -320,8 +321,8 @@ impl<H: Hello, D: Desktop, C: Clock> Broker<H, D, C> {
                 self.listening(fingerprint, &address, reach, transports, hints);
             }
             FromPhone::Push(ready) => self.notifications = ready,
-            FromPhone::WarmUnlock { epoch, ephemeral_pub, ciphertext } => {
-                self.phone_warm_unlock(epoch, ephemeral_pub, ciphertext);
+            FromPhone::WarmUnlock { epoch, ephemeral_pub, kem_ciphertext, ciphertext } => {
+                self.phone_warm_unlock(epoch, ephemeral_pub, kem_ciphertext, ciphertext);
             }
             FromPhone::LockVault => self.lock_now(),
         }
@@ -526,8 +527,9 @@ impl<H: Hello, D: Desktop, C: Clock> Broker<H, D, C> {
             }
         };
         let phone = PairedPhone { pairing, approval, connection, name, unlock };
-        let real = |point: &[u8]| keygate_core::approval::PhoneKey::from_sec1(point).is_ok();
-        if !real(&phone.approval) || !real(&phone.connection) {
+        let approval_ok = keygate_core::approval::PhoneKey::from_sec1(&phone.approval).is_ok();
+        let conn_ok = phone.connection[0] == 4 && p384::PublicKey::from_sec1_bytes(&phone.connection).is_ok();
+        if !approval_ok || !conn_ok {
             return;
         }
         self.offers += 1;
@@ -813,7 +815,13 @@ impl<H: Hello, D: Desktop, C: Clock> Broker<H, D, C> {
         }
     }
 
-    fn phone_warm_unlock(&mut self, epoch: u64, ephemeral_pub: [u8; 65], ciphertext: Vec<u8>) {
+    fn phone_warm_unlock(
+        &mut self,
+        epoch: u64,
+        ephemeral_pub: [u8; keygate_core::warm::P384_POINT_LEN],
+        kem_ciphertext: Vec<u8>,
+        ciphertext: Vec<u8>,
+    ) {
         self.event(Event::Tick);
         if self.managing.is_some() {
             return;
@@ -825,7 +833,7 @@ impl<H: Hello, D: Desktop, C: Clock> Broker<H, D, C> {
             return;
         }
         let warm_keys = warm.keys.clone();
-        let reply = keygate_core::warm::ReplyCipher { ephemeral_pub, ciphertext };
+        let reply = keygate_core::warm::ReplyCipher { ephemeral_pub, kem_ciphertext, ciphertext };
         let Ok((time, keys)) = blob.open(&reply) else {
             return;
         };

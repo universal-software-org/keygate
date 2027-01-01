@@ -108,7 +108,11 @@ pub fn state(payload: &[u8], known: &str, phone: &Phone, clock: Clock) -> Result
         .take(keygate_wire::qr::MAX_ENDPOINTS)
         .collect();
     let valid_warm = warm.filter(|w| {
-        w.ciphertext.len() == keygate_core::warm::RSA_BYTES && w.nonce.len() == 32 && w.seconds_left > 0
+        w.ciphertext.len() == keygate_core::warm::RSA_BYTES
+            && w.host_p384_pub.len() == keygate_core::warm::P384_POINT_LEN
+            && w.host_mlkem_ek.len() == keygate_core::warm::MLKEM1024_EK_LEN
+            && w.nonce.len() == 32
+            && w.seconds_left > 0
     });
     Ok(State {
         unlocked_seconds: vault.unlocked_seconds,

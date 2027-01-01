@@ -217,7 +217,7 @@ fn read_seed(file: &Path) -> Result<Zeroizing<[u8; 32]>, String> {
     seed_from_openssh(&text).map_err(|e| {
         match e {
             ImportError::Encrypted => "The key has a passphrase. Save it without one first.",
-            ImportError::NotEd25519 => "Only Ed25519 keys can be used.",
+            ImportError::NotEd25519 | ImportError::Unsupported => "Only Ed25519 keys can be used.",
             ImportError::Format => "That is not an OpenSSH private key.",
         }
         .into()

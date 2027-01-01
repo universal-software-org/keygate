@@ -57,15 +57,15 @@ fn fetches_manifest_and_downloads_verified_installer() {
 
     // Wrong hash must fail and leave no output file.
     let (url_bad, h_bad) = serve_once(payload.clone());
-    let bad = download_to_file_from(&url_bad, &out, "0".repeat(64).as_str(), payload.len() as u64, true);
+    let bad = download_to_file_from(&url_bad, &out, "0".repeat(128).as_str(), payload.len() as u64, true);
     h_bad.join().unwrap();
     assert!(bad.is_err());
     assert!(!out.exists());
 
-    // Compute real SHA-256 of payload to verify matching path.
+    // Compute real SHA-512 of payload to verify matching path.
     let real_sha = {
-        use sha2::{Digest, Sha256};
-        let digest = Sha256::digest(&payload);
+        use sha2::{Digest, Sha512};
+        let digest = Sha512::digest(&payload);
         digest.iter().map(|b| format!("{b:02x}")).collect::<String>()
     };
     download_to_file_from(&url2, &out, &real_sha, payload.len() as u64, true).unwrap();

@@ -220,9 +220,12 @@ class Link(
         authenticated(pairing) { expect(it.ask(message), "ok") }
     }
 
-    override fun warmUnlock(pairing: Pairing, offerPlain: ByteArray, nonce: ByteArray, hours: Int) {
-        val message = Core.warmUnlock(offerPlain, pairing.id, nonce, hours)
-        authenticated(pairing) { expect(it.ask(message), "ok") }
+    override fun sealWarmUnlock(
+        pairing: Pairing, offerPlain: ByteArray, nonce: ByteArray, hostP384Pub: ByteArray, hostMlkemEk: ByteArray, hours: Int,
+    ): ByteArray = Core.warmUnlock(offerPlain, pairing.id, nonce, hostP384Pub, hostMlkemEk, hours)
+
+    override fun sendWarmUnlock(pairing: Pairing, sealedFrame: ByteArray) {
+        authenticated(pairing) { expect(it.ask(sealedFrame), "ok") }
     }
 
     override fun lockVault(pairing: Pairing) {

@@ -78,13 +78,17 @@ pub fn request(k: usize, h: usize, kind: Kind, tag: u32) -> SignRequest {
     }
 }
 
+fn session_key(s: usize) -> p384::ecdsa::SigningKey {
+    p384::ecdsa::SigningKey::from_slice(&[30 + s as u8; 48]).unwrap()
+}
+
 /// A proof by session `s`.
 pub fn tag(s: usize, nonce: u8, issued: u64) -> String {
-    proof::encode(&signing_key(30 + s as u8), &format!("session {s}"), [nonce; 16], issued).unwrap()
+    proof::encode(&session_key(s), &format!("session {s}"), [nonce; 16], issued).unwrap()
 }
 
 pub fn session_id(s: usize) -> [u8; 32] {
-    signing_key(30 + s as u8).verifying_key().to_bytes()
+    *proof::SessionId::from_verifying_key(session_key(s).verifying_key()).as_bytes()
 }
 
 /// The approval key of test phone `n`.

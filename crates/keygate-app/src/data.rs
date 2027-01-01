@@ -63,11 +63,15 @@ pub struct Request {
     pub shared: bool,
 }
 
-/// Armed warm phone-unlock offer in a snapshot. `ciphertext` and `nonce` are base64-encoded bytes.
+/// Armed warm phone-unlock offer in a snapshot. Binary fields are base64-encoded bytes.
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
 pub struct WarmOffer {
     pub epoch: u64,
     pub ciphertext: String,
+    #[serde(rename = "hostP384Pub", default)]
+    pub host_p384_pub: String,
+    #[serde(rename = "hostMlkemEk", default)]
+    pub host_mlkem_ek: String,
     pub nonce: String,
     #[serde(rename = "secondsLeft")]
     pub seconds_left: u32,

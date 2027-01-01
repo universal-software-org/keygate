@@ -67,8 +67,8 @@ mod setup {
         })
     }
 
-    pub fn hello(_places: &Places) -> TheHello {
-        hello::WindowsHello::new(hello::CREDENTIAL)
+    pub fn hello(places: &Places) -> TheHello {
+        hello::WindowsHello::new(hello::CREDENTIAL, Some(places.dir.clone()))
     }
 
     pub fn create_credential(hello: &TheHello) -> Result<(), String> {
@@ -279,7 +279,7 @@ fn command(command: Command) -> Result<(), String> {
                 eprintln!("Downloading Keygate {} ...", m.version);
                 let staged = update::download_update(&places.dir, &m)?;
                 eprintln!("Verified SHA-256. Starting installer (UAC prompt will appear; vault will lock) ...");
-                update::run_launch_update_helper(&staged, &m.sha256)?;
+                update::run_launch_update_helper(&staged, &m.sha512)?;
             }
             keygate_win::update::UpdateDecision::UpToDate { current, .. } => {
                 println!("Keygate {current} is already up to date.");
@@ -330,7 +330,7 @@ pub fn main(windowed: bool) -> std::process::ExitCode {
         Ok(Command::PickKeyFile) => return pick::run(),
         Ok(Command::OpenUrl(url)) => return update::run_open_url(&url),
         Ok(Command::OpenNotices) => return update::run_open_notices(),
-        Ok(Command::LaunchUpdate { file, sha256 }) => return update::run_launch_update(&file, &sha256),
+        Ok(Command::LaunchUpdate { file, sha512 }) => return update::run_launch_update(&file, &sha512),
         _ => {}
     }
     let hardening_failed = harden::apply();

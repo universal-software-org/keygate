@@ -7,7 +7,7 @@ use std::path::Path;
 use std::sync::Mutex;
 use std::time::{SystemTime, UNIX_EPOCH};
 
-use ed25519_dalek::SigningKey;
+use p384::ecdsa::SigningKey;
 use keygate_core::proof::{self, MAX_NAME_BYTES};
 use keygate_host::cmdline;
 use zeroize::Zeroizing;
@@ -241,9 +241,13 @@ impl SessionStore {
             if keys.len() >= MAX_SESSIONS {
                 keys.pop_first();
             }
-            let mut seed = Zeroizing::new([0u8; 32]);
-            getrandom::fill(seed.as_mut()).ok()?;
-            let key = Box::new(SigningKey::from_bytes(&seed));
+            let mut seed = Zeroizing::new([0u8; 48]);
+            let key = loop {
+                getrandom::fill(seed.as_mut()).ok()?;
+                if let Ok(sk) = SigningKey::from_slice(&*seed) {
+                    break Box::new(sk);
+                }
+            };
             sys::lock_memory(&*key);
             keys.insert(session_key.clone(), key);
         }

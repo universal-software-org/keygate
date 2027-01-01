@@ -11,7 +11,7 @@ use std::path::{Path, PathBuf};
 use std::process::ExitCode;
 use std::time::{SystemTime, UNIX_EPOCH};
 
-use ed25519_dalek::SigningKey;
+use p384::ecdsa::SigningKey;
 use keygate_core::proof;
 use zeroize::Zeroizing;
 
@@ -104,9 +104,13 @@ fn sweep(folder: &Path) {
 }
 
 fn new_key() -> Option<Box<SigningKey>> {
-    let mut seed = Zeroizing::new([0; 32]);
-    getrandom::fill(seed.as_mut()).ok()?;
-    let key = Box::new(SigningKey::from_bytes(&seed));
+    let mut seed = Zeroizing::new([0u8; 48]);
+    let key = loop {
+        getrandom::fill(seed.as_mut()).ok()?;
+        if let Ok(sk) = SigningKey::from_slice(&*seed) {
+            break Box::new(sk);
+        }
+    };
     sys::lock_memory(&*key);
     Some(key)
 }

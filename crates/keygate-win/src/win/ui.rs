@@ -827,9 +827,9 @@ pub fn start_update_download() {
     };
     window::sync(Show::Keep);
     std::thread::spawn(move || {
-        let sha256 = manifest.sha256.clone();
+        let sha512 = manifest.sha512.clone();
         let result = super::update::download_update(&dir, &manifest)
-            .and_then(|staged| super::update::run_launch_update_helper(&staged, &sha256));
+            .and_then(|staged| super::update::run_launch_update_helper(&staged, &sha512));
         link.post(UiCommand::UpdateDownloaded { result });
     });
 }

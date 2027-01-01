@@ -11,7 +11,7 @@ use std::path::{Path, PathBuf};
 use std::process::{Command, ExitCode, Stdio};
 
 use keygate_win::cli::{REPO_URL, is_allowed_url};
-use keygate_win::update::{Manifest, UpdateDecision, WINDOWS_INSTALLER, decide_update, verify_manifest, verify_reader_sha256};
+use keygate_win::update::{Manifest, UpdateDecision, WINDOWS_INSTALLER, decide_update, verify_manifest, verify_reader_sha512};
 use keygate_win::version::{self, Channel};
 use windows::Win32::Foundation::{CloseHandle, HANDLE};
 use windows::Win32::Security::SECURITY_ATTRIBUTES;
@@ -57,7 +57,7 @@ pub fn run_open_notices() -> ExitCode {
 /// Pre-hardening helper: opens the staged installer with share-deny-write/delete, verifies its SHA-256 through
 /// that exact handle, and holds the handle across `ShellExecuteExW("runas")` so no process can swap the file
 /// between verification and UAC elevation. Exits immediately once setup starts.
-pub fn run_launch_update(file: &str, expected_sha256: &str) -> ExitCode {
+pub fn run_launch_update(file: &str, expected_sha512: &str) -> ExitCode {
     let mut handle = match OpenOptions::new().read(true).share_mode(FILE_SHARE_READ.0).open(file) {
         Ok(f) => f,
         Err(e) => {
@@ -65,7 +65,7 @@ pub fn run_launch_update(file: &str, expected_sha256: &str) -> ExitCode {
             return ExitCode::FAILURE;
         }
     };
-    if let Err(e) = verify_reader_sha256(&mut handle, expected_sha256) {
+    if let Err(e) = verify_reader_sha512(&mut handle, expected_sha512) {
         eprintln!("keygate: {e}");
         return ExitCode::FAILURE;
     }
@@ -128,13 +128,13 @@ pub fn spawn_open_notices() {
     }
 }
 
-/// Runs `current_exe() launch-update --file <path> --sha256 <hex>` in an unhardened short-lived helper process
+/// Runs `current_exe() launch-update --file <path> --sha512 <hex>` in an unhardened short-lived helper process
 /// and waits for its exit status so UAC cancellation or hash failure is reported back cleanly.
-pub fn run_launch_update_helper(file: &Path, sha256: &str) -> Result<(), String> {
+pub fn run_launch_update_helper(file: &Path, sha512: &str) -> Result<(), String> {
     let exe = std::env::current_exe().map_err(|e| format!("could not locate keygate executable: {e}"))?;
     let mut child = super::harden::with_child_dacl(|| {
         Command::new(exe)
-            .args(["launch-update", "--file", &file.to_string_lossy(), "--sha256", sha256])
+            .args(["launch-update", "--file", &file.to_string_lossy(), "--sha512", sha512])
             .creation_flags(CREATE_NO_WINDOW.0)
             .stdin(Stdio::null())
             .stdout(Stdio::null())
@@ -239,8 +239,8 @@ pub fn download_update(data_dir: &Path, manifest: &Manifest) -> Result<PathBuf, 
             &ver_str,
             "--out",
             &out_str,
-            "--sha256",
-            &manifest.sha256,
+            "--sha512",
+            &manifest.sha512,
             "--size",
             &size_str,
         ],

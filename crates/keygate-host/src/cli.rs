@@ -48,7 +48,7 @@ pub enum Command {
     /// Verifies a staged installer under a locked file handle and launches it via UAC, in a process of its own.
     LaunchUpdate {
         file: String,
-        sha256: String,
+        sha512: String,
     },
 }
 
@@ -165,20 +165,20 @@ pub fn parse(args: &[String]) -> Result<Command, String> {
         }
         Some("launch-update") => {
             let mut file = None;
-            let mut sha256 = None;
+            let mut sha512 = None;
             while let Some(arg) = args.next() {
                 match arg {
                     "--file" => file = Some(value(arg, args.next())?.to_owned()),
-                    "--sha256" => sha256 = Some(value(arg, args.next())?.to_ascii_lowercase()),
+                    "--sha512" => sha512 = Some(value(arg, args.next())?.to_ascii_lowercase()),
                     _ => return Err(unknown(arg)),
                 }
             }
             let file = file.ok_or("launch-update needs --file")?;
-            let sha256 = sha256.ok_or("launch-update needs --sha256")?;
-            if sha256.len() != 64 || !sha256.bytes().all(|b| b.is_ascii_hexdigit()) {
-                return Err("--sha256 must be 64 hex characters".into());
+            let sha512 = sha512.ok_or("launch-update needs --sha512")?;
+            if sha512.len() != 128 || !sha512.bytes().all(|b| b.is_ascii_hexdigit()) {
+                return Err("--sha512 must be 128 hex characters".into());
             }
-            Ok(Command::LaunchUpdate { file, sha256 })
+            Ok(Command::LaunchUpdate { file, sha512 })
         }
         Some(other) => Err(unknown(other)),
         None => Err("no command".into()),

@@ -35,8 +35,8 @@ echo "621008afc4f5d59357fcf06ffa644dd5aade5e091bdc363742710445f73cdaf8  $here/gr
 
 # --- The Rust library ---
 ndk=$ANDROID_HOME/ndk/28.2.13676358/toolchains/llvm/prebuilt/linux-x86_64/bin
-export CARGO_TARGET_AARCH64_LINUX_ANDROID_LINKER=$ndk/aarch64-linux-android33-clang
-export CARGO_TARGET_X86_64_LINUX_ANDROID_LINKER=$ndk/x86_64-linux-android33-clang
+export CARGO_TARGET_AARCH64_LINUX_ANDROID_LINKER=$ndk/aarch64-linux-android35-clang
+export CARGO_TARGET_X86_64_LINUX_ANDROID_LINKER=$ndk/x86_64-linux-android35-clang
 export CARGO_BUILD_JOBS=${CARGO_BUILD_JOBS:-4} RUSTC_WRAPPER= CARGO_BUILD_RUSTC_WRAPPER=
 # Panic messages name source files: not this PC's paths.
 export RUSTFLAGS="--remap-path-prefix=${CARGO_HOME:-$HOME/.cargo}=/cargo --remap-path-prefix=$root=/keygate"

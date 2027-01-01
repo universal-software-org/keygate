@@ -24,7 +24,7 @@
       "key": "key 0",
       "seconds_left": 100,
       "server": "server0",
-      "session": "claude T3 1c552e3d [acdb0e29]",
+      "session": "claude T3 1c552e3d [93376db2]",
       "shared": true,
       "window": 3600
     },
@@ -39,7 +39,7 @@
       "key": "key 0",
       "seconds_left": 100,
       "server": null,
-      "session": "claude T3 1c552e3d [acdb0e29]",
+      "session": "claude T3 1c552e3d [93376db2]",
       "shared": false,
       "window": null
     },

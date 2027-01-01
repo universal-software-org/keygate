@@ -128,5 +128,5 @@ fn a_shared_key_is_kept_and_only_it_needs_the_newer_file() {
     assert!(read.settings.shared);
     assert_eq!(*read.unlock(SIG).unwrap(), SEED);
     // The byte after the magic is the version: an older keygate refuses the file rather than read the key as not shared.
-    assert_eq!((record().encode()[11], shared.encode()[11]), (1, 2));
+    assert_eq!((record().encode()[11], shared.encode()[11]), (3, 4));
 }

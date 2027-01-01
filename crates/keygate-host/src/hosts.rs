@@ -5,19 +5,17 @@ use base64ct::{Base64, Base64Unpadded, Encoding};
 use sha2::{Digest, Sha256};
 
 const ED25519: &str = "ssh-ed25519";
-/// An Ed25519 public key on the wire: two length-prefixed strings.
-const ED25519_PREFIX: &[u8] = b"\0\0\0\x0bssh-ed25519\0\0\0\x20";
 
-/// (names, host key) of every usable line.
+/// (names, host key) of every usable line (`ssh-ed25519`, `ecdsa-sha2-nistp384`, or `ssh-mldsa44-ed25519`).
 fn entries(known_hosts: &str) -> impl Iterator<Item = (Vec<&str>, Vec<u8>)> {
     known_hosts.lines().filter_map(|line| {
         let mut fields = line.split_whitespace();
         let (names, kind, key) = (fields.next()?, fields.next()?, fields.next()?);
-        if names.starts_with(['#', '@', '|']) || kind != ED25519 {
+        if names.starts_with(['#', '@', '|']) {
             return None;
         }
         let key = Base64::decode_vec(key).ok()?;
-        let good = key.starts_with(ED25519_PREFIX) && key.len() == ED25519_PREFIX.len() + 32;
+        let good = keygate_core::agent::key_algorithm(&key) == Some(kind);
         let names = names.split(',').filter(|n| !n.is_empty() && !n.contains(['*', '?', '!'])).collect();
         good.then_some((names, key))
     })
@@ -66,7 +64,8 @@ pub fn servers(known_hosts: &str) -> Vec<(Vec<String>, Vec<u8>)> {
 
 /// The line for a server's authorized_keys.
 pub fn public_line(blob: &[u8], name: &str) -> String {
-    format!("{ED25519} {} {name}", Base64::encode_string(blob))
+    let alg = keygate_core::agent::key_algorithm(blob).unwrap_or(ED25519);
+    format!("{alg} {} {name}", Base64::encode_string(blob))
 }
 
 /// `SHA256:...`, as OpenSSH shows it.

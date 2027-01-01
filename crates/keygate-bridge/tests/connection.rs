@@ -6,7 +6,7 @@ use std::io::{Read, Write};
 use std::net::TcpStream;
 use std::time::{Duration, Instant};
 
-use common::phone::{Phone, Session, key, sign};
+use common::phone::{Phone, Session, connection_key, connection_sign};
 use common::*;
 use keygate_wire::ipc::{self, ToBridge};
 use keygate_wire::phone::*;
@@ -40,7 +40,7 @@ fn denied(answer: Option<ServerMessage>) -> bool {
 fn auth(phone: &Phone, seed: u8, change: impl Fn([u8; 32], [u8; 16], [u8; 32]) -> Vec<u8>) -> Option<ServerMessage> {
     let mut session = phone.connect().unwrap();
     let signed = change(session.challenge, phone.pairing, phone.fingerprint);
-    session.ask(&ClientMessage::Auth { signature: sign(&key(seed), &signed) })
+    session.ask(&ClientMessage::Auth { signature: connection_sign(&connection_key(seed), &signed) })
 }
 
 fn right(challenge: [u8; 32], pairing: [u8; 16], fingerprint: [u8; 32]) -> Vec<u8> {
@@ -62,7 +62,7 @@ fn only_the_paired_phones_signature_over_this_connections_challenge_counts() {
 
     // A signature that was good once, on another connection.
     let mut first = phone.connect().unwrap();
-    let signature = sign(&key(phone.connection), &right(first.challenge, phone.pairing, phone.fingerprint));
+    let signature = connection_sign(&connection_key(phone.connection), &right(first.challenge, phone.pairing, phone.fingerprint));
     let message = ClientMessage::Auth { signature };
     assert_eq!(first.ask(&message), Some(ServerMessage::Ok {}));
     let mut second = phone.connect().unwrap();
@@ -204,10 +204,19 @@ fn tls_uses_post_quantum_kex_and_p384_cert() {
     let (_bridge, phone) = paired("tls-pq-p384");
     let session = phone.connect().expect("TLS 1.3 connection");
     assert_eq!(session.negotiated_kx_group(), Some(rustls::NamedGroup::X25519MLKEM768));
+    assert_eq!(session.negotiated_cipher_suite(), Some(rustls::CipherSuite::TLS13_AES_256_GCM_SHA384));
     let cert = session.peer_cert_der().expect("peer certificate");
     // DER OID for secp384r1 (1.3.132.0.34)
     let p384_oid: &[u8] = &[0x06, 0x05, 0x2b, 0x81, 0x04, 0x00, 0x22];
     assert!(cert.windows(p384_oid.len()).any(|w| w == p384_oid), "certificate must use P-384");
+}
+
+#[test]
+fn aes_128_only_client_is_rejected() {
+    let (_bridge, phone) = paired("tls-no-aes128");
+    let mut provider = rustls::crypto::aws_lc_rs::default_provider();
+    provider.cipher_suites.retain(|s| s.suite() == rustls::CipherSuite::TLS13_AES_128_GCM_SHA256);
+    assert!(Session::open_with_provider(phone.address, phone.fingerprint, &rustls::version::TLS13, std::sync::Arc::new(provider)).is_none());
 }
 
 #[test]
@@ -224,7 +233,7 @@ fn the_next_phone_does_not_see_what_waited_for_the_last() {
     assert_eq!(phone.requests().len(), 1);
     bridge.send(ToBridge::Phone(None));
     phone.pairing = [8; 16];
-    let connection = common::phone::point(phone.connection).try_into().unwrap();
+    let connection = common::phone::connection_point(phone.connection).try_into().unwrap();
     bridge.send(ToBridge::Phone(Some(ipc::Phone { pairing: phone.pairing, connection })));
     let list = (0..100).find_map(|_| {
         std::thread::sleep(Duration::from_millis(10));

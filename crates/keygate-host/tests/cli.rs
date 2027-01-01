@@ -90,11 +90,11 @@ fn version_and_update_commands() {
     assert_eq!(p("open-notices"), Ok(Command::OpenNotices));
     assert!(p("open-notices extra").is_err());
 
-    let hex = "0".repeat(64);
+    let hex = "0".repeat(128);
     assert_eq!(
-        p(&format!("launch-update --file C:\\tmp\\setup.exe --sha256 {hex}")),
-        Ok(Command::LaunchUpdate { file: "C:\\tmp\\setup.exe".into(), sha256: hex })
+        p(&format!("launch-update --file C:\\tmp\\setup.exe --sha512 {hex}")),
+        Ok(Command::LaunchUpdate { file: "C:\\tmp\\setup.exe".into(), sha512: hex })
     );
     assert!(p("launch-update --file a").is_err());
-    assert!(p("launch-update --file a --sha256 nothex").is_err());
+    assert!(p("launch-update --file a --sha512 nothex").is_err());
 }

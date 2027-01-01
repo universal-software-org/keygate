@@ -9,7 +9,12 @@ publish = false
 aes-gcm = { version = "0.10", default-features = false, features = ["aes", "alloc", "zeroize"] }
 base64ct = { version = "1.6", features = ["alloc"] }
 ed25519-dalek = { version = "2.2", default-features = false, features = ["std", "zeroize"] }
+hkdf = "0.13"
+ml-dsa = { version = "0.1", default-features = false, features = ["alloc", "getrandom", "zeroize"] }
+ml-kem = { version = "0.3", default-features = false, features = ["alloc", "getrandom", "zeroize"] }
 p256 = { version = "0.14", default-features = false, features = ["ecdsa", "ecdh"] }
+p384 = { version = "0.14", default-features = false, features = ["ecdsa", "ecdh", "sha384"] }
+rsa = { version = "0.10", default-features = false, features = ["encoding", "getrandom", "std"] }
 sha2 = { version = "0.11", default-features = false }
 zeroize = "1.8"
 

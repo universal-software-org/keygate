@@ -253,21 +253,34 @@ class Model(
             "decrypt_warm" -> {
                 val epoch = effect.getLong("epoch")
                 val attempt = effect.getLong("attempt")
+                val paired = Pairing.fromJson(effect.getJSONObject("pairing"))
                 val ciphertext = unb64(effect.getString("ciphertext"))
-                val nonce = effect.getString("nonce")
+                val hostP384Pub = unb64(effect.getString("hostP384Pub"))
+                val hostMlkemEk = unb64(effect.getString("hostMlkemEk"))
+                val nonce = unb64(effect.getString("nonce"))
                 val hours = effect.getInt("hours")
                 val title = effect.getString("title")
                 val detail = effect.getString("detail")
                 val finger = activeFinger ?: return
                 finger.decrypt(ciphertext, title, detail) { plain ->
                     if (activeFinger === finger) activeFinger = null
+                    // Seal immediately and wipe plaintext S so it never enters JSON or String heap objects.
+                    val sealedFrame = if (plain != null) {
+                        try {
+                            pc.sealWarmUnlock(paired, plain, nonce, hostP384Pub, hostMlkemEk, hours)
+                        } catch (_: Exception) {
+                            null
+                        } finally {
+                            plain.fill(0)
+                        }
+                    } else {
+                        null
+                    }
                     dispatch(
                         JSONObject().put("type", "warm_decrypt_done")
                             .put("epoch", epoch)
                             .put("attempt", attempt)
-                            .put("offerPlain", plain?.let(::b64) ?: JSONObject.NULL)
-                            .put("nonce", nonce)
-                            .put("hours", hours)
+                            .put("sealedFrame", sealedFrame?.let(::b64) ?: JSONObject.NULL)
                             .put("keysUsable", if (plain == null) keys.usable() else true),
                     )
                 }
@@ -276,10 +289,8 @@ class Model(
                 val epoch = effect.getLong("epoch")
                 val attempt = effect.getLong("attempt")
                 val paired = Pairing.fromJson(effect.getJSONObject("pairing"))
-                val offerPlain = unb64(effect.getString("offerPlain"))
-                val nonce = unb64(effect.getString("nonce"))
-                val hours = effect.getInt("hours")
-                async({ pc.warmUnlock(paired, offerPlain, nonce, hours) }) { result ->
+                val sealedFrame = unb64(effect.getString("sealedFrame"))
+                async({ pc.sendWarmUnlock(paired, sealedFrame) }) { result ->
                     dispatchVaultAction(epoch, attempt, result)
                 }
             }

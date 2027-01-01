@@ -1,6 +1,6 @@
 use keygate_host::cmdline::{display, display_argv, tag, tag_argv};
 
-const T: &str = "kg1.QUJD_-.ZGVm";
+const T: &str = "kg2.QUJD_-.ZGVm";
 
 #[test]
 fn every_form_of_the_option_is_found() {
@@ -54,7 +54,7 @@ fn the_proof_is_never_shown() {
         format!(r#"ssh.exe -o "Tag {T}" host"#),
         format!("ssh.exe host echo {T}"),
         format!("ssh.exe -o Tag=x -o Tag={T} host"),
-        "ssh.exe host x=kg\u{200b}1.QUJD_-.ZGVm".into(),
+        "ssh.exe host x=kg\u{200b}2.QUJD_-.ZGVm".into(),
     ] {
         let shown = display(&line);
         assert!(!shown.contains("QUJD") && !shown.contains("ZGVm"), "{shown}");

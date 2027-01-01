@@ -1,15 +1,16 @@
 #!/usr/bin/env python3
-"""Generate Ed25519 update signing keys, sign update.txt manifests, and verify them using openssl."""
+"""Generate ML-DSA-87 update signing keys, sign update.txt manifests (SHA-512), and verify them using OpenSSL 3.5+."""
 import argparse
 import base64
 import hashlib
 import os
 import subprocess
-import sys
 import tempfile
 from pathlib import Path
 
-DOMAIN = b"keygate-update-v1\n"
+DOMAIN = b"keygate-update-v2\0"
+MLDSA87_SPKI_PREFIX = bytes.fromhex("30820a32300b060960864801650304031303820a2100")
+MLDSA87_PK_LEN = 2592
 
 
 def raw_pubkey_hex(pem_path: Path) -> str:
@@ -17,10 +18,9 @@ def raw_pubkey_hex(pem_path: Path) -> str:
         ["openssl", "pkey", "-in", str(pem_path), "-pubout", "-outform", "DER"],
         stderr=subprocess.DEVNULL,
     )
-    # Ed25519 SubjectPublicKeyInfo DER is always 44 bytes; the last 32 bytes are the raw public key.
-    if len(der) != 44:
-        raise RuntimeError(f"unexpected Ed25519 SPKI length: {len(der)}")
-    return der[-32:].hex()
+    if len(der) != len(MLDSA87_SPKI_PREFIX) + MLDSA87_PK_LEN or not der.startswith(MLDSA87_SPKI_PREFIX):
+        raise RuntimeError(f"unexpected ML-DSA-87 SPKI length: {len(der)}")
+    return der[-MLDSA87_PK_LEN:].hex()
 
 
 def cmd_keygen(args: argparse.Namespace) -> None:
@@ -30,7 +30,7 @@ def cmd_keygen(args: argparse.Namespace) -> None:
         pem = out / f"update-{name}.pem"
         if pem.exists() and not args.force:
             raise SystemExit(f"refusing to overwrite {pem} (pass --force)")
-        subprocess.check_call(["openssl", "genpkey", "-algorithm", "ED25519", "-out", str(pem)], stderr=subprocess.DEVNULL)
+        subprocess.check_call(["openssl", "genpkey", "-algorithm", "ML-DSA-87", "-out", str(pem)], stderr=subprocess.DEVNULL)
         os.chmod(pem, 0o600)
         pub_hex = raw_pubkey_hex(pem)
         print(f"{name.upper()} private key: {pem}")
@@ -41,14 +41,14 @@ def cmd_sign(args: argparse.Namespace) -> None:
     installer = Path(args.installer)
     data = installer.read_bytes()
     size = len(data)
-    sha256 = hashlib.sha256(data).hexdigest()
+    sha512 = hashlib.sha512(data).hexdigest()
 
     payload = (
         f"channel={args.channel}\n"
         f"version={args.version}\n"
         f"installer={installer.name}\n"
         f"size={size}\n"
-        f"sha256={sha256}\n"
+        f"sha512={sha512}\n"
         f"release_url={args.release_url}\n"
     )
     with tempfile.TemporaryDirectory() as tmp:
@@ -86,9 +86,9 @@ def cmd_verify(args: argparse.Namespace) -> None:
     if not sig_b64:
         raise SystemExit("missing sig= line")
     pub_bytes = bytes.fromhex(args.pubkey)
-    if len(pub_bytes) != 32:
-        raise SystemExit("pubkey must be 64 hex chars (32 bytes)")
-    spki = bytes.fromhex("302a300506032b6570032100") + pub_bytes
+    if len(pub_bytes) != MLDSA87_PK_LEN:
+        raise SystemExit(f"pubkey must be {MLDSA87_PK_LEN * 2} hex chars ({MLDSA87_PK_LEN} bytes)")
+    spki = MLDSA87_SPKI_PREFIX + pub_bytes
     with tempfile.TemporaryDirectory() as tmp:
         pub_der = Path(tmp) / "pub.der"
         msg_path = Path(tmp) / "msg.bin"
@@ -120,7 +120,7 @@ def main() -> None:
     p = argparse.ArgumentParser(description=__doc__)
     sub = p.add_subparsers(dest="cmd", required=True)
 
-    g = sub.add_parser("keygen", help="Generate stable & nightly Ed25519 keypairs")
+    g = sub.add_parser("keygen", help="Generate stable & nightly ML-DSA-87 keypairs")
     g.add_argument("--out-dir", required=True)
     g.add_argument("--force", action="store_true")
     g.set_defaults(func=cmd_keygen)
@@ -134,7 +134,7 @@ def main() -> None:
     s.add_argument("--out", required=True)
     s.set_defaults(func=cmd_sign)
 
-    v = sub.add_parser("verify", help="Verify update.txt against a 64-hex-char public key")
+    v = sub.add_parser("verify", help="Verify update.txt against a hex ML-DSA-87 public key")
     v.add_argument("--manifest", required=True)
     v.add_argument("--pubkey", required=True)
     v.set_defaults(func=cmd_verify)

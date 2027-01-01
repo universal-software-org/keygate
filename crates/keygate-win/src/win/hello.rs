@@ -1,13 +1,19 @@
 //! Windows Hello: a TPM-held RSA key whose signatures need a fingerprint or PIN. The signature is deterministic
 //! (PKCS#1 v1.5), so the signature of a file's challenge is the secret that opens it.
 
+use std::path::{Path, PathBuf};
 use std::sync::{Arc, Condvar, Mutex};
 use std::time::{Duration, Instant};
 
+use hkdf::Hkdf;
 use keygate_win::broker::{Hello, HelloDone, HelloError, HelloRequest, HelloResult};
+use sha2::Sha384;
 use windows::Security::Credentials::{KeyCredentialCreationOption, KeyCredentialManager, KeyCredentialStatus};
 use windows::Storage::Streams::{DataWriter, IBuffer};
-use windows::Win32::Foundation::{HWND, LPARAM, WPARAM};
+use windows::Win32::Foundation::{HLOCAL, HWND, LPARAM, LocalFree, WPARAM};
+use windows::Win32::Security::Cryptography::{
+    CRYPT_INTEGER_BLOB, CRYPTPROTECT_UI_FORBIDDEN, CryptProtectData, CryptUnprotectData,
+};
 use windows::Win32::System::WinRT::IBufferByteAccess;
 use windows::Win32::UI::WindowsAndMessaging::{
     EnumWindows, GetClassNameW, IsWindowVisible, PostMessageW, SC_CLOSE, WM_SYSCOMMAND,
@@ -20,6 +26,8 @@ use super::sys::session_locked;
 
 /// The one credential that protects the keys.
 pub const CREDENTIAL: &str = "keygate";
+const SALT_FILE: &str = "hello-salt.bin";
+const MIX_DOMAIN: &[u8] = b"keygate-win-hello-mix-v1\0";
 /// How long cancelling waits for the request to end, and how often it tries to close the prompt meanwhile.
 const CANCEL_WAIT: Duration = Duration::from_secs(3);
 const CLOSE_EVERY: Duration = Duration::from_millis(150);
@@ -167,7 +175,82 @@ fn take(buffer: &IBuffer) -> windows::core::Result<Zeroizing<Vec<u8>>> {
     }
 }
 
-fn signature(name: &HSTRING, message: &[u8], request: &Request) -> HelloResult {
+fn dpapi_seal(plain: &[u8]) -> Option<Vec<u8>> {
+    let input = CRYPT_INTEGER_BLOB { cbData: plain.len() as u32, pbData: plain.as_ptr().cast_mut() };
+    let mut out = CRYPT_INTEGER_BLOB::default();
+    // SAFETY: `input` is only read; `out` is allocated by Windows with LocalAlloc and freed below.
+    unsafe {
+        CryptProtectData(&input, None, None, None, None, CRYPTPROTECT_UI_FORBIDDEN, &mut out).ok()?;
+        let copy = if out.pbData.is_null() || out.cbData == 0 {
+            Vec::new()
+        } else {
+            std::slice::from_raw_parts(out.pbData, out.cbData as usize).to_vec()
+        };
+        if !out.pbData.is_null() {
+            LocalFree(Some(HLOCAL(out.pbData.cast())));
+        }
+        Some(copy)
+    }
+}
+
+fn dpapi_open(sealed: &[u8]) -> Option<Zeroizing<Vec<u8>>> {
+    let input = CRYPT_INTEGER_BLOB { cbData: sealed.len() as u32, pbData: sealed.as_ptr().cast_mut() };
+    let mut out = CRYPT_INTEGER_BLOB::default();
+    // SAFETY: `input` is only read; `out` is allocated by Windows with LocalAlloc, zeroized, and freed below.
+    unsafe {
+        CryptUnprotectData(&input, None, None, None, None, CRYPTPROTECT_UI_FORBIDDEN, &mut out).ok()?;
+        let copy = if out.pbData.is_null() || out.cbData == 0 {
+            Zeroizing::new(Vec::new())
+        } else {
+            let bytes = std::slice::from_raw_parts_mut(out.pbData, out.cbData as usize);
+            let copy = Zeroizing::new(bytes.to_vec());
+            bytes.zeroize();
+            copy
+        };
+        if !out.pbData.is_null() {
+            LocalFree(Some(HLOCAL(out.pbData.cast())));
+        }
+        Some(copy)
+    }
+}
+
+/// Loads (or creates once when `create` is true) a 256-bit DPAPI-protected local secret mixed into Hello signatures,
+/// removing the offline RSA-2048 single point of failure for copied key/vault files.
+fn load_or_create_salt(dir: &Path, create: bool) -> Result<Zeroizing<[u8; 32]>, HelloError> {
+    let path = dir.join(SALT_FILE);
+    match std::fs::read(&path) {
+        Ok(sealed) => {
+            let opened = dpapi_open(&sealed).ok_or(HelloError::Failed)?;
+            let mut salt = Zeroizing::new([0u8; 32]);
+            if opened.len() != 32 {
+                return Err(HelloError::Failed);
+            }
+            salt.copy_from_slice(&opened);
+            Ok(salt)
+        }
+        Err(e) if e.kind() == std::io::ErrorKind::NotFound && create => {
+            let mut salt = Zeroizing::new([0u8; 32]);
+            getrandom::fill(salt.as_mut()).map_err(|_| HelloError::Failed)?;
+            let sealed = dpapi_seal(salt.as_ref()).ok_or(HelloError::Failed)?;
+            std::fs::create_dir_all(dir).map_err(|_| HelloError::Failed)?;
+            let tmp = dir.join(format!("{SALT_FILE}.tmp{}", std::process::id()));
+            std::fs::write(&tmp, &sealed).and_then(|()| std::fs::rename(&tmp, &path)).map_err(|_| {
+                let _ = std::fs::remove_file(&tmp);
+                HelloError::Failed
+            })?;
+            Ok(salt)
+        }
+        Err(_) => Err(HelloError::Failed),
+    }
+}
+
+fn mix_with_salt(sig: Zeroizing<Vec<u8>>, salt: &[u8; 32]) -> HelloResult {
+    let mut out = Zeroizing::new(vec![0u8; 48]);
+    Hkdf::<Sha384>::new(Some(salt), &sig).expand(MIX_DOMAIN, &mut out).map_err(|_| HelloError::Failed)?;
+    Ok(out)
+}
+
+fn signature(name: &HSTRING, dir: Option<&Path>, create_salt: bool, message: &[u8], request: &Request) -> HelloResult {
     let (status, credential) = open(name)?;
     let Some(credential) = credential.filter(|_| status == KeyCredentialStatus::Success) else {
         return Err(HelloError::Failed);
@@ -183,7 +266,14 @@ fn signature(name: &HSTRING, message: &[u8], request: &Request) -> HelloResult {
     if result.Status().map_err(|_| HelloError::Failed)? != KeyCredentialStatus::Success {
         return Err(HelloError::Cancelled);
     }
-    result.Result().and_then(|buffer| take(&buffer)).map_err(|_| HelloError::Failed)
+    let raw = result.Result().and_then(|buffer| take(&buffer)).map_err(|_| HelloError::Failed)?;
+    match dir {
+        Some(dir) => {
+            let salt = load_or_create_salt(dir, create_salt)?;
+            mix_with_salt(raw, &salt)
+        }
+        None => Ok(raw),
+    }
 }
 
 /// Makes the credential. Fails if there is one.
@@ -198,11 +288,12 @@ fn make(name: &HSTRING, request: &Request) -> Result<(), HelloError> {
 
 pub struct WindowsHello {
     name: HSTRING,
+    dir: Option<PathBuf>,
 }
 
 impl WindowsHello {
-    pub fn new(name: &str) -> WindowsHello {
-        WindowsHello { name: name.into() }
+    pub fn new(name: &str, dir: Option<PathBuf>) -> WindowsHello {
+        WindowsHello { name: name.into(), dir }
     }
 
     /// Makes the credential if there is none, and never replaces one.
@@ -242,17 +333,17 @@ impl WindowsHello {
 
 impl Hello for WindowsHello {
     fn sign(&self, message: Vec<u8>, done: HelloDone) -> Box<dyn HelloRequest> {
-        let name = self.name.clone();
-        Box::new(request(move |r| signature(&name, &message, r), done))
+        let (name, dir) = (self.name.clone(), self.dir.clone());
+        Box::new(request(move |r| signature(&name, dir.as_deref(), false, &message, r), done))
     }
 
     fn sign_new(&self, message: Vec<u8>, done: HelloDone) -> Box<dyn HelloRequest> {
-        let name = self.name.clone();
+        let (name, dir) = (self.name.clone(), self.dir.clone());
         let work = move |r: &Request| {
             if open(&name)?.0 == KeyCredentialStatus::NotFound {
                 make(&name, r)?;
             }
-            signature(&name, &message, r)
+            signature(&name, dir.as_deref(), true, &message, r)
         };
         Box::new(request(work, done))
     }

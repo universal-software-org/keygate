@@ -427,7 +427,8 @@ fn rows_queue_and_proof_store_are_bounded() {
     for i in 0..=MAX_USED_PROOFS {
         let mut nonce = [0; 16];
         nonce[..8].copy_from_slice(&(i as u64).to_be_bytes());
-        let p = proof::verify(&proof::encode(&common::signing_key(1), "", nonce, WALL).unwrap(), WALL).unwrap();
+        let sk = p384::ecdsa::SigningKey::from_slice(&[1u8; 48]).unwrap();
+        let p = proof::verify(&proof::encode(&sk, "", nonce, WALL).unwrap(), WALL).unwrap();
         let (id, _) = t.m.arrive(t.now, WALL, request(0, 0, Kind::Login, 1), Some(p), world::nonce(i as u32));
         t.on(Event::ServeNext);
         sessions.push(t.m.rows().next().unwrap().session.is_some());

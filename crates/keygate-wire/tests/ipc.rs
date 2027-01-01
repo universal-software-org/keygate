@@ -23,7 +23,7 @@ fn to_bridge() -> Vec<ToBridge> {
     vec![
         ToBridge::Start { dir: r"C:\Users\x\AppData\Local\keygate".into() },
         ToBridge::Phone(None),
-        ToBridge::Phone(Some(Phone { pairing: [6; 16], connection: [4; 65] })),
+        ToBridge::Phone(Some(Phone { pairing: [6; 16], connection: [4; 97] })),
         ToBridge::Ask(ask()),
         ToBridge::Ask(Ask { bind: None, proof: None, window: 0, shared: false, ..ask() }),
         ToBridge::Closed { id: [1; 16], signed: true },
@@ -39,7 +39,14 @@ fn to_bridge() -> Vec<ToBridge> {
         ToBridge::AskUnlock,
         ToBridge::UnlockOver,
         ToBridge::WarmOffer(None),
-        ToBridge::WarmOffer(Some(WarmOffer { epoch: 7, ciphertext: vec![3; 256], nonce: [9; 32], left_secs: 3600 })),
+        ToBridge::WarmOffer(Some(WarmOffer {
+            epoch: 7,
+            ciphertext: vec![3; 256],
+            host_p384_pub: [4; 97],
+            host_mlkem_ek: vec![5; 1568],
+            nonce: [9; 32],
+            left_secs: 3600,
+        })),
     ]
 }
 
@@ -86,7 +93,12 @@ fn from_bridge() -> Vec<FromBridge> {
         FromBridge::Approve { id: [1; 16], choice: 900, signature: vec![3; 71] },
         FromBridge::Deny { id: [1; 16] },
         FromBridge::Push { ready: false },
-        FromBridge::WarmUnlock { epoch: 4, ephemeral_pub: [4; 65], ciphertext: vec![7; 76] },
+        FromBridge::WarmUnlock {
+            epoch: 4,
+            ephemeral_pub: [4; 97],
+            kem_ciphertext: vec![6; 1568],
+            ciphertext: vec![7; 76],
+        },
         FromBridge::LockVault,
     ]
 }

@@ -1,7 +1,9 @@
-//! The session proof, format version 1. See `docs/PROOF.md`.
+//! The session proof, format version 2 (`kg2`, ECDSA P-384 / SHA-384). See `docs/PROOF.md`.
 
 use base64ct::{Base64UrlUnpadded as B64, Encoding};
-use ed25519_dalek::{Signature, Signer, SigningKey, VerifyingKey};
+use p384::ecdsa::signature::{Signer, Verifier};
+use p384::ecdsa::{Signature, SigningKey, VerifyingKey};
+use sha2::{Digest, Sha384};
 
 pub const LIFETIME_S: u64 = 30;
 /// How far the signer's wall clock may differ from ours.
@@ -9,19 +11,35 @@ pub const SKEW_S: u64 = 5;
 pub const MAX_NAME_BYTES: usize = 64;
 pub const MAX_TAG_LEN: usize = 320;
 /// Prefix of the signed bytes, so a session key's signature means nothing anywhere else.
-pub const DOMAIN: &[u8] = b"keygate-session-proof-v1\0";
+pub const DOMAIN: &[u8] = b"keygate-session-proof-v2\0";
 
-const PREFIX: &str = "kg1";
+const PREFIX: &str = "kg2";
+/// Compressed SEC1 P-384 public key length (`02`/`03` + 48 bytes).
+const PUB_LEN: usize = 49;
+/// Raw P-384 ECDSA signature length (`r || s`).
+const SIG_LEN: usize = 96;
 /// Public key, nonce, issue time and name length.
-const FIXED: usize = 32 + 16 + 8 + 1;
+const FIXED: usize = PUB_LEN + 16 + 8 + 1;
 
-/// A session: its Ed25519 public key.
+/// A session: the first 32 bytes of `SHA-384(compressed P-384 public key)`.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord, Hash)]
 pub struct SessionId([u8; 32]);
 
 impl SessionId {
     pub fn as_bytes(&self) -> &[u8; 32] {
         &self.0
+    }
+
+    pub fn from_verifying_key(key: &VerifyingKey) -> Self {
+        let compressed = key.to_sec1_point(true);
+        Self::from_compressed_bytes(compressed.as_bytes())
+    }
+
+    fn from_compressed_bytes(compressed: &[u8]) -> Self {
+        let digest = Sha384::digest(compressed);
+        let mut id = [0u8; 32];
+        id.copy_from_slice(&digest[..32]);
+        Self(id)
     }
 }
 
@@ -64,24 +82,33 @@ pub fn encode(key: &SigningKey, name: &str, nonce: [u8; 16], issued: u64) -> Res
     if name.len() > MAX_NAME_BYTES {
         return Err(ProofError::Format);
     }
-    let mut payload = key.verifying_key().to_bytes().to_vec();
+    let pub_point = key.verifying_key().to_sec1_point(true);
+    let mut payload = pub_point.as_bytes().to_vec();
     payload.extend(nonce);
     payload.extend(issued.to_be_bytes());
     payload.push(name.len() as u8);
     payload.extend(name.as_bytes());
-    let sig = key.sign(&[DOMAIN, &payload].concat()).to_bytes();
-    Ok(format!("{PREFIX}.{}.{}", B64::encode_string(&payload), B64::encode_string(&sig)))
+    let sig: Signature = key.sign(&[DOMAIN, &payload].concat());
+    Ok(format!("{PREFIX}.{}.{}", B64::encode_string(&payload), B64::encode_string(&sig.to_bytes())))
 }
 
 /// Checks a tag against the wall clock, in Unix seconds. Whether it was used before is the machine's job.
 pub fn verify(tag: &str, wall: u64) -> Result<Proof, ProofError> {
     let (payload, sig) = split(tag).ok_or(ProofError::Format)?;
     let (key, nonce, issued, name) = fields(&payload).ok_or(ProofError::Format)?;
+    if !matches!(key[0], 2 | 3) {
+        return Err(ProofError::Format);
+    }
     let name = std::str::from_utf8(name).map_err(|_| ProofError::Format)?;
-    VerifyingKey::from_bytes(key)
-        .and_then(|k| k.verify_strict(&[DOMAIN, &payload].concat(), &Signature::from_bytes(&sig)))
-        .map_err(|_| ProofError::Signature)?;
-    let proof = Proof { session: SessionId(*key), nonce: *nonce, issued: u64::from_be_bytes(*issued), name: display_name(name) };
+    let vk = VerifyingKey::from_sec1_bytes(key).map_err(|_| ProofError::Signature)?;
+    let sig = Signature::from_slice(&sig).map_err(|_| ProofError::Signature)?;
+    vk.verify(&[DOMAIN, &payload].concat(), &sig).map_err(|_| ProofError::Signature)?;
+    let proof = Proof {
+        session: SessionId::from_compressed_bytes(key),
+        nonce: *nonce,
+        issued: u64::from_be_bytes(*issued),
+        name: display_name(name),
+    };
     if !in_time(&proof, wall) {
         return Err(ProofError::Time);
     }
@@ -95,8 +122,8 @@ fn in_time(proof: &Proof, wall: u64) -> bool {
 
 /// Public key, nonce, issue time and name, if the payload is exactly that.
 #[allow(clippy::type_complexity)]
-fn fields(payload: &[u8]) -> Option<(&[u8; 32], &[u8; 16], &[u8; 8], &[u8])> {
-    let (key, rest) = payload.split_first_chunk::<32>()?;
+fn fields(payload: &[u8]) -> Option<(&[u8; PUB_LEN], &[u8; 16], &[u8; 8], &[u8])> {
+    let (key, rest) = payload.split_first_chunk::<PUB_LEN>()?;
     let (nonce, rest) = rest.split_first_chunk::<16>()?;
     let (issued, rest) = rest.split_first_chunk::<8>()?;
     match rest.split_first() {
@@ -105,7 +132,7 @@ fn fields(payload: &[u8]) -> Option<(&[u8; 32], &[u8; 16], &[u8; 8], &[u8])> {
     }
 }
 
-fn split(tag: &str) -> Option<(Vec<u8>, [u8; 64])> {
+fn split(tag: &str) -> Option<(Vec<u8>, [u8; SIG_LEN])> {
     if tag.len() > MAX_TAG_LEN {
         return None;
     }
@@ -140,7 +167,6 @@ mod kani_proofs {
     fn time_window_is_exact() {
         let (issued, wall): (u64, u64) = (kani::any(), kani::any());
         let proof = Proof { session: SessionId([0; 32]), nonce: [0; 16], issued, name: String::new() };
-        // In u128, where nothing can overflow.
         let (i, w) = (u128::from(issued), u128::from(wall));
         let skew = u128::from(SKEW_S);
         let after_issue = u128::from(LIFETIME_S) + skew;
@@ -152,7 +178,6 @@ mod kani_proofs {
         kani::cover!(!in_time(&proof, wall) && wall > issued);
     }
 
-    /// Any payload of any length up to one byte past the longest name: only the exact layout is read, all of it.
     #[kani::proof]
     #[kani::unwind(66)]
     fn payload_fields_are_exact() {
@@ -164,7 +189,7 @@ mod kani_proofs {
         match fields(payload) {
             Some((key, nonce, issued, name)) => {
                 assert!(good);
-                assert!(key[..] == payload[..32] && nonce[..] == payload[32..48] && issued[..] == payload[48..56]);
+                assert!(key[..] == payload[..PUB_LEN] && nonce[..] == payload[PUB_LEN..PUB_LEN + 16] && issued[..] == payload[PUB_LEN + 16..PUB_LEN + 24]);
                 assert!(name == &payload[FIXED..]);
             }
             None => assert!(!good),
@@ -182,7 +207,6 @@ mod kani_proofs {
         assert!(split(LONG).is_none());
     }
 
-    /// Written apart from [`display_name`]: controls, bidirectional controls and common invisible characters.
     fn disguises(c: char) -> bool {
         matches!(u32::from(c),
             0x00..=0x1f | 0x7f..=0x9f | 0xad | 0x34f | 0x61c | 0x115f | 0x1160 | 0x17b4 | 0x17b5 | 0x180b..=0x180f
@@ -190,7 +214,6 @@ mod kani_proofs {
             | 0xfff0..=0xfffb | 0xe0000..=0xe0fff)
     }
 
-    /// Every character there is. [`display_name`] is nothing but this filter; on symbolic text it does not finish.
     #[kani::proof]
     fn exactly_the_disguising_characters_are_hidden() {
         let c: char = kani::any();

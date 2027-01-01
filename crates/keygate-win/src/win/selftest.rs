@@ -65,7 +65,7 @@ pub fn run() -> Result<(), String> {
     getrandom::fill(&mut random).map_err(|_| "no random numbers")?;
     // A name of its own, so no existing credential is ever touched.
     let name = format!("keygate-selftest-{:016x}", u64::from_le_bytes(random));
-    let hello = WindowsHello::new(&name);
+    let hello = WindowsHello::new(&name, None);
     println!("Making the throwaway credential {name} (Windows Hello asks).");
     hello.create(HELLO_WAIT)?;
     let result = checks(&hello);

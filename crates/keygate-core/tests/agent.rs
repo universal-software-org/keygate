@@ -204,3 +204,98 @@ fn only_ed25519_host_keys_are_verified() {
     long.push(0);
     assert_eq!(reply_of(&mut Connection::new(), &bind_msg(&hex(RSA_HOST), fixtures::SID, &long, false)), failure());
 }
+
+#[test]
+fn p384_host_and_user_login_are_verified() {
+    use p384::ecdsa::signature::Signer as _;
+    let host_sk = p384::ecdsa::SigningKey::from_slice(&[5u8; 48]).unwrap();
+    let host_point = host_sk.verifying_key().to_sec1_point(false);
+    let mut host_blob = Vec::new();
+    put(&mut host_blob, b"ecdsa-sha2-nistp384");
+    put(&mut host_blob, b"nistp384");
+    put(&mut host_blob, host_point.as_bytes());
+    assert_eq!(key_algorithm(&host_blob), Some("ecdsa-sha2-nistp384"));
+
+    let sig: p384::ecdsa::Signature = host_sk.sign(SID);
+    let sig_msg = signature_p384(&sig.to_bytes().into());
+    // Strip SIGN_RESPONSE (1 byte) + outer length prefix (4 bytes) to get the raw SSH signature blob.
+    let sig_blob = &sig_msg[5..];
+
+    let mut conn = Connection::new();
+    assert_eq!(reply_of(&mut conn, &bind_msg(&host_blob, SID, sig_blob, false)), success());
+
+    // Tampered signature must fail.
+    let mut bad_sig = sig_blob.to_vec();
+    *bad_sig.last_mut().unwrap() ^= 1;
+    assert_eq!(reply_of(&mut Connection::new(), &bind_msg(&host_blob, SID, &bad_sig, false)), failure());
+
+    // User login using a P-384 user key on the bound connection.
+    let user_sk = p384::ecdsa::SigningKey::from_slice(&[6u8; 48]).unwrap();
+    let mut user_blob = Vec::new();
+    put(&mut user_blob, b"ecdsa-sha2-nistp384");
+    put(&mut user_blob, b"nistp384");
+    put(&mut user_blob, user_sk.verifying_key().to_sec1_point(false).as_bytes());
+
+    let mut auth = Vec::new();
+    put(&mut auth, SID);
+    auth.push(50); // SSH_MSG_USERAUTH_REQUEST
+    put(&mut auth, b"alice");
+    put(&mut auth, b"ssh-connection");
+    put(&mut auth, b"publickey");
+    auth.push(1);
+    put(&mut auth, b"ecdsa-sha2-nistp384");
+    put(&mut auth, &user_blob);
+    let Incoming::Sign(req) = conn.handle(&sign_msg(&user_blob, &auth)) else { panic!("expected Sign") };
+    assert!(req.is_login());
+    assert_eq!(req.server().map(HostKey::blob), Some(host_blob.as_slice()));
+}
+
+#[test]
+fn mldsa44_ed25519_host_and_user_login_are_verified() {
+    use ed25519_dalek::Signer as _;
+    use ml_dsa::{B32, Keypair, MlDsa44, Signer as _, SigningKey as MlDsaSigningKey};
+
+    let mldsa_sk = MlDsaSigningKey::<MlDsa44>::from_seed(&B32::from([11u8; 32]));
+    let ed_sk = ed25519_dalek::SigningKey::from_bytes(&[12u8; 32]);
+    let mut comp_pk = Vec::new();
+    comp_pk.extend_from_slice(mldsa_sk.verifying_key().encode().as_slice());
+    comp_pk.extend_from_slice(ed_sk.verifying_key().as_bytes());
+    let mut host_blob = Vec::new();
+    put(&mut host_blob, b"ssh-mldsa44-ed25519");
+    put(&mut host_blob, &comp_pk);
+    assert_eq!(key_algorithm(&host_blob), Some("ssh-mldsa44-ed25519"));
+
+    let mldsa_sig: [u8; 2420] = mldsa_sk.sign(SID).encode().as_slice().try_into().unwrap();
+    let ed_sig = ed_sk.sign(SID).to_bytes();
+    let sig_msg = signature_mldsa44_ed25519(&mldsa_sig, &ed_sig);
+    let sig_blob = &sig_msg[5..];
+
+    let mut conn = Connection::new();
+    assert_eq!(reply_of(&mut conn, &bind_msg(&host_blob, SID, sig_blob, false)), success());
+
+    // Tampering with ML-DSA half fails.
+    let mut bad_mldsa = mldsa_sig;
+    bad_mldsa[0] ^= 1;
+    let bad_msg = signature_mldsa44_ed25519(&bad_mldsa, &ed_sig);
+    assert_eq!(reply_of(&mut Connection::new(), &bind_msg(&host_blob, SID, &bad_msg[5..], false)), failure());
+
+    // Tampering with Ed25519 half fails.
+    let mut bad_ed = ed_sig;
+    bad_ed[0] ^= 1;
+    let bad_msg = signature_mldsa44_ed25519(&mldsa_sig, &bad_ed);
+    assert_eq!(reply_of(&mut Connection::new(), &bind_msg(&host_blob, SID, &bad_msg[5..], false)), failure());
+
+    // User login using ssh-mldsa44-ed25519 key on the bound connection.
+    let mut auth = Vec::new();
+    put(&mut auth, SID);
+    auth.push(50);
+    put(&mut auth, b"alice");
+    put(&mut auth, b"ssh-connection");
+    put(&mut auth, b"publickey");
+    auth.push(1);
+    put(&mut auth, b"ssh-mldsa44-ed25519");
+    put(&mut auth, &host_blob);
+    let Incoming::Sign(req) = conn.handle(&sign_msg(&host_blob, &auth)) else { panic!("expected Sign") };
+    assert!(req.is_login());
+    assert_eq!(req.server().map(HostKey::blob), Some(host_blob.as_slice()));
+}

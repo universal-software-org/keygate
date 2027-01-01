@@ -41,8 +41,8 @@ fn only_processes_of_the_session_are_served() {
     proof(&mut inside);
     let socket = f.socket();
     // Inside: served, also from a child of a child and from a new session below the agent.
-    assert!(ask(&mut inside, "", &socket).starts_with("kg1."));
-    assert!(ask(&mut inside, "setsid -w", &socket).starts_with("kg1."));
+    assert!(ask(&mut inside, "", &socket).starts_with("kg2."));
+    assert!(ask(&mut inside, "setsid -w", &socket).starts_with("kg2."));
 
     // This test is not of that session, and it knows the path.
     let mut reply = String::new();
@@ -70,7 +70,7 @@ fn an_agent_in_a_terminal_cannot_use_the_terminals_session() {
     let mut terminal = f.session(Kind::Terminal, &[]);
     proof(&mut terminal);
     let socket = f.socket();
-    assert!(ask(&mut terminal, "", &socket).starts_with("kg1."));
+    assert!(ask(&mut terminal, "", &socket).starts_with("kg2."));
     let claude = terminal.dir().join("claude");
     symlink("/usr/bin/bash", &claude).unwrap();
     let reply = ask(&mut terminal, &format!("{} -c '\"$@\"; :' claude", claude.display()), &socket);
@@ -102,7 +102,7 @@ fn a_thread_cannot_use_another_threads_helper() {
     let mut s = f.session(Kind::Agent("codex"), &[("T3CODE_THREAD_ID", "one")]);
     proof(&mut s);
     let socket = f.socket();
-    assert!(ask(&mut s, "", &socket).starts_with("kg1."));
+    assert!(ask(&mut s, "", &socket).starts_with("kg2."));
     assert_eq!(ask(&mut s, "T3CODE_THREAD_ID=two", &socket), "!not of this thread");
 }
 
@@ -202,7 +202,7 @@ fn a_reply_that_is_no_proof_is_not_passed_on() {
     until("it to die", || f.helpers().is_empty());
     fs::remove_file(&socket).unwrap();
     let fake = UnixListener::bind(&socket).unwrap();
-    for reply in ["x ProxyCommand=evil", "kg1.a b", &format!("kg1.{}", "a".repeat(400)), ""] {
+    for reply in ["x ProxyCommand=evil", "kg2.a b", &format!("kg2.{}", "a".repeat(400)), ""] {
         let n = s.send(r#""$SSH" host"#);
         fake.accept().unwrap().0.write_all(reply.as_bytes()).unwrap();
         assert_eq!(s.wait(n).stdout, "none", "{reply:?}");

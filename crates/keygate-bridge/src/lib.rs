@@ -31,9 +31,12 @@ pub use tailscale::{Network, forwards_to, parse_address, serve_status_from_json}
 /// Pushes that may wait to be sent.
 const PUSH_QUEUE: usize = 16;
 
-/// TLS's primitives, for the listener and the push: aws-lc-rs with `prefer-post-quantum` (`X25519MLKEM768` first).
+/// TLS 1.3 primitives for the listener and outbound HTTPS: aws-lc-rs with `prefer-post-quantum` (`X25519MLKEM768` first),
+/// restricted to `TLS13_AES_256_GCM_SHA384` (no AES-128, no TLS 1.2 suites).
 fn provider() -> Arc<rustls::crypto::CryptoProvider> {
-    Arc::new(rustls::crypto::aws_lc_rs::default_provider())
+    let mut p = rustls::crypto::aws_lc_rs::default_provider();
+    p.cipher_suites.retain(|s| s.suite() == rustls::CipherSuite::TLS13_AES_256_GCM_SHA384);
+    Arc::new(p)
 }
 
 /// How long things may take.

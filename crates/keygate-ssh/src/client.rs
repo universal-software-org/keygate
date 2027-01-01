@@ -55,7 +55,7 @@ fn read(helper: UnixStream) -> Result<String, String> {
     if let Some(why) = reply.strip_prefix('!') {
         return Err(format!("the helper refused: {why}"));
     }
-    let shaped = reply.starts_with("kg1.")
+    let shaped = reply.starts_with("kg2.")
         && reply.len() <= MAX_TAG_LEN
         && reply.chars().all(|c| c.is_ascii_alphanumeric() || matches!(c, '-' | '_' | '.'));
     if shaped { Ok(reply) } else { Err("the helper's reply is not a proof".into()) }

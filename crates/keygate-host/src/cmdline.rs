@@ -6,7 +6,7 @@ use keygate_core::proof::{MAX_TAG_LEN, display_name};
 pub const MAX_SHOWN: usize = 400;
 const HEAD: usize = 250;
 const GAP: &str = " […] ";
-const PROOF_PREFIX: &str = "kg1.";
+const PROOF_PREFIX: &str = "kg2.";
 
 /// Splits as the Windows C runtime does, which is how `ssh.exe` reads its arguments.
 pub fn split(cmdline: &str) -> Vec<String> {

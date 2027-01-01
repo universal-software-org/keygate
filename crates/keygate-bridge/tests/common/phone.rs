@@ -76,6 +76,16 @@ impl Session {
         version: &'static rustls::SupportedProtocolVersion,
     ) -> Option<Session> {
         let provider = Arc::new(rustls::crypto::aws_lc_rs::default_provider());
+        Self::open_with_provider(address, fingerprint, version, provider)
+    }
+
+    #[allow(dead_code)]
+    pub fn open_with_provider(
+        address: SocketAddr,
+        fingerprint: [u8; 32],
+        version: &'static rustls::SupportedProtocolVersion,
+        provider: Arc<CryptoProvider>,
+    ) -> Option<Session> {
         let config = ClientConfig::builder_with_provider(provider.clone())
             .with_protocol_versions(&[version])
             .ok()?
@@ -94,6 +104,11 @@ impl Session {
     #[allow(dead_code)]
     pub fn negotiated_kx_group(&self) -> Option<rustls::NamedGroup> {
         self.tls.conn.negotiated_key_exchange_group().map(|g| g.name())
+    }
+
+    #[allow(dead_code)]
+    pub fn negotiated_cipher_suite(&self) -> Option<rustls::CipherSuite> {
+        self.tls.conn.negotiated_cipher_suite().map(|s| s.suite())
     }
 
     #[allow(dead_code)]
@@ -130,6 +145,20 @@ pub fn sign(key: &SigningKey, bytes: &[u8]) -> Vec<u8> {
     signature.as_bytes().to_vec()
 }
 
+pub fn connection_key(seed: u8) -> p384::ecdsa::SigningKey {
+    p384::ecdsa::SigningKey::from_slice(&[seed; 48]).expect("a p384 key")
+}
+
+pub fn connection_point(seed: u8) -> Vec<u8> {
+    connection_key(seed).verifying_key().to_sec1_point(false).as_bytes().to_vec()
+}
+
+pub fn connection_sign(key: &p384::ecdsa::SigningKey, bytes: &[u8]) -> Vec<u8> {
+    use p384::ecdsa::signature::Signer as _;
+    let signature: p384::ecdsa::DerSignature = key.sign(bytes);
+    signature.as_bytes().to_vec()
+}
+
 /// The phone, with what it learned when pairing.
 #[derive(Clone)]
 pub struct Phone {
@@ -152,7 +181,7 @@ impl Phone {
     }
 
     pub fn pair_message(&self, secret: &[u8], name: &str) -> ClientMessage {
-        let (approval, connection) = (point(self.approval), point(self.connection));
+        let (approval, connection) = (point(self.approval), connection_point(self.connection));
         ClientMessage::Pair { secret: secret.to_vec(), approval, connection, name: name.into(), unlock: None }
     }
 
@@ -168,7 +197,7 @@ impl Phone {
     pub fn pair_status(&mut self) -> Option<PairState> {
         let mut session = self.connect()?;
         let signed = pair_status_bytes(&session.challenge, &self.fingerprint);
-        let signature = sign(&key(self.connection), &signed);
+        let signature = connection_sign(&connection_key(self.connection), &signed);
         match session.ask(&ClientMessage::PairStatus { signature })? {
             ServerMessage::Pairing { state, pairing } => {
                 if let Some(pairing) = pairing {
@@ -184,7 +213,7 @@ impl Phone {
     pub fn authenticated(&self) -> Option<Session> {
         let mut session = self.connect()?;
         let signed = connect_bytes(&session.challenge, &self.pairing, &self.fingerprint);
-        let signature = sign(&key(self.connection), &signed);
+        let signature = connection_sign(&connection_key(self.connection), &signed);
         match session.ask(&ClientMessage::Auth { signature })? {
             ServerMessage::Ok {} => Some(session),
             _ => None,

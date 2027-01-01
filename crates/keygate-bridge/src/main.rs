@@ -51,7 +51,7 @@ fn try_cli() -> Option<std::process::ExitCode> {
             }
         }
         "download-installer" => {
-            let (mut channel, mut version, mut out, mut sha256, mut size) =
+            let (mut channel, mut version, mut out, mut sha512, mut size) =
                 ("stable", None::<String>, None::<PathBuf>, None::<String>, None::<u64>);
             let mut i = 1;
             while i < args.len() {
@@ -64,7 +64,7 @@ fn try_cli() -> Option<std::process::ExitCode> {
                     "--channel" => channel = val.as_str(),
                     "--version" => version = Some(val.clone()),
                     "--out" => out = Some(PathBuf::from(val)),
-                    "--sha256" => sha256 = Some(val.clone()),
+                    "--sha512" => sha512 = Some(val.clone()),
                     "--size" => match val.parse::<u64>() {
                         Ok(n) => size = Some(n),
                         Err(_) => {
@@ -79,11 +79,11 @@ fn try_cli() -> Option<std::process::ExitCode> {
                 }
                 i += 2;
             }
-            let (Some(version), Some(out), Some(sha256), Some(size)) = (version, out, sha256, size) else {
-                eprintln!("keygate-bridge: download-installer requires --version, --out, --sha256, --size");
+            let (Some(version), Some(out), Some(sha512), Some(size)) = (version, out, sha512, size) else {
+                eprintln!("keygate-bridge: download-installer requires --version, --out, --sha512, --size");
                 return Some(ExitCode::FAILURE);
             };
-            match keygate_bridge::update::download_installer(channel, &version, &out, &sha256, size) {
+            match keygate_bridge::update::download_installer(channel, &version, &out, &sha512, size) {
                 Ok(()) => Some(ExitCode::SUCCESS),
                 Err(e) => {
                     eprintln!("keygate-bridge: {e}");

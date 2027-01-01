@@ -208,7 +208,7 @@ fn attempt() -> Attempt {
         fingerprint: vec![2; 32],
         address: "100.64.0.1:4000".into(),
         approval: point(5).to_vec(),
-        connection: point(6).to_vec(),
+        connection: connection_point(6).to_vec(),
         name: "Pixel".into(),
         unlock: None,
     }
@@ -260,7 +260,7 @@ fn pairing_shows_the_code_and_takes_one_touch_of_the_vaults() {
     let (vault, keys) = read(&dir).unwrap();
     assert_eq!((keys, vault.entries.clone(), vault.challenge), (before.1, before.0.entries, before.0.challenge));
     let phone = vault.phone.clone().unwrap();
-    assert_eq!((phone.approval, phone.connection, phone.name.as_str()), (point(5), point(6), "Pixel"));
+    assert_eq!((phone.approval, phone.connection, phone.name.as_str()), (point(5), connection_point(6), "Pixel"));
     assert_ne!(phone.pairing, [0; 16]);
     assert_eq!(rig.world(|w| w.paired.last().cloned().flatten()), Some(phone));
     assert_eq!(phone_view(&rig).map(|p| (p.name, p.missing)), Some(("Pixel".into(), 0)));
@@ -623,7 +623,7 @@ fn nothing_opens_without_the_vaults_own_touch() {
     fails(&mut rig, None);
 
     // Another phone's vault, itself in order, put there since keygate started.
-    let phone = vault::PairedPhone { connection: point(8), ..paired_phone() };
+    let phone = vault::PairedPhone { connection: connection_point(8), ..paired_phone() };
     // With both keys as they are, so that no key needs a touch of its own.
     let keys: Vec<_> =
         [0, 1].map(|k| (Entry { public: public(k), file_hash: hash_of(&dir, k) }, Zeroizing::new(user_key(k).to_bytes()))).into();
@@ -1304,28 +1304,11 @@ fn the_picked_time_is_how_long_it_stays_unlocked_and_is_remembered() {
 }
 
 #[test]
-fn a_version_1_vault_is_written_as_version_2_at_the_next_unlock_and_no_key_file_changes() {
-    let (mut rig, dir) = paired("v1");
-    // Version 1 as `docs/VAULT.md` had it, with the key files as they are.
-    let v2 = read(&dir).unwrap().0;
+fn a_version_1_vault_is_refused() {
+    let (rig, dir) = paired("v1");
     drop(rig);
     std::fs::write(files::vault_path(&dir), version_1(&dir)).unwrap();
-    let records = vec![record_of(&dir, 0), record_of(&dir, 1)];
-    let before = [0, 1].map(|k| std::fs::read(files::key_path(&dir, &public(k))).unwrap());
-    rig = Rig::in_folder(Fake::default(), dir.clone(), records);
-    assert_eq!(phone_view(&rig).map(|p| p.name), Some("Pixel".into()));
-    assert_eq!(std::fs::read(files::vault_path(&dir)).unwrap()[13], 1, "written without a touch");
-    rig.press_unlock();
-    rig.answer(None);
-    assert_eq!((last_news(&rig), asked(&rig), rig.broker.vault_keys()), (News::Ok, 1, 2));
-    let (vault, keys) = read(&dir).unwrap();
-    assert_eq!(std::fs::read(files::vault_path(&dir)).unwrap()[13], 3);
-    assert_eq!((vault.phone, vault.entries, keys.len()), (v2.phone, v2.entries, 2));
-    assert_eq!(before, [0, 1].map(|k| std::fs::read(files::key_path(&dir, &public(k))).unwrap()));
-    // The phone approves with it.
-    let answer = rig.sign_login(1, 0, 0, 1, None);
-    approve(&mut rig, None);
-    assert!(signed(&got(&answer), &login(0, 0, 1)));
+    assert!(files::load_vault(&dir).is_err());
 }
 
 #[test]
@@ -1682,10 +1665,6 @@ fn the_window_hears_that_pushes_are_not_set_up() {
 
 fn phone_closed(world: &World, id: RequestId) -> bool {
     world.phone_closed.contains(&id)
-}
-
-fn record_of(dir: &Path, k: u8) -> Record {
-    Record::decode(&std::fs::read(files::key_path(dir, &public(k))).unwrap()).unwrap()
 }
 
 /// The vault of both keys with the paired phone, as version 1 wrote it: no byte that says whether there is a phone.

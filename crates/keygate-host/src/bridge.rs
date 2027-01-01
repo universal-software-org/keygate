@@ -479,8 +479,8 @@ impl Shared {
             }),
             FromBridge::Deny { id } => state.row(id).map(|row| FromPhone::Deny { row }),
             FromBridge::Push { ready } => Some(FromPhone::Push(ready)),
-            FromBridge::WarmUnlock { epoch, ephemeral_pub, ciphertext } => {
-                Some(FromPhone::WarmUnlock { epoch, ephemeral_pub, ciphertext })
+            FromBridge::WarmUnlock { epoch, ephemeral_pub, kem_ciphertext, ciphertext } => {
+                Some(FromPhone::WarmUnlock { epoch, ephemeral_pub, kem_ciphertext, ciphertext })
             }
             FromBridge::LockVault => Some(FromPhone::LockVault),
         };

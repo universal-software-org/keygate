@@ -87,6 +87,8 @@ pub fn state(state: &State) -> Value {
         out["warm"] = json!({
             "epoch": warm.epoch,
             "ciphertext": bytes(&warm.ciphertext),
+            "host_p384_pub": bytes(&warm.host_p384_pub),
+            "host_mlkem_ek": bytes(&warm.host_mlkem_ek),
             "nonce": bytes(&warm.nonce),
             "seconds_left": warm.seconds_left,
         });

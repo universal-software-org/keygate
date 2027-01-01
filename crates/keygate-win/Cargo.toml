@@ -18,21 +18,23 @@ path = "src/agent.rs"
 getrandom = "0.3"
 # The paired phone of the tests and of the end-to-end client signs with it, as keygate-core's tests do.
 p256 = { version = "0.14", default-features = false, features = ["ecdsa"] }
+p384 = { version = "0.14", default-features = false, features = ["ecdsa", "sha384"] }
 base64ct = { version = "1.6", features = ["alloc"] }
-sha2 = "0.10"
+sha2 = "0.11"
 
 [features]
 # A stand-in for Windows Hello, for tests only. Never enable it in an installed build.
-fake-hello = ["dep:sha2"]
+fake-hello = []
 
 [dependencies]
 base64ct = { version = "1.6", features = ["alloc"] }
 ed25519-dalek = { version = "2.2", default-features = false, features = ["std", "zeroize"] }
 getrandom = "0.3"
+hkdf = "0.13"
 keygate-core = { version = "0.2", path = "../keygate-core" }
 keygate-host = { version = "0.2", path = "../keygate-host" }
 keygate-wire = { version = "0.2", path = "../keygate-wire" }
-sha2 = { version = "0.10", optional = true }
+sha2 = "0.11"
 zeroize = "1.8"
 
 [target.'cfg(windows)'.dependencies.windows]
@@ -45,6 +47,7 @@ features = [
     "Win32_Graphics_Dwm",
     "Win32_Graphics_Gdi",
     "Win32_Security_Authorization",
+    "Win32_Security_Cryptography",
     "Win32_Storage_FileSystem",
     "Win32_System_Console",
     "Win32_System_DataExchange",

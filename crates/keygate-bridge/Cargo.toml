@@ -55,5 +55,6 @@ base64ct = { version = "1.6", features = ["alloc"] }
 ed25519-dalek = { version = "2.2", default-features = false, features = ["std"] }
 zeroize = "1.8"
 p256 = { version = "0.14", default-features = false, features = ["ecdsa"] }
+p384 = { version = "0.14", default-features = false, features = ["ecdsa", "sha384"] }
 # The test phone and its pinned TLS.
 sha2 = "0.11"

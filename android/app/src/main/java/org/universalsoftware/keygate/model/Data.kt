@@ -132,12 +132,16 @@ data class Refusal(val key: String, val locked: Boolean, val secondsAgo: Int) {
 data class WarmOffer(
     val epoch: Long,
     val ciphertext: ByteArray,
+    val hostP384Pub: ByteArray,
+    val hostMlkemEk: ByteArray,
     val nonce: ByteArray,
     val secondsLeft: Int,
 ) {
     fun toJson(): JSONObject = JSONObject()
         .put("epoch", epoch)
         .put("ciphertext", b64(ciphertext))
+        .put("hostP384Pub", b64(hostP384Pub))
+        .put("hostMlkemEk", b64(hostMlkemEk))
         .put("nonce", b64(nonce))
         .put("secondsLeft", secondsLeft)
 
@@ -145,6 +149,8 @@ data class WarmOffer(
         fun fromStateJson(json: JSONObject): WarmOffer = WarmOffer(
             json.getLong("epoch"),
             unb64(json.getString("ciphertext")),
+            unb64(json.getString("host_p384_pub")),
+            unb64(json.getString("host_mlkem_ek")),
             unb64(json.getString("nonce")),
             json.getInt("seconds_left"),
         )
@@ -152,6 +158,8 @@ data class WarmOffer(
         fun fromModelJson(json: JSONObject): WarmOffer = WarmOffer(
             json.getLong("epoch"),
             unb64(json.getString("ciphertext")),
+            unb64(json.getString("hostP384Pub")),
+            unb64(json.getString("hostMlkemEk")),
             unb64(json.getString("nonce")),
             json.getInt("secondsLeft"),
         )

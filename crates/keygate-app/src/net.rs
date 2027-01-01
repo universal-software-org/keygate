@@ -35,11 +35,24 @@ pub fn lock_vault() -> Result<Vec<u8>, Refusal> {
     frame(&ClientMessage::LockVault {})
 }
 
-/// Builds the encrypted `warm_unlock` frame from the decrypted RSA-OAEP offer plaintext (`S || host_pub || epoch`).
-pub fn warm_unlock(offer_plain: &[u8], pairing: &[u8], nonce: &[u8], hours: u32) -> Result<Vec<u8>, Refusal> {
+/// Builds the encrypted `warm_unlock` frame from the decrypted RSA-OAEP offer plaintext
+/// (`OFFER_DOMAIN || S || epoch || host_keys_hash`) and host's ephemeral hybrid public keys.
+pub fn warm_unlock(
+    offer_plain: &[u8],
+    pairing: &[u8],
+    nonce: &[u8],
+    host_p384_pub: &[u8],
+    host_mlkem_ek: &[u8],
+    hours: u32,
+) -> Result<Vec<u8>, Refusal> {
     let offer = keygate_core::warm::OfferPlain::decode(offer_plain).map_err(|_| UNREADABLE)?;
     let pairing: [u8; 16] = exact(pairing)?;
     let nonce: [u8; 32] = exact(nonce)?;
+    let host_p384_pub: [u8; keygate_core::warm::P384_POINT_LEN] = exact(host_p384_pub)?;
+    if host_mlkem_ek.len() != keygate_core::warm::MLKEM1024_EK_LEN {
+        return Err(UNREADABLE);
+    }
+    let host_keys = keygate_core::warm::WarmHostKeys { p384_pub: host_p384_pub, mlkem_ek: host_mlkem_ek.to_vec() };
     let time = match hours {
         1 => keygate_core::machine::VaultTime::Hour,
         4 => keygate_core::machine::VaultTime::Hours4,
@@ -47,17 +60,18 @@ pub fn warm_unlock(offer_plain: &[u8], pairing: &[u8], nonce: &[u8], hours: u32)
         20 => keygate_core::machine::VaultTime::Hours20,
         _ => return Err("That vault time is not offered."),
     };
-    let mut eph_bytes = [0u8; 32];
+    let mut eph_bytes = zeroize::Zeroizing::new([0u8; 48]);
     let eph = loop {
-        getrandom::fill(&mut eph_bytes).map_err(|_| "The phone gave no random numbers.")?;
-        if let Ok(sk) = p256::SecretKey::from_slice(&eph_bytes) {
+        getrandom::fill(&mut *eph_bytes).map_err(|_| "The phone gave no random numbers.")?;
+        if let Ok(sk) = p384::SecretKey::from_slice(&*eph_bytes) {
             break sk;
         }
     };
-    let reply = keygate_core::warm::seal_reply(&offer, &pairing, &nonce, time, &eph).map_err(|_| UNREADABLE)?;
+    let reply = keygate_core::warm::seal_reply(&offer, &host_keys, &pairing, &nonce, time, &eph, None).map_err(|_| UNREADABLE)?;
     frame(&ClientMessage::WarmUnlock {
         epoch: offer.epoch,
         ephemeral_pub: reply.ephemeral_pub.to_vec(),
+        kem_ciphertext: reply.kem_ciphertext,
         ciphertext: reply.ciphertext,
     })
 }

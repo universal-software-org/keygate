@@ -55,7 +55,7 @@ pub struct Pairing {
 
 /// The phone that sent the secret, and what keygate made of it.
 pub struct Candidate {
-    pub connection: [u8; 65],
+    pub connection: [u8; keygate_core::warm::P384_POINT_LEN],
     pub state: PairState,
     pub pairing: [u8; 16],
 }

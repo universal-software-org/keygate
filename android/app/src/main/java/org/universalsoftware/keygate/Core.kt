@@ -26,7 +26,9 @@ object Core {
     external fun deny(id: ByteArray): ByteArray
     external fun pushToken(token: String): ByteArray
     external fun lockVault(): ByteArray
-    external fun warmUnlock(offerPlain: ByteArray, pairingId: ByteArray, nonce: ByteArray, hours: Int): ByteArray
+    external fun warmUnlock(
+        offerPlain: ByteArray, pairingId: ByteArray, nonce: ByteArray, hostP384Pub: ByteArray, hostMlkemEk: ByteArray, hours: Int,
+    ): ByteArray
     external fun reply(payload: ByteArray): String
     external fun state(
         payload: ByteArray, known: String, pairingId: ByteArray, approval: ByteArray, wall: Long, nowMs: Long,

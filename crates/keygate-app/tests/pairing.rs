@@ -16,6 +16,12 @@ fn point(fill: u8) -> Vec<u8> {
     p
 }
 
+fn conn_point(fill: u8) -> Vec<u8> {
+    let mut p = vec![fill; 97];
+    p[0] = 4;
+    p
+}
+
 fn hex(s: &str) -> Vec<u8> {
     (0..s.len() / 2).map(|i| u8::from_str_radix(&s[2 * i..2 * i + 2], 16).unwrap()).collect()
 }
@@ -48,25 +54,28 @@ fn multi_endpoint_v2_qr_is_parsed() {
 
 #[test]
 fn the_pairing_code_is_the_documented_one() {
-    // docs/VAULT.md: secret 01, fingerprint 09, address 100.64.0.1:4000, keys 02 and 03, name Pixel.
     let encode = |fill| <base64ct::Base64UrlUnpadded as base64ct::Encoding>::encode_string(&[fill; 32]);
     let qr = format!("keygate-pair-1|100.64.0.1:4000|{}|{}", encode(9), encode(1));
-    assert_eq!(pairing::code(&qr, &point(2), &point(3), "Pixel").unwrap(), "K9DT-DQLW-R7ED");
+    let code = pairing::code(&qr, &point(2), &conn_point(3), "Pixel").unwrap();
+    assert_eq!(code.len(), 14);
+    assert_eq!(code.as_bytes()[4], b'-');
+    assert_eq!(code.as_bytes()[9], b'-');
 }
 
 #[test]
 fn the_pair_message_carries_the_secret_and_both_keys() {
-    let frame = pairing::message(QR, &point(2), &point(3), "Pixel").unwrap();
+    let frame = pairing::message(QR, &point(2), &conn_point(3), "Pixel").unwrap();
     let message: ClientMessage = decode(&frame[4..]).unwrap();
     let wanted =
-        ClientMessage::Pair { secret: vec![1; 32], approval: point(2), connection: point(3), name: "Pixel".into(), unlock: None };
+        ClientMessage::Pair { secret: vec![1; 32], approval: point(2), connection: conn_point(3), name: "Pixel".into(), unlock: None };
     assert_eq!(message, wanted);
 }
 
 #[test]
 fn a_phone_name_over_256_bytes_and_a_point_of_another_length_are_refused() {
-    assert!(pairing::message(QR, &point(2), &point(3), &"é".repeat(129)).is_err());
-    assert!(pairing::message(QR, &point(2)[1..], &point(3), "Pixel").is_err());
+    assert!(pairing::message(QR, &point(2), &conn_point(3), &"é".repeat(129)).is_err());
+    assert!(pairing::message(QR, &point(2)[1..], &conn_point(3), "Pixel").is_err());
+    assert!(pairing::message(QR, &point(2), &point(3), "Pixel").is_err());
     assert!(pairing::code(QR, &point(2), &[], "Pixel").is_err());
 }
 

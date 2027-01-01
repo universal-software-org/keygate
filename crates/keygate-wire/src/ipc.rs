@@ -8,14 +8,14 @@ pub use keygate_core::pairing::Attempt;
 use crate::WireError;
 use crate::codec::{Reader, Writer};
 
-pub const VERSION: u8 = 4;
+pub const VERSION: u8 = 5;
 /// The bridge's files in keygate's folder: its certificate and key, and the phone's push token. keygate deletes them.
 pub const CERT_FILE: &str = "bridge-cert";
 pub const TOKEN_FILE: &str = "push-token";
 /// Larger than any message keygate writes.
 pub const MAX_FRAME: usize = 512 * 1024;
 /// Larger than any message the bridge writes.
-pub const MAX_FROM_BRIDGE: usize = 4096;
+pub const MAX_FROM_BRIDGE: usize = 8192;
 /// The `session-bind` and the sign request of a login, each. A larger one is not sent to the phone.
 pub const MAX_REQUEST: usize = 16 * 1024;
 pub const MAX_COMMAND: usize = 4096;
@@ -25,7 +25,7 @@ pub const MAX_KEYS: usize = 32;
 pub const MAX_SERVERS: usize = 16;
 /// A key's or a server's name, or a phone's.
 pub const MAX_NAME: usize = 256;
-const MAX_HOST_KEY: usize = 1024;
+const MAX_HOST_KEY: usize = 2048;
 const MAX_PATH: usize = 4096;
 const MAX_ADDRESS: usize = 512;
 const MAX_TRANSPORTS: usize = 8;
@@ -33,9 +33,12 @@ const MAX_HINTS: usize = 8;
 /// A DER signature of P-256 is at most 72 bytes.
 const MAX_SIGNATURE: usize = 80;
 const MAX_POINT: usize = 65;
+const MAX_POINT_P384: usize = keygate_core::warm::P384_POINT_LEN;
 const MAX_SECRET: usize = 32;
 const MAX_UNLOCK_SPKI: usize = keygate_core::warm::MAX_UNLOCK_SPKI;
 const MAX_WARM_OFFER: usize = keygate_core::warm::RSA_BYTES;
+const MAX_WARM_EK: usize = keygate_core::warm::MLKEM1024_EK_LEN;
+const MAX_WARM_CT: usize = keygate_core::warm::MLKEM1024_CT_LEN;
 const MAX_WARM_REPLY: usize = keygate_core::warm::REPLY_CIPHER_LEN;
 
 /// Armed warm phone-unlock offer forwarded opaquely by the bridge.
@@ -43,6 +46,8 @@ const MAX_WARM_REPLY: usize = keygate_core::warm::REPLY_CIPHER_LEN;
 pub struct WarmOffer {
     pub epoch: u64,
     pub ciphertext: Vec<u8>,
+    pub host_p384_pub: [u8; MAX_POINT_P384],
+    pub host_mlkem_ek: Vec<u8>,
     pub nonce: [u8; 32],
     pub left_secs: u32,
 }
@@ -51,8 +56,8 @@ pub struct WarmOffer {
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct Phone {
     pub pairing: [u8; 16],
-    /// The uncompressed P-256 point with which it proves who it is.
-    pub connection: [u8; 65],
+    /// The uncompressed P-384 point with which it proves who it is.
+    pub connection: [u8; MAX_POINT_P384],
 }
 
 /// A request that waits for the phone.
@@ -214,7 +219,8 @@ pub enum FromBridge {
     /// Encrypted warm unlock/refresh reply from the paired phone (opaque to the bridge).
     WarmUnlock {
         epoch: u64,
-        ephemeral_pub: [u8; 65],
+        ephemeral_pub: [u8; MAX_POINT_P384],
+        kem_ciphertext: Vec<u8>,
         ciphertext: Vec<u8>,
     },
     /// Paired phone requested soft "Lock now".
@@ -302,6 +308,8 @@ impl ToBridge {
                 w.option(offer, |w, o| {
                     w.u64(o.epoch);
                     w.bytes(&o.ciphertext, MAX_WARM_OFFER);
+                    w.fixed(&o.host_p384_pub);
+                    w.bytes(&o.host_mlkem_ek, MAX_WARM_EK);
                     w.fixed(&o.nonce);
                     w.u32(o.left_secs);
                 });
@@ -345,6 +353,8 @@ impl ToBridge {
                 Ok(WarmOffer {
                     epoch: r.u64()?,
                     ciphertext: r.bytes(MAX_WARM_OFFER)?,
+                    host_p384_pub: r.array()?,
+                    host_mlkem_ek: r.bytes(MAX_WARM_EK)?,
                     nonce: r.array()?,
                     left_secs: r.u32()?,
                 })
@@ -393,7 +403,7 @@ impl FromBridge {
                 w.bytes(&a.fingerprint, MAX_SECRET);
                 w.bytes(a.address.as_bytes(), MAX_ADDRESS);
                 w.bytes(&a.approval, MAX_POINT);
-                w.bytes(&a.connection, MAX_POINT);
+                w.bytes(&a.connection, MAX_POINT_P384);
                 w.bytes(a.name.as_bytes(), MAX_NAME);
                 w.option(&a.unlock, |w, u| w.bytes(u, MAX_UNLOCK_SPKI));
                 w
@@ -415,10 +425,11 @@ impl FromBridge {
                 w.u8((*ready).into());
                 w
             }
-            FromBridge::WarmUnlock { epoch, ephemeral_pub, ciphertext } => {
+            FromBridge::WarmUnlock { epoch, ephemeral_pub, kem_ciphertext, ciphertext } => {
                 let mut w = Writer::new(VERSION, 6);
                 w.u64(*epoch);
                 w.fixed(ephemeral_pub);
+                w.bytes(kem_ciphertext, MAX_WARM_CT);
                 w.bytes(ciphertext, MAX_WARM_REPLY);
                 w
             }
@@ -451,7 +462,7 @@ impl FromBridge {
                 fingerprint: r.bytes(MAX_SECRET)?,
                 address: r.text(MAX_ADDRESS)?,
                 approval: r.bytes(MAX_POINT)?,
-                connection: r.bytes(MAX_POINT)?,
+                connection: r.bytes(MAX_POINT_P384)?,
                 name: r.text(MAX_NAME)?,
                 unlock: r.option(|r| r.bytes(MAX_UNLOCK_SPKI))?,
             }),
@@ -461,6 +472,7 @@ impl FromBridge {
             6 => FromBridge::WarmUnlock {
                 epoch: r.u64()?,
                 ephemeral_pub: r.array()?,
+                kem_ciphertext: r.bytes(MAX_WARM_CT)?,
                 ciphertext: r.bytes(MAX_WARM_REPLY)?,
             },
             7 => FromBridge::LockVault,

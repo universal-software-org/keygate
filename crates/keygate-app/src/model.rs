@@ -148,7 +148,12 @@ pub enum Effect {
     DecryptWarm {
         epoch: u64,
         attempt: u64,
+        pairing: Pairing,
         ciphertext: String,
+        #[serde(rename = "hostP384Pub")]
+        host_p384_pub: String,
+        #[serde(rename = "hostMlkemEk")]
+        host_mlkem_ek: String,
         nonce: String,
         hours: u32,
         title: String,
@@ -158,10 +163,8 @@ pub enum Effect {
         epoch: u64,
         attempt: u64,
         pairing: Pairing,
-        #[serde(rename = "offerPlain")]
-        offer_plain: String,
-        nonce: String,
-        hours: u32,
+        #[serde(rename = "sealedFrame")]
+        sealed_frame: String,
     },
     SendLockVault {
         epoch: u64,
@@ -280,10 +283,8 @@ pub enum Event {
     WarmDecryptDone {
         epoch: u64,
         attempt: u64,
-        #[serde(rename = "offerPlain")]
-        offer_plain: Option<String>,
-        nonce: String,
-        hours: u32,
+        #[serde(rename = "sealedFrame")]
+        sealed_frame: Option<String>,
         #[serde(rename = "keysUsable")]
         keys_usable: bool,
     },
@@ -489,8 +490,8 @@ impl AppModel {
             Event::OpenAbout => self.open_about(now_ms),
             Event::Remove => self.remove(now_ms, &mut effects),
             Event::WarmUnlock { hours } => self.warm_unlock(hours, now_ms, &mut effects),
-            Event::WarmDecryptDone { epoch, attempt, offer_plain, nonce, hours, keys_usable } => {
-                self.warm_decrypt_done(epoch, attempt, offer_plain, nonce, hours, keys_usable, now_ms, &mut effects);
+            Event::WarmDecryptDone { epoch, attempt, sealed_frame, keys_usable } => {
+                self.warm_decrypt_done(epoch, attempt, sealed_frame, keys_usable, now_ms, &mut effects);
             }
             Event::LockVault => self.lock_vault(now_ms, &mut effects),
             Event::VaultActionDone { epoch, attempt, trouble, error, notifications } => {
@@ -716,6 +717,9 @@ impl AppModel {
         {
             return;
         }
+        let Some(pairing) = self.pairing.clone() else {
+            return;
+        };
         let Some(warm) = self.snapshot.as_ref().and_then(|s| s.warm.clone()) else {
             return;
         };
@@ -730,7 +734,10 @@ impl AppModel {
         effects.push(Effect::DecryptWarm {
             epoch: self.epoch,
             attempt,
+            pairing,
             ciphertext: warm.ciphertext,
+            host_p384_pub: warm.host_p384_pub,
+            host_mlkem_ek: warm.host_mlkem_ek,
             nonce: warm.nonce,
             hours,
             title,
@@ -739,14 +746,11 @@ impl AppModel {
         self.render_home(now_ms);
     }
 
-    #[allow(clippy::too_many_arguments)]
     fn warm_decrypt_done(
         &mut self,
         cb_epoch: u64,
         attempt: u64,
-        offer_plain: Option<String>,
-        nonce: String,
-        hours: u32,
+        sealed_frame: Option<String>,
         keys_usable: bool,
         now_ms: u64,
         effects: &mut Vec<Effect>,
@@ -758,7 +762,7 @@ impl AppModel {
             self.vault_busy = false;
             return;
         };
-        let Some(offer_plain) = offer_plain else {
+        let Some(sealed_frame) = sealed_frame else {
             self.vault_busy = false;
             self.gone = !keys_usable;
             if matches!(self.screen, Screen::Home { .. }) {
@@ -766,7 +770,7 @@ impl AppModel {
             }
             return;
         };
-        effects.push(Effect::SendWarmUnlock { epoch: self.epoch, attempt, pairing, offer_plain, nonce, hours });
+        effects.push(Effect::SendWarmUnlock { epoch: self.epoch, attempt, pairing, sealed_frame });
     }
 
     fn lock_vault(&mut self, now_ms: u64, effects: &mut Vec<Effect>) {

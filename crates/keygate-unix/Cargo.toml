@@ -11,6 +11,7 @@ getrandom = "0.3"
 keygate-core = { version = "0.2", path = "../keygate-core" }
 keygate-host = { version = "0.2", path = "../keygate-host" }
 keygate-wire = { version = "0.2", path = "../keygate-wire" }
+p384 = { version = "0.14", default-features = false, features = ["ecdsa", "sha384"] }
 zeroize = "1.8"
 
 [target.'cfg(unix)'.dependencies]

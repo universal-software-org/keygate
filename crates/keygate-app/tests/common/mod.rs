@@ -58,7 +58,8 @@ pub fn known() -> String {
 }
 
 pub fn tag(session: u8, issued: u64) -> String {
-    proof::encode(&signing_key(30 + session), "claude T3 1c552e3d", [session; 16], issued).unwrap()
+    let sk = p384::ecdsa::SigningKey::from_slice(&[30 + session; 48]).unwrap();
+    proof::encode(&sk, "claude T3 1c552e3d", [session; 16], issued).unwrap()
 }
 
 /// A login for key `k` to server `h`, with a proof made just now.

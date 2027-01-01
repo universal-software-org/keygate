@@ -242,7 +242,8 @@ pub fn messages(k: u8, h: u8, sid: u8) -> (SignRequest, Raw) {
 }
 
 pub fn tag(session: u8, nonce: u8, wall: u64) -> String {
-    proof::encode(&signing_key(30 + session), &format!("session {session}"), [nonce; 16], wall).unwrap()
+    let sk = p384::ecdsa::SigningKey::from_slice(&[30 + session; 48]).unwrap();
+    proof::encode(&sk, &format!("session {session}"), [nonce; 16], wall).unwrap()
 }
 
 /// Whether `reply` is the signature of the request's data by its key.
@@ -370,8 +371,12 @@ pub fn point(n: u8) -> [u8; 65] {
     phone_key(n).verifying_key().to_sec1_point(false).as_bytes().try_into().unwrap()
 }
 
+pub fn connection_point(n: u8) -> [u8; 97] {
+    p384::ecdsa::SigningKey::from_slice(&[n; 48]).unwrap().verifying_key().to_sec1_point(false).as_bytes().try_into().unwrap()
+}
+
 pub fn paired_phone() -> PairedPhone {
-    PairedPhone { pairing: [3; 16], approval: point(5), connection: point(6), name: "Pixel".into(), unlock: None }
+    PairedPhone { pairing: [3; 16], approval: point(5), connection: connection_point(6), name: "Pixel".into(), unlock: None }
 }
 
 /// An empty folder of this test run.

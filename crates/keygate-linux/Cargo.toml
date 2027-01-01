@@ -19,5 +19,5 @@ keygate-core = { version = "0.2", path = "../keygate-core" }
 keygate-host = { version = "0.2", path = "../keygate-host" }
 keygate-unix = { version = "0.2", path = "../keygate-unix" }
 keygate-wire = { version = "0.2", path = "../keygate-wire" }
-sha2 = "0.10"
+sha2 = "0.11"
 zeroize = "1.8"

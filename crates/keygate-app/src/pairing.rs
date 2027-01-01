@@ -41,7 +41,7 @@ fn read(text: &str) -> Result<(Qr, &str), Refusal> {
 
 fn attempt(qr: &str, approval: &[u8], connection: &[u8], name: &str, unlock: Option<&[u8]>) -> Result<Attempt, Refusal> {
     let (qr, address) = read(qr)?;
-    if approval.len() != 65 || connection.len() != 65 {
+    if approval.len() != 65 || connection.len() != keygate_core::warm::P384_POINT_LEN {
         return Err("The phone's keys are not of the right kind.");
     }
     if name.len() > MAX_NAME {

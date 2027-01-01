@@ -3,6 +3,9 @@
 //! A message here is the payload after the 4-byte length prefix.
 
 use ed25519_dalek::{Signature, VerifyingKey};
+use ml_dsa::signature::Verifier as _;
+use ml_dsa::{EncodedVerifyingKey, MlDsa44, Signature as MlDsa44Signature, VerifyingKey as MlDsa44VerifyingKey};
+use p384::ecdsa::{Signature as P384Signature, VerifyingKey as P384VerifyingKey};
 
 /// Largest message accepted or worth reading.
 pub const MAX_MESSAGE: usize = 256 * 1024;
@@ -21,6 +24,11 @@ const SESSION_BIND: &[u8] = b"session-bind@openssh.com";
 const PUBLICKEY: &[u8] = b"publickey";
 const HOSTBOUND: &[u8] = b"publickey-hostbound-v00@openssh.com";
 const ED25519: &[u8] = b"ssh-ed25519";
+const ECDSA_P384: &[u8] = b"ecdsa-sha2-nistp384";
+const NISTP384: &[u8] = b"nistp384";
+const MLDSA44_ED25519: &[u8] = b"ssh-mldsa44-ed25519";
+const MLDSA44_PK_LEN: usize = 1312;
+const MLDSA44_SIG_LEN: usize = 2420;
 
 /// A public key as it appears on the wire; keygate's name for one of its keys.
 #[derive(Clone, Debug, PartialEq, Eq, PartialOrd, Ord, Hash)]
@@ -185,11 +193,12 @@ impl Connection {
             HOSTBOUND => Some(r.string()?),
             _ => return None,
         };
+        let supported_alg = matches!(algorithm, ED25519 | ECDSA_P384 | MLDSA44_ED25519);
         let well_formed = r.is_empty()
             && service == b"ssh-connection"
             && has_signature == 1
-            && algorithm == ED25519
-            && Reader(key).string() == Some(ED25519)
+            && supported_alg
+            && Reader(key).string() == Some(algorithm)
             && key_inside == key;
         if !well_formed {
             return None;
@@ -203,15 +212,136 @@ impl Connection {
     }
 }
 
-/// Whether `sig` is the signature of `session_id` by the Ed25519 host key `host`. Other types count as an unknown server.
-fn verify(host: &[u8], session_id: &[u8], sig: &[u8]) -> bool {
-    fn ed25519<const N: usize>(blob: &[u8]) -> Option<&[u8; N]> {
-        let mut r = Reader(blob);
-        let (kind, value) = (r.string()?, r.string()?);
-        (kind == ED25519 && r.is_empty()).then(|| value.try_into().ok())?
+/// Returns the SSH algorithm name if `blob` is a structurally valid supported public key
+/// (`ssh-ed25519`, `ecdsa-sha2-nistp384`, or `ssh-mldsa44-ed25519`).
+pub fn key_algorithm(blob: &[u8]) -> Option<&'static str> {
+    let mut r = Reader(blob);
+    match r.string()? {
+        ED25519 => {
+            let pk = r.string()?;
+            (pk.len() == 32 && r.is_empty()).then_some("ssh-ed25519")
+        }
+        ECDSA_P384 => {
+            let curve = r.string()?;
+            let point = r.string()?;
+            (curve == NISTP384 && point.len() == 97 && point[0] == 4 && r.is_empty()).then_some("ecdsa-sha2-nistp384")
+        }
+        MLDSA44_ED25519 => {
+            let composite = r.string()?;
+            (composite.len() == MLDSA44_PK_LEN + 32 && r.is_empty()).then_some("ssh-mldsa44-ed25519")
+        }
+        _ => None,
     }
-    let (Some(key), Some(sig)) = (ed25519::<32>(host), ed25519::<64>(sig)) else { return false };
-    VerifyingKey::from_bytes(key).is_ok_and(|k| k.verify_strict(session_id, &Signature::from_bytes(sig)).is_ok())
+}
+
+/// Whether `sig` is a valid signature of `session_id` by `host` (`ssh-ed25519`, `ecdsa-sha2-nistp384`, or `ssh-mldsa44-ed25519`).
+/// Other types count as an unknown server.
+fn verify(host: &[u8], session_id: &[u8], sig: &[u8]) -> bool {
+    let mut hr = Reader(host);
+    let Some(kind) = hr.string() else { return false };
+    match kind {
+        ED25519 => {
+            let (Some(key), true) = (hr.string().and_then(|v| <[u8; 32]>::try_from(v).ok()), hr.is_empty()) else {
+                return false;
+            };
+            let mut sr = Reader(sig);
+            let Some(sig_bytes) =
+                (sr.string() == Some(ED25519)).then(|| sr.string()).flatten().filter(|_| sr.is_empty())
+            else {
+                return false;
+            };
+            let Ok(sig_arr) = <[u8; 64]>::try_from(sig_bytes) else { return false };
+            VerifyingKey::from_bytes(&key)
+                .is_ok_and(|k| k.verify_strict(session_id, &Signature::from_bytes(&sig_arr)).is_ok())
+        }
+        ECDSA_P384 => {
+            let (Some(curve), Some(point), true) = (hr.string(), hr.string(), hr.is_empty()) else { return false };
+            if curve != NISTP384 || point.len() != 97 || point[0] != 4 {
+                return false;
+            }
+            let Ok(vk) = P384VerifyingKey::from_sec1_bytes(point) else { return false };
+            let mut sr = Reader(sig);
+            let Some(sig_blob) =
+                (sr.string() == Some(ECDSA_P384)).then(|| sr.string()).flatten().filter(|_| sr.is_empty())
+            else {
+                return false;
+            };
+            let Some(raw) = decode_ecdsa_mpint_pair::<48>(sig_blob) else { return false };
+            let Ok(p384_sig) = P384Signature::from_slice(&raw) else { return false };
+            vk.verify(session_id, &p384_sig).is_ok()
+        }
+        MLDSA44_ED25519 => {
+            let (Some(comp_pk), true) = (hr.string(), hr.is_empty()) else { return false };
+            if comp_pk.len() != MLDSA44_PK_LEN + 32 {
+                return false;
+            }
+            let mut sr = Reader(sig);
+            let Some(comp_sig) =
+                (sr.string() == Some(MLDSA44_ED25519)).then(|| sr.string()).flatten().filter(|_| sr.is_empty())
+            else {
+                return false;
+            };
+            if comp_sig.len() != MLDSA44_SIG_LEN + 64 {
+                return false;
+            }
+            let (mldsa_pk_bytes, ed_pk_bytes) = comp_pk.split_at(MLDSA44_PK_LEN);
+            let (mldsa_sig_bytes, ed_sig_bytes) = comp_sig.split_at(MLDSA44_SIG_LEN);
+            let Ok(ed_pk): Result<[u8; 32], _> = ed_pk_bytes.try_into() else { return false };
+            let Ok(ed_sig): Result<[u8; 64], _> = ed_sig_bytes.try_into() else { return false };
+            let ed_ok = VerifyingKey::from_bytes(&ed_pk)
+                .is_ok_and(|k| k.verify_strict(session_id, &Signature::from_bytes(&ed_sig)).is_ok());
+            if !ed_ok {
+                return false;
+            }
+            let Ok(mldsa_pk_arr): Result<[u8; MLDSA44_PK_LEN], _> = mldsa_pk_bytes.try_into() else { return false };
+            let mldsa_vk = MlDsa44VerifyingKey::<MlDsa44>::decode(&EncodedVerifyingKey::<MlDsa44>::from(mldsa_pk_arr));
+            let Ok(mldsa_sig) = MlDsa44Signature::<MlDsa44>::try_from(mldsa_sig_bytes) else { return false };
+            mldsa_vk.verify(session_id, &mldsa_sig).is_ok()
+        }
+        _ => false,
+    }
+}
+
+/// Decodes RFC 5656 `(mpint r || mpint s)` into fixed-width big-endian `r || s`.
+fn decode_ecdsa_mpint_pair<const N: usize>(blob: &[u8]) -> Option<Vec<u8>> {
+    let mut r = Reader(blob);
+    let (r_bytes, s_bytes) = (r.string()?, r.string()?);
+    if !r.is_empty() {
+        return None;
+    }
+    let mut out = vec![0u8; N * 2];
+    copy_mpint::<N>(r_bytes, &mut out[..N])?;
+    copy_mpint::<N>(s_bytes, &mut out[N..])?;
+    Some(out)
+}
+
+fn copy_mpint<const N: usize>(mpint: &[u8], dst: &mut [u8]) -> Option<()> {
+    let trimmed = match mpint.strip_prefix(&[0x00]) {
+        Some(rest) if rest.first().is_some_and(|&b| b & 0x80 != 0) => rest,
+        Some(_) => return None, // non-minimal leading zero
+        None if mpint.first().is_some_and(|&b| b & 0x80 != 0) => return None, // negative mpint
+        None => mpint,
+    };
+    if trimmed.is_empty() || trimmed.len() > N {
+        return None;
+    }
+    dst[N - trimmed.len()..].copy_from_slice(trimmed);
+    Some(())
+}
+
+fn put_mpint(out: &mut Vec<u8>, bytes: &[u8]) {
+    let start = bytes.iter().position(|&b| b != 0).unwrap_or(bytes.len());
+    let trimmed = &bytes[start..];
+    if trimmed.is_empty() {
+        put(out, &[]);
+    } else if trimmed[0] & 0x80 != 0 {
+        let mut padded = Vec::with_capacity(trimmed.len() + 1);
+        padded.push(0);
+        padded.extend_from_slice(trimmed);
+        put(out, &padded);
+    } else {
+        put(out, trimmed);
+    }
 }
 
 struct Reader<'a>(&'a [u8]);
@@ -278,6 +408,32 @@ pub fn signature(sig: &[u8; 64]) -> Vec<u8> {
     let mut blob = vec![];
     put(&mut blob, ED25519);
     put(&mut blob, sig);
+    let mut out = vec![SIGN_RESPONSE];
+    put(&mut out, &blob);
+    out
+}
+
+/// The answer to a sign request, from an ECDSA P-384 signature (`r || s`, 96 bytes) in RFC 5656 format.
+pub fn signature_p384(sig: &[u8; 96]) -> Vec<u8> {
+    let mut inner = vec![];
+    put_mpint(&mut inner, &sig[..48]);
+    put_mpint(&mut inner, &sig[48..]);
+    let mut blob = vec![];
+    put(&mut blob, ECDSA_P384);
+    put(&mut blob, &inner);
+    let mut out = vec![SIGN_RESPONSE];
+    put(&mut out, &blob);
+    out
+}
+
+/// The answer to a sign request, from an `ssh-mldsa44-ed25519` composite signature.
+pub fn signature_mldsa44_ed25519(mldsa_sig: &[u8; MLDSA44_SIG_LEN], ed_sig: &[u8; 64]) -> Vec<u8> {
+    let mut comp = Vec::with_capacity(MLDSA44_SIG_LEN + 64);
+    comp.extend_from_slice(mldsa_sig);
+    comp.extend_from_slice(ed_sig);
+    let mut blob = vec![];
+    put(&mut blob, MLDSA44_ED25519);
+    put(&mut blob, &comp);
     let mut out = vec![SIGN_RESPONSE];
     put(&mut out, &blob);
     out

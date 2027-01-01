@@ -136,10 +136,21 @@ export!(Java_org_universalsoftware_keygate_Core_lockVault(env) -> JByteArray<'a>
 });
 
 export!(Java_org_universalsoftware_keygate_Core_warmUnlock(
-    env, offer_plain: JByteArray<'a>, pairing_id: JByteArray<'a>, nonce: JByteArray<'a>, hours: jint
+    env,
+    offer_plain: JByteArray<'a>,
+    pairing_id: JByteArray<'a>,
+    nonce: JByteArray<'a>,
+    host_p384_pub: JByteArray<'a>,
+    host_mlkem_ek: JByteArray<'a>,
+    hours: jint
 ) -> JByteArray<'a> {
-    let (offer_plain, id, nonce) = (take(env, &offer_plain)?, take(env, &pairing_id)?, take(env, &nonce)?);
-    blob(env, net::warm_unlock(&offer_plain, &id, &nonce, u32::try_from(hours).unwrap_or(0)))
+    let offer_plain = zeroize::Zeroizing::new(take(env, &offer_plain)?);
+    let (id, nonce) = (take(env, &pairing_id)?, take(env, &nonce)?);
+    let (host_p384_pub, host_mlkem_ek) = (take(env, &host_p384_pub)?, take(env, &host_mlkem_ek)?);
+    blob(
+        env,
+        net::warm_unlock(&offer_plain, &id, &nonce, &host_p384_pub, &host_mlkem_ek, u32::try_from(hours).unwrap_or(0)),
+    )
 });
 
 export!(Java_org_universalsoftware_keygate_Core_reply(env, payload: JByteArray<'a>) -> JString<'a> {

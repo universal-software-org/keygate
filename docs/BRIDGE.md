@@ -41,7 +41,7 @@ keygate-pair-1|100.64.0.1:7390|-_v7-_v7-_v7-_v7-_v7-_v7-_v7-_v7-_v7-_v7-_s|AQEBA
 
 ## Connection
 
-TLS 1.3. The certificate is self-signed (ECDSA P-256) and made anew for each pairing. **The phone accepts exactly the
+TLS 1.3 (`TLS13_AES_256_GCM_SHA384`, preferring `X25519MLKEM768`). The certificate is self-signed (ECDSA P-384) and made anew for each pairing. **The phone accepts exactly the
 certificate with the pinned fingerprint** and checks nothing else about it (no name, no dates, no issuer), but it must
 check the handshake signature as TLS requires.
 

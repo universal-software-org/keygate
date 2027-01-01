@@ -7,12 +7,12 @@ use std::io::{Read, Write};
 use std::path::Path;
 use std::time::Duration;
 
-use ring::digest::{Context, SHA256};
+use ring::digest::{Context, SHA512};
 use ureq::tls::{RootCerts, TlsConfig, TlsProvider};
 
 const REPO_RELEASES: &str = "https://github.com/universal-software-org/keygate/releases";
 const USER_AGENT: &str = "keygate-updater";
-const MAX_MANIFEST_BYTES: u64 = 16 * 1024;
+const MAX_MANIFEST_BYTES: u64 = 32 * 1024;
 const MAX_INSTALLER_BYTES: u64 = 64 * 1024 * 1024;
 
 pub fn manifest_url(channel: &str) -> Result<String, String> {
@@ -69,15 +69,15 @@ pub fn download_installer(
     channel: &str,
     version: &str,
     out: &Path,
-    expected_sha256: &str,
+    expected_sha512: &str,
     expected_size: u64,
 ) -> Result<(), String> {
     let url = installer_url(channel, version)?;
     // Retry once on hash mismatch in case a rolling Nightly release was replaced mid-download.
-    match download_to_file_from(&url, out, expected_sha256, expected_size, false) {
+    match download_to_file_from(&url, out, expected_sha512, expected_size, false) {
         Ok(()) => Ok(()),
-        Err(first_err) if first_err.contains("SHA-256 mismatch") => {
-            download_to_file_from(&url, out, expected_sha256, expected_size, false)
+        Err(first_err) if first_err.contains("SHA-512 mismatch") => {
+            download_to_file_from(&url, out, expected_sha512, expected_size, false)
         }
         Err(e) => Err(e),
     }
@@ -86,15 +86,15 @@ pub fn download_installer(
 pub fn download_to_file_from(
     url: &str,
     out: &Path,
-    expected_sha256: &str,
+    expected_sha512: &str,
     expected_size: u64,
     allow_http: bool,
 ) -> Result<(), String> {
     if expected_size == 0 || expected_size > MAX_INSTALLER_BYTES {
         return Err("expected installer size out of bounds".into());
     }
-    if expected_sha256.len() != 64 || !expected_sha256.bytes().all(|b| b.is_ascii_hexdigit()) {
-        return Err("invalid expected SHA-256".into());
+    if expected_sha512.len() != 128 || !expected_sha512.bytes().all(|b| b.is_ascii_hexdigit()) {
+        return Err("invalid expected SHA-512".into());
     }
     if let Some(parent) = out.parent() {
         fs::create_dir_all(parent).map_err(|e| format!("could not create staging directory: {e}"))?;
@@ -107,7 +107,7 @@ pub fn download_to_file_from(
         let mut resp = agent.get(url).call().map_err(|e| format!("download failed: {e}"))?;
         let mut reader = resp.body_mut().as_reader().take(expected_size.saturating_add(1));
         let mut file = File::create(&tmp).map_err(|e| format!("could not create staging file: {e}"))?;
-        let mut hasher = Context::new(&SHA256);
+        let mut hasher = Context::new(&SHA512);
         let mut buf = [0u8; 32 * 1024];
         let mut total: u64 = 0;
 
@@ -131,8 +131,8 @@ pub fn download_to_file_from(
         }
         let digest = hasher.finish();
         let actual_hex: String = digest.as_ref().iter().map(|b| format!("{b:02x}")).collect();
-        if !actual_hex.eq_ignore_ascii_case(expected_sha256) {
-            return Err(format!("SHA-256 mismatch (expected {expected_sha256}, got {actual_hex})"));
+        if !actual_hex.eq_ignore_ascii_case(expected_sha512) {
+            return Err(format!("SHA-512 mismatch (expected {expected_sha512}, got {actual_hex})"));
         }
         fs::rename(&tmp, out).map_err(|e| format!("could not finalize staging file: {e}"))?;
         Ok(())

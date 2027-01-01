@@ -26,9 +26,10 @@ import javax.crypto.spec.OAEPParameterSpec
 import javax.crypto.spec.PSource
 
 /**
- * The phone's two keys, both P-256 in the Android Keystore and not exportable. The approval key needs a fingerprint for
- * every signature and lives in StrongBox, or else the trusted environment. The connection key needs none, so that a push
- * can be followed up while the phone is locked.
+ * The phone's keys in Android Keystore, none exportable.
+ * - Approval key: P-256 in StrongBox (or TEE fallback), per-use strong biometric (hardware-constrained to P-256 on StrongBox).
+ * - Connection key: P-384 in TEE, no biometric required so background pushes can be followed while locked.
+ * - Optional unlock key: RSA-2048 OAEP-SHA256 (MGF1-SHA256) in StrongBox (or TEE fallback), per-use strong biometric.
  */
 class DeviceKeys(private val context: Context) : Keys {
     private val store: KeyStore = KeyStore.getInstance(PROVIDER).apply { load(null) }
@@ -64,8 +65,8 @@ class DeviceKeys(private val context: Context) : Keys {
         } else {
             null
         }
-        val connection = generate(spec(CONNECTION).build())
-        return PublicKeys(point(approval), point(connection), note, unlock)
+        val connection = generate(connectionSpec().build())
+        return PublicKeys(point(approval, SPKI_P256, POINT_P256), point(connection, SPKI_P384, POINT_P384), note, unlock)
     }
 
     private fun unlockKey(strongBox: Boolean): KeyPair {
@@ -74,6 +75,7 @@ class DeviceKeys(private val context: Context) : Keys {
             KeyGenParameterSpec.Builder(UNLOCK, KeyProperties.PURPOSE_DECRYPT)
                 .setAlgorithmParameterSpec(RSAKeyGenParameterSpec(2048, RSAKeyGenParameterSpec.F4))
                 .setDigests(KeyProperties.DIGEST_SHA256)
+                .setMgf1Digests(KeyProperties.DIGEST_SHA256)
                 .setEncryptionPaddings(KeyProperties.ENCRYPTION_PADDING_RSA_OAEP)
                 .setUserAuthenticationRequired(true)
                 .setUserAuthenticationParameters(0, KeyProperties.AUTH_BIOMETRIC_STRONG)
@@ -85,12 +87,16 @@ class DeviceKeys(private val context: Context) : Keys {
         return generator.generateKeyPair()
     }
 
-    private fun spec(alias: String) = KeyGenParameterSpec.Builder(alias, KeyProperties.PURPOSE_SIGN)
+    private fun approvalSpec() = KeyGenParameterSpec.Builder(APPROVAL, KeyProperties.PURPOSE_SIGN)
         .setAlgorithmParameterSpec(ECGenParameterSpec("secp256r1"))
         .setDigests(KeyProperties.DIGEST_SHA256)
 
+    private fun connectionSpec() = KeyGenParameterSpec.Builder(CONNECTION, KeyProperties.PURPOSE_SIGN)
+        .setAlgorithmParameterSpec(ECGenParameterSpec("secp384r1"))
+        .setDigests(KeyProperties.DIGEST_SHA384)
+
     private fun approvalKey(strongBox: Boolean): KeyPair = generate(
-        spec(APPROVAL)
+        approvalSpec()
             .setUserAuthenticationRequired(true)
             .setUserAuthenticationParameters(0, KeyProperties.AUTH_BIOMETRIC_STRONG)
             .setInvalidatedByBiometricEnrollment(true)
@@ -139,17 +145,17 @@ class DeviceKeys(private val context: Context) : Keys {
         )
     }
 
-    /** The uncompressed point, which ends the X.509 form of a P-256 key. */
-    private fun point(pair: KeyPair): ByteArray {
+    /** The uncompressed point, which ends the X.509 SPKI form of an EC key. */
+    private fun point(pair: KeyPair, spkiSize: Int, pointSize: Int): ByteArray {
         val encoded = pair.public.encoded
-        check(encoded.size == SPKI_P256 && encoded[encoded.size - POINT] == 4.toByte())
-        return encoded.copyOfRange(encoded.size - POINT, encoded.size)
+        check(encoded.size == spkiSize && encoded[encoded.size - pointSize] == 4.toByte())
+        return encoded.copyOfRange(encoded.size - pointSize, encoded.size)
     }
 
     /** A signature object for the approval key, to be unlocked by the fingerprint. */
     fun approvalSignature(): Signature {
         val key = store.getKey(APPROVAL, null) as PrivateKey? ?: throw KeyPermanentlyInvalidatedException()
-        return Signature.getInstance(ALGORITHM).apply { initSign(key) }
+        return Signature.getInstance(APPROVAL_ALGORITHM).apply { initSign(key) }
     }
 
     /** An RSA-2048 OAEP-SHA256 (MGF1-SHA256) decrypt cipher for warm vault unlock, to be unlocked by the fingerprint. */
@@ -171,7 +177,7 @@ class DeviceKeys(private val context: Context) : Keys {
 
     fun connectionSign(bytes: ByteArray): ByteArray {
         val key = store.getKey(CONNECTION, null) as PrivateKey? ?: throw GeneralSecurityException("no key")
-        return Signature.getInstance(ALGORITHM).run {
+        return Signature.getInstance(CONNECTION_ALGORITHM).run {
             initSign(key)
             update(bytes)
             sign()
@@ -187,10 +193,13 @@ class DeviceKeys(private val context: Context) : Keys {
         const val APPROVAL = "approval"
         const val CONNECTION = "connection"
         const val UNLOCK = "unlock"
-        const val ALGORITHM = "SHA256withECDSA"
+        const val APPROVAL_ALGORITHM = "SHA256withECDSA"
+        const val CONNECTION_ALGORITHM = "SHA384withECDSA"
         const val UNLOCK_ALGORITHM = "RSA/ECB/OAEPWithSHA-256AndMGF1Padding"
         const val SPKI_P256 = 91
-        const val POINT = 65
+        const val POINT_P256 = 65
+        const val SPKI_P384 = 120
+        const val POINT_P384 = 97
         const val NO_KEY = "The approval key could not be made. Add a fingerprint and a screen lock in Android settings."
     }
 }

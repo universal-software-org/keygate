@@ -118,7 +118,7 @@ impl Fido2Runner for CliFido2Runner {
                     if !status.success() {
                         return Err(HelloError::Cancelled);
                     }
-                    let mut stdout = String::new();
+                    let mut stdout = Zeroizing::new(String::new());
                     if let Some(mut out) = child.stdout.take() {
                         let _ = std::io::Read::read_to_string(&mut out, &mut stdout);
                     }

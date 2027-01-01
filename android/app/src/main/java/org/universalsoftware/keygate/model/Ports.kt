@@ -13,7 +13,10 @@ interface Pc {
     fun approve(pairing: Pairing, handle: Long, choice: Int, signature: ByteArray): Outcome
     fun deny(pairing: Pairing, id: ByteArray): Outcome
     fun sendToken(pairing: Pairing, token: String)
-    fun warmUnlock(pairing: Pairing, offerPlain: ByteArray, nonce: ByteArray, hours: Int) {}
+    fun sealWarmUnlock(
+        pairing: Pairing, offerPlain: ByteArray, nonce: ByteArray, hostP384Pub: ByteArray, hostMlkemEk: ByteArray, hours: Int,
+    ): ByteArray = offerPlain
+    fun sendWarmUnlock(pairing: Pairing, sealedFrame: ByteArray) {}
     fun lockVault(pairing: Pairing) {}
     /** The bytes for the fingerprint. Throws IllegalArgumentException with the reason. */
     fun signedBytes(handle: Long, choice: Int): ByteArray

@@ -5,7 +5,7 @@ use aes_gcm::{Aes256Gcm, Nonce};
 use ed25519_dalek::SigningKey;
 use hkdf::Hkdf;
 use keygate_core::machine::WindowTime;
-use sha2::Sha256;
+use sha2::Sha384;
 use zeroize::Zeroizing;
 
 /// A server the key is meant for.
@@ -49,14 +49,14 @@ pub enum StoreError {
 }
 
 const MAGIC: &[u8] = b"keygate-key";
-const VERSION: u8 = 1;
+const VERSION: u8 = 3;
 /// The same for a shared key. Only such a key gets it, so that an older keygate refuses it rather than take it for one that is
 /// not shared. Like everything in the header, it is authenticated.
-const VERSION_SHARED: u8 = 2;
+const VERSION_SHARED: u8 = 4;
 /// Larger than any key file keygate writes.
 pub const MAX_FILE: usize = 64 * 1024;
-const CHALLENGE_DOMAIN: &[u8] = b"keygate-hello-challenge-v1\0";
-const KEY_DOMAIN: &[u8] = b"keygate-file-key-v1";
+const CHALLENGE_DOMAIN: &[u8] = b"keygate-hello-challenge-v2\0";
+const KEY_DOMAIN: &[u8] = b"keygate-file-key-v2\0";
 
 fn random<const N: usize>() -> Result<[u8; N], StoreError> {
     let mut out = [0; N];
@@ -83,7 +83,7 @@ pub fn hello_message(challenge: &[u8; 32]) -> Vec<u8> {
 
 fn cipher(challenge: &[u8; 32], signature: &[u8]) -> Result<Aes256Gcm, StoreError> {
     let mut key = Zeroizing::new([0u8; 32]);
-    Hkdf::<Sha256>::new(Some(challenge), signature).expand(KEY_DOMAIN, key.as_mut()).map_err(|_| StoreError::Decrypt)?;
+    Hkdf::<Sha384>::new(Some(challenge), signature).expand(KEY_DOMAIN, key.as_mut()).map_err(|_| StoreError::Decrypt)?;
     Aes256Gcm::new_from_slice(key.as_ref()).map_err(|_| StoreError::Decrypt)
 }
 

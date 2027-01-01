@@ -116,7 +116,9 @@ fn main() -> Result<(), String> {
         ["proof", seed, name] => {
             let mut nonce = [0; 16];
             getrandom::fill(&mut nonce).map_err(|e| e.to_string())?;
-            println!("{}", proof::encode(&key(seed), name, nonce, now).map_err(|e| format!("{e:?}"))?);
+            let sk_seed = sha2::Sha384::digest(seed.as_bytes());
+            let sk = p384::ecdsa::SigningKey::from_slice(&sk_seed).map_err(|e| format!("{e:?}"))?;
+            println!("{}", proof::encode(&sk, name, nonce, now).map_err(|e| format!("{e:?}"))?);
         }
         ["sign", pipe, public, host, leave, ..] => sign(pipe, public, host, leave.parse().map_err(|_| "ms")?)?,
         #[cfg(windows)]

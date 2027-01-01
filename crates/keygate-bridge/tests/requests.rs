@@ -216,7 +216,7 @@ fn the_ask_to_unlock_ends_after_its_time() {
 #[test]
 fn the_ask_to_unlock_is_for_the_phone_that_was_paired_then() {
     let (mut bridge, mut phone) = paired("unlock-phone");
-    let connection: [u8; 65] = common::phone::point(phone.connection).try_into().unwrap();
+    let connection: [u8; 97] = common::phone::connection_point(phone.connection).try_into().unwrap();
     bridge.send(ToBridge::AskUnlock);
     // keygate may say which phone there is again.
     bridge.send(ToBridge::Phone(Some(ipc::Phone { pairing: PAIRING, connection })));

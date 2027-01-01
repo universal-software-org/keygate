@@ -34,7 +34,7 @@ fn the_secret_pairs_once_and_only_while_the_pairing_is_open() {
     let FromBridge::Pair(attempt) = bridge.receive() else { panic!() };
     assert_eq!((attempt.secret, attempt.fingerprint), (SECRET.to_vec(), qr.fingerprint.to_vec()));
     assert_eq!((attempt.address, attempt.name.as_str()), (keygate_wire::qr::format_endpoints(&qr.endpoints), "Pixel"));
-    assert_eq!((attempt.approval, attempt.connection), (common::phone::point(5), common::phone::point(6)));
+    assert_eq!((attempt.approval, attempt.connection), (common::phone::point(5), common::phone::connection_point(6)));
     // Once.
     assert_eq!(Phone { connection: 8, ..phone.clone() }.pair(&SECRET, "Other"), None);
     assert!(bridge.nothing());
@@ -80,10 +80,10 @@ fn the_phone_learns_whether_the_user_confirmed() {
     phone.pair(&SECRET, "Pixel").unwrap();
     bridge.receive();
     // Another phone's keys in keygate's answer do not confirm this one.
-    bridge.send(ToBridge::Phone(Some(ipc::Phone { pairing: PAIRING, connection: [4; 65] })));
+    bridge.send(ToBridge::Phone(Some(ipc::Phone { pairing: PAIRING, connection: [4; 97] })));
     settle();
     assert_eq!(phone.pair_status(), Some(PairState::Waiting));
-    let connection = common::phone::point(6).try_into().unwrap();
+    let connection = common::phone::connection_point(6).try_into().unwrap();
     bridge.send(ToBridge::Phone(Some(ipc::Phone { pairing: PAIRING, connection })));
     bridge.send(ToBridge::EndPairing);
     settle();
@@ -105,7 +105,7 @@ fn each_pairing_has_a_certificate_of_its_own_which_a_restart_keeps() {
     drop(bridge);
 
     let mut bridge = Bridge::start(dir.clone(), config(port));
-    let connection = common::phone::point(6).try_into().unwrap();
+    let connection = common::phone::connection_point(6).try_into().unwrap();
     bridge.send(ToBridge::Phone(Some(ipc::Phone { pairing: PAIRING, connection })));
     settle();
     assert!(phone.authenticated().is_some(), "the phone pins the certificate");

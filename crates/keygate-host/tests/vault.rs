@@ -55,18 +55,11 @@ fn from_hex(text: &str) -> Vec<u8> {
 }
 
 #[test]
-fn a_version_1_file_is_still_read_with_its_phone() {
+fn legacy_version_1_file_is_refused() {
     let bytes = from_hex(VERSION_1);
-    let vault = Vault::decode(&bytes).unwrap();
-    assert!(vault.outdated());
-    assert_eq!((vault.phone.as_ref(), vault.challenge), (Some(&paired_phone()), [9; 32]));
-    assert_eq!(vault.entries, keys().into_iter().map(|k| k.0).collect::<Vec<_>>());
-    let seeds = vault.open(&signature(&[9; 32])).unwrap();
-    assert_eq!(seeds, keys().into_iter().map(|k| k.1).collect::<Vec<_>>());
-    // As read, byte for byte; what is sealed now is version 3.
-    assert_eq!(vault.encode(), bytes);
+    assert_eq!(Vault::decode(&bytes), Err(VaultError::Format));
     assert!(!sealed().outdated());
-    assert_eq!((bytes[13], sealed().encode()[13]), (1, 3));
+    assert_eq!(sealed().encode()[13], 4);
 }
 
 #[test]
@@ -106,7 +99,7 @@ fn a_phone_cannot_be_added_to_or_taken_from_a_file_as_it_stands() {
     // The byte that says whether there is a phone follows magic, version, challenge and nonce.
     let at = 13 + 1 + 32 + 12;
     assert_eq!((with[at], without[at]), (1, 0));
-    let fields = 16 + 65 + 65 + 4 + "Pixel".len() + 1;
+    let fields = 16 + 65 + 97 + 4 + "Pixel".len() + 1;
     let spliced = [&without[..at], &[1], &with[at + 1..at + 1 + fields], &without[at + 1..]].concat();
     let cut = [&with[..at], &[0], &with[at + 1 + fields..]].concat();
     for changed in [spliced, cut] {
@@ -223,7 +216,7 @@ fn a_cut_extended_or_oversized_file_is_refused() {
 fn a_file_is_read_up_to_the_largest_size() {
     let bytes = sealed().encode();
     // Magic, version, challenge, nonce, mark, pairing id and both keys; then the name and its length.
-    let at = 13 + 1 + 32 + 12 + 1 + 16 + 65 + 65;
+    let at = 13 + 1 + 32 + 12 + 1 + 16 + 65 + 97;
     let rest = &bytes[at + 4 + paired_phone().name.len()..];
     let sized = |size: usize| {
         let name = size - at - 4 - rest.len();
