@@ -58,6 +58,8 @@ const ID_ABOUT_INSTALL: usize = 332;
 const ID_ABOUT_NOTES: usize = 333;
 const ID_ABOUT_AUTO: usize = 334;
 const ID_ABOUT_PRIVACY: usize = 335;
+const ID_DISABLE_PHONE_UNLOCK: usize = 340;
+const ID_HARD_LOCK: usize = 341;
 const ID_ABOUT_GITHUB: usize = 336;
 const ID_ABOUT_SECURITY: usize = 337;
 const ID_ABOUT_NOTICES: usize = 338;
@@ -235,6 +237,8 @@ pub fn create() -> Result<View> {
         button(window, ID_IMPORT_KEY, "Import key")?;
         button(window, ID_NEW_KEY, "New key")?;
         button(window, ID_PAIR_PHONE, "Pair a phone")?;
+        button(window, ID_DISABLE_PHONE_UNLOCK, "Disable phone unlock")?;
+        button(window, ID_HARD_LOCK, "Lock until Hello")?;
         button(window, ID_ABOUT_BACK, "Back")?;
         button(window, ID_ABOUT_CHECK, "Check for updates")?;
         button(window, ID_ABOUT_INSTALL, "Download & install")?;
@@ -480,7 +484,7 @@ fn layout() {
         for n in 0..NAMES.len() {
             at(ID_TABS + n, None);
         }
-        for id in [ID_LOCK_NOW, ID_TIMES, ID_END_WINDOWS, ID_REMOVE_PHONE, ID_LOCKED_ABOUT] {
+        for id in [ID_LOCK_NOW, ID_TIMES, ID_END_WINDOWS, ID_REMOVE_PHONE, ID_LOCKED_ABOUT, ID_DISABLE_PHONE_UNLOCK, ID_HARD_LOCK] {
             at(id, None);
         }
         for id in ABOUT_CONTROLS {
@@ -548,7 +552,7 @@ fn layout() {
         for n in 0..NAMES.len() {
             at(ID_TABS + n, None);
         }
-        for id in [ID_LOCK_NOW, ID_NOTE, ID_END_WINDOWS, ID_IMPORT_KEY, ID_NEW_KEY, ID_PAIR_PHONE] {
+        for id in [ID_LOCK_NOW, ID_NOTE, ID_END_WINDOWS, ID_IMPORT_KEY, ID_NEW_KEY, ID_PAIR_PHONE, ID_DISABLE_PHONE_UNLOCK, ID_HARD_LOCK] {
             at(id, None);
         }
         for id in ABOUT_CONTROLS {
@@ -732,8 +736,7 @@ fn layout() {
     // The page's own buttons, under the list.
     let about_rows = if state(|s| s.update.available.is_some()).unwrap_or(false) { 3 } else { 2 };
     let bar = match shape.page {
-        Page::Allowed | Page::Keys => px(16, dpi) + tall,
-        Page::Phone if !card.paired => px(16, dpi) + tall,
+        Page::Allowed | Page::Keys | Page::Phone => px(16, dpi) + tall,
         Page::About => px(14, dpi) + about_rows * tall + (about_rows - 1) * gap,
         _ => 0,
     };
@@ -750,6 +753,17 @@ fn layout() {
     at(ID_IMPORT_KEY, (shape.page == Page::Keys).then(|| rect(left, y, half, tall)));
     at(ID_NEW_KEY, (shape.page == Page::Keys).then(|| rect(left + half + gap, y, width - half - gap, tall)));
     at(ID_PAIR_PHONE, (shape.page == Page::Phone && !card.paired).then(|| rect(left, y, fit("Pair a phone"), tall)));
+    let warm_enabled = state(|s| s.vault.as_ref().and_then(|v| v.phone.as_ref()).is_some_and(|p| p.warm_enabled))
+        .unwrap_or(false);
+    let warm_armed = state(|s| s.vault.as_ref().and_then(|v| v.phone.as_ref()).is_some_and(|p| p.warm_until.is_some()))
+        .unwrap_or(false);
+    let dis_w = fit("Disable phone unlock");
+    at(ID_DISABLE_PHONE_UNLOCK, (shape.page == Page::Phone && card.paired && warm_enabled).then(|| rect(left, y, dis_w, tall)));
+    at(
+        ID_HARD_LOCK,
+        (shape.page == Page::Phone && card.paired && warm_armed)
+            .then(|| rect(left + dis_w + gap, y, fit("Lock until Hello"), tall)),
+    );
     if shape.page == Page::About {
         at(ID_ABOUT_BACK, None);
         place_about_buttons(&at, &fit, left, y, tall, gap);
@@ -1190,6 +1204,8 @@ fn vault_command(id: usize) {
     let unlock = |time| tell(Msg::Manage { ticket: 0, job: Job::Unlock { time } });
     match id {
         ID_LOCK_NOW if may_lock => tell(Msg::LockVault),
+        ID_HARD_LOCK if may_lock => tell(Msg::HardLockVault),
+        ID_DISABLE_PHONE_UNLOCK if may_start() => tell(Msg::Manage { ticket: 0, job: Job::DisablePhoneUnlock }),
         ID_UNLOCK if may_start() => unlock(vault.time),
         ID_TIMES if may_start() => {
             let button = view().and_then(|v| find(v.window, ID_TIMES));
@@ -1217,7 +1233,7 @@ fn command(id: usize, from: HWND) {
             waiting(|w| w.main.close());
         }
         ID_END_WINDOWS => tell(Msg::EndAll),
-        ID_UNLOCK | ID_TIMES | ID_LOCK_NOW | ID_REMOVE_PHONE => vault_command(id),
+        ID_UNLOCK | ID_TIMES | ID_LOCK_NOW | ID_HARD_LOCK | ID_DISABLE_PHONE_UNLOCK | ID_REMOVE_PHONE => vault_command(id),
         ID_NEW_KEY => form::open(Open::New),
         ID_IMPORT_KEY => form::open(Open::Import),
         ID_PAIR_PHONE => form::pair_phone(),

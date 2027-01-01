@@ -95,7 +95,7 @@ fn approval_key(n: u8) -> ApprovalKey {
 /// Test phone `n`, as keygate knows it after pairing.
 pub fn phone(n: u8) -> Phone {
     let point = approval_key(n).verifying_key().to_sec1_point(false);
-    Phone { pairing: [n; 16], key: PhoneKey::from_sec1(point.as_bytes()).unwrap() }
+    Phone { pairing: [n; 16], key: PhoneKey::from_sec1(point.as_bytes()).unwrap(), allow_warm: false }
 }
 
 /// What phone `n` sends after a fingerprint.

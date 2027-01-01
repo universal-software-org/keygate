@@ -144,6 +144,7 @@ impl World {
             approval: common::phone::point(phone.approval),
             connection: common::phone::point(phone.connection),
             name: "Pixel".into(),
+            unlock: None,
         };
         assert_eq!(offer.code, pairing::code(&attempt), "the two codes");
         self.rig.send(Msg::Manage { ticket: 0, job: Job::Pair { offer: offer.offer } });

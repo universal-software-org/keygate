@@ -87,6 +87,8 @@ struct State {
     /// When the open vault closes, and how many keys it does not offer.
     open_until: Option<Duration>,
     missing: u32,
+    /// Armed warm phone-unlock offer and its absolute deadline.
+    warm: Option<(ipc::WarmOffer, Duration)>,
     /// A request waits for the vault to be unlocked.
     unlock: bool,
     asks: Vec<Open>,
@@ -137,6 +139,12 @@ impl State {
         let left = |until: Duration| millis(until.saturating_sub(now));
         if let Some((secret, until)) = self.pairing {
             all.push_back(ToBridge::StartPairing { secret, left_ms: left(until) });
+        }
+        if let Some((offer, until)) = &self.warm {
+            let left_secs = until.saturating_sub(now).as_secs().min(u32::MAX.into()) as u32;
+            if left_secs > 0 {
+                all.push_back(ToBridge::WarmOffer(Some(ipc::WarmOffer { left_secs, ..offer.clone() })));
+            }
         }
         if self.unlock {
             all.push_back(ToBridge::AskUnlock);
@@ -308,6 +316,13 @@ impl PhoneLink for Bridge {
         });
     }
 
+    fn warm_offer(&self, offer: Option<ipc::WarmOffer>) {
+        self.change(|state, now| {
+            state.warm = offer.as_ref().map(|o| (o.clone(), now.saturating_add(Duration::from_secs(o.left_secs.into()))));
+            state.push(ToBridge::WarmOffer(offer));
+        });
+    }
+
     fn start_pairing(&self, secret: [u8; 32], until: Duration) {
         self.change(|state, now| {
             (state.pairing, state.offered, state.linger) = (Some((secret, until)), false, None);
@@ -464,6 +479,10 @@ impl Shared {
             }),
             FromBridge::Deny { id } => state.row(id).map(|row| FromPhone::Deny { row }),
             FromBridge::Push { ready } => Some(FromPhone::Push(ready)),
+            FromBridge::WarmUnlock { epoch, ephemeral_pub, ciphertext } => {
+                Some(FromPhone::WarmUnlock { epoch, ephemeral_pub, ciphertext })
+            }
+            FromBridge::LockVault => Some(FromPhone::LockVault),
         };
         drop(state);
         from.is_none_or(|from| sender.send(Msg::Phone(from)).is_ok())

@@ -213,7 +213,10 @@ class MainActivity : Activity(), Actions {
 
     private fun notificationsAllowed() = getSystemService(NotificationManager::class.java).areNotificationsEnabled()
 
-    override fun pair() {
+    private var pendingAllowWarm: Boolean = false
+
+    override fun pair(allowWarm: Boolean) {
+        pendingAllowWarm = allowWarm
         val needed = buildList {
             if (checkSelfPermission(Manifest.permission.CAMERA) != PackageManager.PERMISSION_GRANTED) {
                 add(Manifest.permission.CAMERA)
@@ -224,7 +227,7 @@ class MainActivity : Activity(), Actions {
                 add("android.permission.ACCESS_LOCAL_NETWORK")
             }
         }
-        if (needed.isEmpty()) model.startScan()
+        if (needed.isEmpty()) model.startScan(allowWarm)
         else requestPermissions(needed.toTypedArray(), CAMERA)
     }
 
@@ -244,7 +247,7 @@ class MainActivity : Activity(), Actions {
         val cameraGranted = checkSelfPermission(Manifest.permission.CAMERA) == PackageManager.PERMISSION_GRANTED
         val granted = grantResults.firstOrNull() == PackageManager.PERMISSION_GRANTED
         when {
-            requestCode == CAMERA && cameraGranted -> model.startScan()
+            requestCode == CAMERA && cameraGranted -> model.startScan(pendingAllowWarm)
             requestCode == CAMERA -> model.cameraDenied()
             requestCode == NOTIFY -> {
                 shown = null
@@ -256,6 +259,8 @@ class MainActivity : Activity(), Actions {
 
     override fun cancel() = model.cancelPairing()
     override fun refresh() = model.refresh()
+    override fun warmUnlock(hours: Int) = model.warmUnlock(hours, finger)
+    override fun lockVault() = model.lockVault()
     override fun open(request: Request) = model.openRequest(request.id)
     override fun otherTimes() = model.otherTimes()
     override fun approve(choice: Int) = model.approve(choice, finger)

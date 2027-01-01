@@ -14,6 +14,8 @@ use crate::proof::{Proof, SessionId};
 
 /// How long a row waits for an answer.
 pub const ROW_TIMEOUT: Duration = Duration::from_secs(100);
+/// Fixed warm phone-unlock deadline counted from the last PC Hello touch (72 hours; never extended by the phone).
+pub const WARM_TIMEOUT: Duration = Duration::from_secs(72 * 60 * 60);
 /// Rows on screen at once. A request that needs one more is refused.
 pub const MAX_ROWS: usize = 16;
 /// Requests waiting to be served.
@@ -27,6 +29,16 @@ pub struct Phone {
     /// Random, made at pairing; every approval signs it.
     pub pairing: [u8; 16],
     pub key: PhoneKey,
+    /// Whether warm split-secret phone unlock was opted in during pairing and not disabled.
+    pub allow_warm: bool,
+}
+
+/// Armed warm phone-unlock state (RAM-only). Armed only by PC Hello Unlock/Refresh; never extended by the phone.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct Warm {
+    pub until: Duration,
+    pub keys: BTreeSet<KeyId>,
+    pub epoch: u64,
 }
 
 /// How long one Hello touch keeps the vault unlocked. There are no other times, so never longer than 20 hours.
@@ -156,8 +168,18 @@ pub enum Event {
         keys: BTreeSet<KeyId>,
         time: VaultTime,
     },
-    /// "Lock now", or keygate quits: locks the vault, as when its time is up.
+    /// "Lock now" (on PC or phone): locks the vault and ends every window, keeping warm phone unlock armed (rotating its epoch).
     LockVault,
+    /// "Lock until Hello" (on PC), or keygate quits: locks the vault and wipes warm phone unlock.
+    HardLockVault,
+    /// Disable warm phone unlock on the PC (Hello-gated): wipes warm state without locking an open vault.
+    DisablePhoneUnlock,
+    /// Phone biometric unlock or refresh for the current warm `epoch`. Caps vault deadline at `warm.until`, offers only
+    /// non-stale `warm.keys`, rotates `warm.epoch` without extending `warm.until`, and signs nothing.
+    PhoneVaultUnlocked {
+        epoch: u64,
+        time: VaultTime,
+    },
     /// A row could not be delivered to the phone: take it off the phone, and refuse it if it is not on the PC either.
     WithdrawPhone(RequestId),
     /// A key in the unlocked vault can no longer be offered to the phone (e.g. its file changed outside keygate): remove
@@ -186,6 +208,8 @@ pub struct Row {
     pub id: RequestId,
     pub pc: bool,
     pub phone: bool,
+    /// Waiting on the phone to warm-unlock the vault while the PC screen is locked.
+    pub unlock_wait: bool,
     pub key: KeyId,
     /// `None`: unknown server.
     pub server: Option<HostKey>,
@@ -232,6 +256,8 @@ pub enum Action {
     NotInVault(KeyId),
     /// The vault locked: forget all its keys. Keys held for open windows are not part of it.
     WipeVault,
+    /// Warm phone unlock was wiped (hard lock, disable, unpair, warm expiry, or clock failure): forget the RAM warm blob.
+    WipeWarm,
     /// The vault offers this key no more: forget the vault's copy.
     WipeKey(KeyId),
     /// The last window for this key ended: forget the private key.
@@ -298,6 +324,10 @@ pub struct Machine {
     phone: Option<Phone>,
     /// `None`: locked.
     vault: Option<Vault>,
+    /// Armed warm phone-unlock state (`None`: disarmed).
+    warm: Option<Warm>,
+    /// Monotonic epoch counter for warm phone unlock.
+    warm_epoch: u64,
     /// The requests that wait, oldest first, and what their rows say.
     rows: Vec<(Pending, Row)>,
     /// The rows of the last click that still wait for Hello. Always on the PC's screen.
@@ -319,6 +349,8 @@ impl Machine {
             queue: VecDeque::new(),
             phone: None,
             vault: None,
+            warm: None,
+            warm_epoch: 0,
             rows: vec![],
             picked: BTreeSet::new(),
             picked_window: None,
@@ -384,6 +416,11 @@ impl Machine {
         self.vault.as_ref()
     }
 
+    /// Armed warm phone-unlock state. `None`: disarmed.
+    pub fn warm(&self) -> Option<&Warm> {
+        self.warm.as_ref()
+    }
+
     /// The rows that wait, oldest first.
     pub fn rows(&self) -> impl Iterator<Item = &Row> {
         self.rows.iter().map(|(_, row)| row)
@@ -443,7 +480,8 @@ impl Machine {
     /// When to send [`Event::Tick`] if nothing else happens first.
     pub fn next_deadline(&self) -> Option<Duration> {
         let vault = self.vault.as_ref().map(|v| v.until);
-        self.windows.iter().map(|w| w.until).chain(self.rows().map(|r| r.until)).chain(vault).min()
+        let warm = self.warm.as_ref().map(|w| w.until);
+        self.windows.iter().map(|w| w.until).chain(self.rows().map(|r| r.until)).chain(vault).chain(warm).min()
     }
 
     /// The clock went backwards. Nothing is signed again until keygate restarts.
@@ -484,6 +522,9 @@ impl Machine {
             if self.vault.take().is_some() {
                 actions.push(Action::WipeVault);
             }
+            if self.warm.take().is_some() {
+                actions.push(Action::WipeWarm);
+            }
             self.refuse_rows(actions, |_| true);
             actions.extend(self.queue.drain(..).map(|p| Action::Refuse(p.id)));
             self.windows.clear();
@@ -493,6 +534,9 @@ impl Machine {
         self.windows.retain(|w| now < w.until);
         // First, so that a row whose time is up is not said to wait for the vault.
         self.refuse_rows(actions, |r| now >= r.until);
+        if self.warm.as_ref().is_some_and(|w| now >= w.until) {
+            self.wipe_warm(actions);
+        }
         if self.vault.as_ref().is_some_and(|v| now >= v.until) {
             self.lock_vault(actions);
         }
@@ -531,15 +575,68 @@ impl Machine {
         }
     }
 
-    /// Locks the vault: every window ends, a click that waits for Hello is off, and nothing is on the phone any more. Rows
-    /// on the PC's screen wait there for an unlock.
+    fn warm_usable(&self, key: &KeyId) -> bool {
+        self.phone.as_ref().is_some_and(|p| p.allow_warm)
+            && self.warm.as_ref().is_some_and(|w| self.now < w.until && w.keys.contains(key))
+    }
+
+    fn wipe_warm(&mut self, actions: &mut Vec<Action>) {
+        if self.warm.take().is_some() {
+            actions.push(Action::WipeWarm);
+        }
+        for (_, row) in &mut self.rows {
+            row.unlock_wait = false;
+        }
+        self.refuse_unreachable(actions, |r| !r.pc && !r.phone);
+    }
+
+    /// Soft "Lock now" (on PC or phone): every window ends, a click that waits for Hello is off, and nothing is approvable on
+    /// the phone any more. Warm phone unlock stays armed (with a rotated epoch) if it was armed.
     fn lock_vault(&mut self, actions: &mut Vec<Action>) {
         if self.vault.take().is_none() {
             return;
         }
         actions.push(Action::WipeVault);
+        if let Some(warm) = &mut self.warm {
+            self.warm_epoch = self.warm_epoch.saturating_add(1);
+            warm.epoch = self.warm_epoch;
+        }
         self.windows.clear();
         self.picked.clear();
+        let can_wait: BTreeSet<RequestId> = self
+            .rows
+            .iter()
+            .filter(|(_, r)| !r.pc && self.warm_usable(&r.key))
+            .map(|(_, r)| r.id)
+            .collect();
+        self.refuse_unreachable(actions, |r| !r.pc && !can_wait.contains(&r.id));
+        self.withdraw_rows(actions, |_| true);
+        for (_, row) in &mut self.rows {
+            if can_wait.contains(&row.id) {
+                row.unlock_wait = true;
+            }
+        }
+        if self.phone.is_some() && !self.rows.is_empty() {
+            actions.push(Action::AskUnlock);
+        }
+    }
+
+    /// "Lock until Hello" (on PC): locks the vault and wipes warm phone unlock.
+    fn hard_lock_vault(&mut self, actions: &mut Vec<Action>) {
+        if !self.can_unlock() {
+            return;
+        }
+        if self.vault.take().is_some() {
+            actions.push(Action::WipeVault);
+        }
+        if self.warm.take().is_some() {
+            actions.push(Action::WipeWarm);
+        }
+        self.windows.clear();
+        self.picked.clear();
+        for (_, row) in &mut self.rows {
+            row.unlock_wait = false;
+        }
         self.refuse_unreachable(actions, |r| !r.pc);
         self.withdraw_rows(actions, |_| true);
         if self.phone.is_some() && !self.rows.is_empty() {
@@ -547,20 +644,49 @@ impl Machine {
         }
     }
 
-    /// Unlocks the vault, or refreshes it, and puts on the phone what it can now answer.
+    fn offer_vault_rows(&mut self, keys: &BTreeSet<KeyId>, actions: &mut Vec<Action>) {
+        if self.phone.is_some() {
+            for (_, row) in self.rows.iter_mut().filter(|(_, r)| !r.phone && keys.contains(&r.key)) {
+                row.phone = true;
+                row.unlock_wait = false;
+                actions.push(Action::AskPhone(row.clone()));
+            }
+        }
+        self.withdraw_rows(actions, |r| !keys.contains(&r.key));
+    }
+
+    /// Unlocks the vault, or refreshes it, via PC Hello; arms warm phone unlock if enabled; puts on the phone what it can now answer.
     fn unlock_vault(&mut self, mut keys: BTreeSet<KeyId>, time: VaultTime, actions: &mut Vec<Action>) {
         if !self.can_unlock() {
             return;
         }
         keys.retain(|k| self.keys.contains_key(k));
-        if self.phone.is_some() {
-            for (_, row) in self.rows.iter_mut().filter(|(_, r)| !r.phone && keys.contains(&r.key)) {
-                row.phone = true;
-                actions.push(Action::AskPhone(row.clone()));
-            }
+        if self.phone.as_ref().is_some_and(|p| p.allow_warm) {
+            self.warm_epoch = self.warm_epoch.saturating_add(1);
+            self.warm = Some(Warm {
+                until: self.now.saturating_add(WARM_TIMEOUT),
+                keys: keys.clone(),
+                epoch: self.warm_epoch,
+            });
         }
-        self.withdraw_rows(actions, |r| !keys.contains(&r.key));
+        self.offer_vault_rows(&keys, actions);
         self.vault = Some(Vault { until: self.now.saturating_add(time.duration()), keys });
+    }
+
+    /// Unlocks or refreshes the vault from the paired phone using the armed warm split secret.
+    fn phone_unlock_vault(&mut self, epoch: u64, time: VaultTime, actions: &mut Vec<Action>) {
+        if self.failed || !self.picked.is_empty() || !self.phone.as_ref().is_some_and(|p| p.allow_warm) {
+            return;
+        }
+        let Some(warm) = self.warm.as_mut().filter(|w| self.now < w.until && w.epoch == epoch) else {
+            return;
+        };
+        let new_until = self.now.saturating_add(time.duration()).min(warm.until);
+        let keys = warm.keys.clone();
+        self.warm_epoch = self.warm_epoch.saturating_add(1);
+        warm.epoch = self.warm_epoch;
+        self.offer_vault_rows(&keys, actions);
+        self.vault = Some(Vault { until: new_until, keys });
     }
 
     /// Whether the unlocked vault offers this key to a phone.
@@ -596,9 +722,18 @@ impl Machine {
                 if !self.locked {
                     self.locked = true;
                     self.picked.clear();
-                    self.refuse_unreachable(actions, |r| !r.phone);
+                    let can_wait: BTreeSet<RequestId> = self
+                        .rows
+                        .iter()
+                        .filter(|(_, r)| !r.phone && self.vault.is_none() && self.warm_usable(&r.key))
+                        .map(|(_, r)| r.id)
+                        .collect();
+                    self.refuse_unreachable(actions, |r| !r.phone && !can_wait.contains(&r.id));
                     for (_, row) in &mut self.rows {
                         row.pc = false;
+                        if can_wait.contains(&row.id) {
+                            row.unlock_wait = true;
+                        }
                         actions.push(Action::HideRow(row.id));
                     }
                     let keys = &self.keys;
@@ -610,6 +745,7 @@ impl Machine {
                     self.locked = false;
                     for (_, row) in &mut self.rows {
                         row.pc = true;
+                        row.unlock_wait = false;
                         actions.push(Action::ShowRow(row.clone()));
                     }
                 }
@@ -617,26 +753,50 @@ impl Machine {
             Event::EndAll => self.windows.clear(),
             Event::Pair(phone) => {
                 if self.can_manage() && self.phone.is_none() {
+                    let allow = phone.allow_warm;
                     self.phone = Some(phone);
+                    if allow && let Some(vault) = &self.vault {
+                        self.warm_epoch = self.warm_epoch.saturating_add(1);
+                        self.warm = Some(Warm {
+                            until: self.now.saturating_add(WARM_TIMEOUT),
+                            keys: vault.keys.clone(),
+                            epoch: self.warm_epoch,
+                        });
+                    }
                 }
             }
             Event::Unpair => {
                 if self.can_unlock() && self.phone.is_some() {
                     self.phone = None;
+                    self.wipe_warm(actions);
                     self.withdraw_rows(actions, |_| true);
                     self.windows.clear();
                 }
             }
             Event::VaultUnlocked { keys, time } => self.unlock_vault(keys, time, actions),
             Event::LockVault => self.lock_vault(actions),
+            Event::HardLockVault => self.hard_lock_vault(actions),
+            Event::DisablePhoneUnlock => {
+                if self.can_unlock() && self.phone.as_ref().is_some_and(|p| p.allow_warm) {
+                    if let Some(p) = &mut self.phone {
+                        p.allow_warm = false;
+                    }
+                    self.wipe_warm(actions);
+                }
+            }
+            Event::PhoneVaultUnlocked { epoch, time } => self.phone_unlock_vault(epoch, time, actions),
             Event::WithdrawPhone(id) => {
                 self.refuse_rows(actions, |r| r.id == id && r.phone && !r.pc);
                 self.withdraw_rows(actions, |r| r.id == id);
             }
             Event::DropVaultKey(key) => {
-                if self.vault.as_mut().is_some_and(|v| v.keys.remove(&key)) {
-                    actions.push(Action::WipeKey(key.clone()));
-                    for pending in self.take_rows(|r| r.key == key && r.phone && !r.pc) {
+                let removed_vault = self.vault.as_mut().is_some_and(|v| v.keys.remove(&key));
+                let removed_warm = self.warm.as_mut().is_some_and(|w| w.keys.remove(&key));
+                if removed_vault || removed_warm {
+                    if removed_vault {
+                        actions.push(Action::WipeKey(key.clone()));
+                    }
+                    for pending in self.take_rows(|r| r.key == key && (r.phone || r.unlock_wait) && !r.pc) {
                         actions.extend([
                             Action::NotInVault(key.clone()),
                             Action::Refuse(pending.id),
@@ -683,10 +843,12 @@ impl Machine {
             return;
         }
         // On the PC unless the screen is locked, and at the same time on the phone if there is one that the vault offers
-        // the key. While the vault is locked a row waits on the PC for the unlock.
+        // the key. While the vault is locked a row waits on the PC (if unlocked) or waits for warm phone unlock (if locked
+        // and warm unlock is armed for this key).
         let pc = !self.locked;
         let phone = self.phone.is_some() && self.offers(pending.request.key());
-        let seen = pc || phone;
+        let unlock_wait = self.vault.is_none() && self.locked && self.warm_usable(pending.request.key());
+        let seen = pc || phone || unlock_wait;
         if !seen && self.phone.is_some() {
             let key = pending.request.key().clone();
             actions.push(match self.vault {
@@ -706,6 +868,7 @@ impl Machine {
             id: pending.id,
             pc,
             phone,
+            unlock_wait,
             key: pending.request.key().clone(),
             server: server.cloned(),
             pinned,
@@ -736,6 +899,9 @@ impl Machine {
         self.windows.retain(|w| w.key != key);
         if self.vault.as_mut().is_some_and(|v| v.keys.remove(&key)) {
             actions.push(Action::WipeKey(key.clone()));
+        }
+        if let Some(warm) = &mut self.warm {
+            warm.keys.remove(&key);
         }
         match policy {
             Some(policy) => self.keys.insert(key, policy),

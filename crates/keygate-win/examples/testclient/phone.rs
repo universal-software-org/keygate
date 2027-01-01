@@ -105,6 +105,7 @@ pub fn run(args: &[&str]) -> Result<(), String> {
                 approval: point(APPROVAL),
                 connection: point(CONNECTION),
                 name: (*name).into(),
+                unlock: None,
             };
             let (a, c) = (hex(&attempt.approval), hex(&attempt.connection));
             let (secret, fingerprint) = (hex(&attempt.secret), hex(&attempt.fingerprint));

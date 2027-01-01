@@ -120,6 +120,9 @@ impl PhoneLink for Liar {
     fn paired(&self, phone: Option<&PairedPhone>) {
         self.0.paired(phone);
     }
+    fn warm_offer(&self, offer: Option<keygate_wire::ipc::WarmOffer>) {
+        self.0.warm_offer(offer);
+    }
     fn closed(&self, id: keygate_core::machine::RequestId, signed: bool) {
         self.0.closed(id, signed);
     }

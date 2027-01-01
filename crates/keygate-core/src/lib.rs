@@ -6,3 +6,4 @@ pub mod approval;
 pub mod machine;
 pub mod pairing;
 pub mod proof;
+pub mod warm;

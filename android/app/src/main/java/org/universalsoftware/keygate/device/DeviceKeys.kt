@@ -19,6 +19,11 @@ import java.security.PrivateKey
 import java.security.ProviderException
 import java.security.Signature
 import java.security.spec.ECGenParameterSpec
+import java.security.spec.MGF1ParameterSpec
+import java.security.spec.RSAKeyGenParameterSpec
+import javax.crypto.Cipher
+import javax.crypto.spec.OAEPParameterSpec
+import javax.crypto.spec.PSource
 
 /**
  * The phone's two keys, both P-256 in the Android Keystore and not exportable. The approval key needs a fingerprint for
@@ -28,7 +33,7 @@ import java.security.spec.ECGenParameterSpec
 class DeviceKeys(private val context: Context) : Keys {
     private val store: KeyStore = KeyStore.getInstance(PROVIDER).apply { load(null) }
 
-    override fun create(): PublicKeys {
+    override fun create(withUnlock: Boolean): PublicKeys {
         delete()
         val strongBox = context.packageManager.hasSystemFeature(PackageManager.FEATURE_STRONGBOX_KEYSTORE)
         val approval = try {
@@ -43,8 +48,41 @@ class DeviceKeys(private val context: Context) : Keys {
             throw KeysRefused(NO_KEY)
         }
         val note = judge(approval.private)
+        val unlock = if (withUnlock) {
+            val pair = try {
+                unlockKey(strongBox)
+            } catch (e: ProviderException) {
+                if (!strongBox) throw KeysRefused(NO_KEY)
+                unlockKey(false)
+            } catch (e: GeneralSecurityException) {
+                throw KeysRefused(NO_KEY)
+            } catch (e: IllegalStateException) {
+                throw KeysRefused(NO_KEY)
+            }
+            judge(pair.private)
+            pair.public.encoded
+        } else {
+            null
+        }
         val connection = generate(spec(CONNECTION).build())
-        return PublicKeys(point(approval), point(connection), note)
+        return PublicKeys(point(approval), point(connection), note, unlock)
+    }
+
+    private fun unlockKey(strongBox: Boolean): KeyPair {
+        val generator = KeyPairGenerator.getInstance(KeyProperties.KEY_ALGORITHM_RSA, PROVIDER)
+        generator.initialize(
+            KeyGenParameterSpec.Builder(UNLOCK, KeyProperties.PURPOSE_DECRYPT)
+                .setAlgorithmParameterSpec(RSAKeyGenParameterSpec(2048, RSAKeyGenParameterSpec.F4))
+                .setDigests(KeyProperties.DIGEST_SHA256)
+                .setEncryptionPaddings(KeyProperties.ENCRYPTION_PADDING_RSA_OAEP)
+                .setUserAuthenticationRequired(true)
+                .setUserAuthenticationParameters(0, KeyProperties.AUTH_BIOMETRIC_STRONG)
+                .setInvalidatedByBiometricEnrollment(true)
+                .setUnlockedDeviceRequired(true)
+                .setIsStrongBoxBacked(strongBox)
+                .build(),
+        )
+        return generator.generateKeyPair()
     }
 
     private fun spec(alias: String) = KeyGenParameterSpec.Builder(alias, KeyProperties.PURPOSE_SIGN)
@@ -114,6 +152,13 @@ class DeviceKeys(private val context: Context) : Keys {
         return Signature.getInstance(ALGORITHM).apply { initSign(key) }
     }
 
+    /** An RSA-2048 OAEP-SHA256 (MGF1-SHA256) decrypt cipher for warm vault unlock, to be unlocked by the fingerprint. */
+    fun unlockCipher(): Cipher {
+        val key = store.getKey(UNLOCK, null) as PrivateKey? ?: throw KeyPermanentlyInvalidatedException()
+        val spec = OAEPParameterSpec("SHA-256", "MGF1", MGF1ParameterSpec.SHA256, PSource.PSpecified.DEFAULT)
+        return Cipher.getInstance(UNLOCK_ALGORITHM).apply { init(Cipher.DECRYPT_MODE, key, spec) }
+    }
+
     override fun usable(): Boolean = try {
         approvalSignature()
         true
@@ -134,14 +179,16 @@ class DeviceKeys(private val context: Context) : Keys {
     }
 
     override fun delete() {
-        for (alias in listOf(APPROVAL, CONNECTION)) if (store.containsAlias(alias)) store.deleteEntry(alias)
+        for (alias in listOf(APPROVAL, CONNECTION, UNLOCK)) if (store.containsAlias(alias)) store.deleteEntry(alias)
     }
 
     private companion object {
         const val PROVIDER = "AndroidKeyStore"
         const val APPROVAL = "approval"
         const val CONNECTION = "connection"
+        const val UNLOCK = "unlock"
         const val ALGORITHM = "SHA256withECDSA"
+        const val UNLOCK_ALGORITHM = "RSA/ECB/OAEPWithSHA-256AndMGF1Padding"
         const val SPKI_P256 = 91
         const val POINT = 65
         const val NO_KEY = "The approval key could not be made. Add a fingerprint and a screen lock in Android settings."

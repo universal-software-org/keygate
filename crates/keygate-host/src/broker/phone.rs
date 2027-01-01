@@ -85,6 +85,8 @@ pub trait PhoneLink: Send {
     fn keys(&self, keys: &[KeyView]);
     /// When the open vault closes, on the [`Clock::now`] scale (`None`: it is closed), and how many keys it does not offer.
     fn vault(&self, until: Option<Duration>, missing: usize);
+    /// Armed warm phone-unlock offer (`None`: disarmed).
+    fn warm_offer(&self, offer: Option<keygate_wire::ipc::WarmOffer>);
     /// Listen for a phone that sends this secret.
     fn start_pairing(&self, secret: [u8; 32], until: Duration);
     /// No phone is being paired any more.
@@ -106,6 +108,7 @@ impl PhoneLink for NoPhone {
     fn not_in_vault(&self, _: [u8; 32], _: bool) {}
     fn keys(&self, _: &[KeyView]) {}
     fn vault(&self, _: Option<Duration>, _: usize) {}
+    fn warm_offer(&self, _: Option<keygate_wire::ipc::WarmOffer>) {}
     fn start_pairing(&self, _: [u8; 32], _: Duration) {}
     fn end_pairing(&self) {}
 }
@@ -133,6 +136,14 @@ pub enum FromPhone {
     },
     /// Whether pushes can be sent.
     Push(bool),
+    /// Encrypted warm unlock/refresh reply from the paired phone.
+    WarmUnlock {
+        epoch: u64,
+        ephemeral_pub: [u8; 65],
+        ciphertext: Vec<u8>,
+    },
+    /// Paired phone requested soft "Lock now".
+    LockVault,
 }
 
 /// What the window and the tray show about the vault.
@@ -155,6 +166,10 @@ pub struct PhoneView {
     pub missing: usize,
     /// False: the phone gets no pushes.
     pub notifications: bool,
+    /// True if warm split-secret phone unlock is enabled for this pairing.
+    pub warm_enabled: bool,
+    /// When warm phone unlock expires on [`Clock::now`] (`None`: not armed).
+    pub warm_until: Option<Duration>,
 }
 
 /// A pairing that waits for the phone to scan.
@@ -305,6 +320,10 @@ impl<H: Hello, D: Desktop, C: Clock> Broker<H, D, C> {
                 self.listening(fingerprint, &address, reach, transports, hints);
             }
             FromPhone::Push(ready) => self.notifications = ready,
+            FromPhone::WarmUnlock { epoch, ephemeral_pub, ciphertext } => {
+                self.phone_warm_unlock(epoch, ephemeral_pub, ciphertext);
+            }
+            FromPhone::LockVault => self.lock_now(),
         }
     }
 
@@ -497,7 +516,16 @@ impl<H: Hello, D: Desktop, C: Clock> Broker<H, D, C> {
         if getrandom::fill(&mut pairing).is_err() {
             return;
         }
-        let phone = PairedPhone { pairing, approval, connection, name };
+        let unlock = match &attempt.unlock {
+            None => None,
+            Some(bytes) => {
+                if keygate_core::warm::Rsa2048PublicKey::from_spki_der(bytes).is_err() {
+                    return;
+                }
+                Some(bytes.clone())
+            }
+        };
+        let phone = PairedPhone { pairing, approval, connection, name, unlock };
         let real = |point: &[u8]| keygate_core::approval::PhoneKey::from_sec1(point).is_ok();
         if !real(&phone.approval) || !real(&phone.connection) {
             return;
@@ -603,6 +631,7 @@ impl<H: Hello, D: Desktop, C: Clock> Broker<H, D, C> {
         self.phone = Some(phone);
         self.problem = None;
         self.link.paired(self.phone.as_ref());
+        self.arm_warm_from_vault_keys();
         Ok(())
     }
 
@@ -653,6 +682,7 @@ impl<H: Hello, D: Desktop, C: Clock> Broker<H, D, C> {
             .into_iter()
             .map(|(e, seed)| (key_id(&e.public), VaultKey { signer: SigningKey::from_bytes(&seed), file_hash: e.file_hash }));
         self.vault_keys = kept.filter(|(id, _)| offered.contains(id)).collect();
+        self.arm_warm_from_vault_keys();
         self.challenge = job.challenge;
         self.problem = None;
         self.time = job.time;
@@ -672,6 +702,28 @@ impl<H: Hello, D: Desktop, C: Clock> Broker<H, D, C> {
         self.phone.as_ref().ok_or(NO_PHONE)?;
         let read = files::load_vault(&self.dir).ok().flatten().map(|v| v.challenge);
         Ok(Step::Unpair { challenge: read.unwrap_or(self.challenge) })
+    }
+
+    pub(super) fn prepare_disable_phone_unlock(&self) -> Result<Step, String> {
+        let phone = self.phone.as_ref().ok_or(NO_PHONE)?;
+        if phone.unlock.is_none() {
+            return Err("Phone unlock is already off.".into());
+        }
+        let read = files::load_vault(&self.dir).ok().flatten().map(|v| v.challenge);
+        Ok(Step::DisablePhoneUnlock { challenge: read.unwrap_or(self.challenge) })
+    }
+
+    pub(super) fn disable_phone_unlock(&mut self, signature: &[u8]) -> Result<(), String> {
+        let mut phone = self.phone.clone().ok_or(NO_PHONE)?;
+        phone.unlock = None;
+        let old = files::load_vault(&self.dir).ok().flatten().ok_or_else(|| self.advice(BAD_VAULT))?;
+        let seeds = old.open(signature).map_err(|_| self.advice(NOT_OPENED))?;
+        let keys: Vec<_> = old.entries.iter().copied().zip(seeds).collect();
+        self.write_vault(Some(&phone), old.challenge, &keys, signature)?;
+        self.phone = Some(phone);
+        self.quietly(Event::DisablePhoneUnlock);
+        self.log_vault("phone unlock disabled");
+        Ok(())
     }
 
     /// Tells the machine and takes the phone out of the vault file. `Ok(Some)`: removed, but the user has to hear this.
@@ -718,7 +770,89 @@ impl<H: Hello, D: Desktop, C: Clock> Broker<H, D, C> {
         self.quietly(Event::LockVault);
     }
 
+    pub(super) fn hard_lock_now(&mut self) {
+        if self.managing_vault() {
+            self.stop_managing("Locked.");
+        }
+        self.problem = None;
+        self.why = "vault locked until Hello";
+        self.quietly(Event::HardLockVault);
+    }
+
+    pub(super) fn warm_wiped(&mut self) {
+        self.warm_blob = None;
+        self.link.warm_offer(None);
+    }
+
+    fn arm_warm_from_vault_keys(&mut self) {
+        let (Some(phone), Some(warm)) = (&self.phone, self.machine.warm()) else {
+            return;
+        };
+        let Some(unlock_spki) = &phone.unlock else {
+            return;
+        };
+        let keys: Vec<(Entry, Zeroizing<[u8; 32]>)> = self
+            .vault_keys
+            .iter()
+            .filter(|(id, _)| warm.keys.contains(id))
+            .map(|(_, vk)| {
+                let public = vk.signer.verifying_key().to_bytes();
+                (Entry { public, file_hash: vk.file_hash }, Zeroizing::new(vk.signer.to_bytes()))
+            })
+            .collect();
+        match vault::WarmBlob::arm(unlock_spki, phone.pairing, warm.epoch, warm.until, &keys) {
+            Ok(blob) => {
+                let offer = blob.offer(self.clock.now());
+                self.warm_blob = Some(blob);
+                self.link.warm_offer(Some(offer));
+            }
+            Err(_) => {
+                self.warm_blob = None;
+                self.link.warm_offer(None);
+            }
+        }
+    }
+
+    fn phone_warm_unlock(&mut self, epoch: u64, ephemeral_pub: [u8; 65], ciphertext: Vec<u8>) {
+        self.event(Event::Tick);
+        if self.managing.is_some() {
+            return;
+        }
+        let (Some(blob), Some(warm)) = (&self.warm_blob, self.machine.warm()) else {
+            return;
+        };
+        if blob.epoch() != epoch || warm.epoch != epoch {
+            return;
+        }
+        let warm_keys = warm.keys.clone();
+        let reply = keygate_core::warm::ReplyCipher { ephemeral_pub, ciphertext };
+        let Ok((time, keys)) = blob.open(&reply) else {
+            return;
+        };
+        // Recheck key-file hashes on disk so changed/removed keys are never offered after phone unlock.
+        let mut verified = BTreeMap::new();
+        for (entry, seed) in keys {
+            let id = key_id(&entry.public);
+            let unchanged = self.records.get(&id).and_then(|r| self.present(r)) == Some(entry.file_hash);
+            if unchanged && warm_keys.contains(&id) {
+                verified.insert(id, VaultKey { signer: SigningKey::from_bytes(&seed), file_hash: entry.file_hash });
+            } else {
+                self.event(Event::DropVaultKey(id));
+            }
+        }
+        self.event(Event::PhoneVaultUnlocked { epoch, time });
+        let offered = self.machine.vault().map(|v| v.keys.clone()).unwrap_or_default();
+        self.vault_keys = verified.into_iter().filter(|(id, _)| offered.contains(id)).collect();
+        self.arm_warm_from_vault_keys();
+        self.problem = None;
+        self.log_vault("vault unlocked from phone");
+    }
+
     pub(super) fn vault_closed(&mut self) {
+        // Re-arm warm blob for the rotated epoch BEFORE wiping plaintext vault_keys.
+        if self.machine.warm().is_some() {
+            self.arm_warm_from_vault_keys();
+        }
         self.vault_keys.clear();
         if self.why == TIMED_OUT {
             self.why = "refused: vault locked";
@@ -841,8 +975,14 @@ impl<H: Hello, D: Desktop, C: Clock> Broker<H, D, C> {
     /// Tells the desktop and the link about the vault and the phone, when something about them changed.
     pub(super) fn publish_vault(&mut self) {
         let (until, missing) = self.link_vault();
-        let phone =
-            self.phone.as_ref().map(|phone| PhoneView { name: clean(&phone.name), missing, notifications: self.notifications });
+        let warm_until = self.machine.warm().map(|w| w.until);
+        let phone = self.phone.as_ref().map(|phone| PhoneView {
+            name: clean(&phone.name),
+            missing,
+            notifications: self.notifications,
+            warm_enabled: phone.unlock.is_some(),
+            warm_until,
+        });
         let view = VaultView { unlocked_until: until, time: self.time, problem: self.problem.clone(), phone };
         if Some(&view) != self.told_vault.as_ref() {
             if (until, missing) != self.told_link {

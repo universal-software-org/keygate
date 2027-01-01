@@ -11,6 +11,12 @@ fn the_pairing_code_is_as_documented() {
         approval: point(2),
         connection: point(3),
         name: "Pixel".into(),
+        unlock: None,
     };
     assert_eq!(code(&attempt), "K9DT-DQLW-R7ED");
+
+    let with_unlock = Attempt { unlock: Some(vec![7; 294]), ..attempt.clone() };
+    let with_other = Attempt { unlock: Some(vec![8; 294]), ..attempt };
+    assert_ne!(code(&with_unlock), "K9DT-DQLW-R7ED");
+    assert_ne!(code(&with_unlock), code(&with_other));
 }

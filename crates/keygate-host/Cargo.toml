@@ -13,6 +13,7 @@ getrandom = "0.3"
 hkdf = "0.12"
 keygate-core = { version = "0.2", path = "../keygate-core" }
 keygate-wire = { version = "0.2", path = "../keygate-wire" }
+p256 = { version = "0.14", default-features = false, features = ["ecdsa", "ecdh"] }
 sha2 = "0.10"
 ssh-key = { version = "0.6", default-features = false, features = ["alloc"] }
 zeroize = "1.8"

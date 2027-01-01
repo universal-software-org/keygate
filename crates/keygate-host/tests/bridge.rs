@@ -376,6 +376,7 @@ fn a_phone_that_had_scanned_has_time_to_hear_that_it_was_refused() {
         approval: point(5).to_vec(),
         connection: point(6).to_vec(),
         name: "Pixel".into(),
+        unlock: None,
     };
     end.say(FromBridge::Pair(attempt));
     assert!(test.rig.receive(SOON));

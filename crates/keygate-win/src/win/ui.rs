@@ -51,6 +51,7 @@ const ID_END_ALL: usize = 201;
 const ID_QUIT: usize = 202;
 const ID_TRAY_UNLOCK: usize = 203;
 const ID_TRAY_LOCK: usize = 204;
+const ID_TRAY_HARD_LOCK: usize = 208;
 const ID_TRAY_PAIR: usize = 206;
 const ID_TRAY_ABOUT: usize = 207;
 /// The tray's message for a click on a notification.
@@ -493,6 +494,9 @@ fn menu(window: HWND) {
             if unlocked {
                 let _ = AppendMenuW(menu, MF_STRING, ID_TRAY_LOCK, w!("Lock now"));
             }
+            if vault.phone.as_ref().is_some_and(|p| p.warm_until.is_some()) {
+                let _ = AppendMenuW(menu, MF_STRING, ID_TRAY_HARD_LOCK, w!("Lock until Windows Hello"));
+            }
             if vault.phone.is_none() {
                 let locked = if unlocked { MENU_ITEM_FLAGS(0) } else { MF_GRAYED };
                 let _ = AppendMenuW(menu, MF_STRING | locked, ID_TRAY_PAIR, w!("Pair a phone"));
@@ -864,6 +868,7 @@ unsafe extern "system" fn main_procedure(window: HWND, message: u32, wparam: WPA
                 }
             }
             ID_TRAY_LOCK => tell(Msg::LockVault),
+            ID_TRAY_HARD_LOCK => tell(Msg::HardLockVault),
             ID_TRAY_PAIR => form::pair_phone(),
             _ => {}
         },

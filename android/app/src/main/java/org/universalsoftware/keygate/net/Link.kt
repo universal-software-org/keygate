@@ -171,9 +171,13 @@ class Link(
         }
     }
 
-    override fun pair(invite: Invite, approval: ByteArray, connection: ByteArray, name: String): String {
-        val message = Core.pairMessage(invite.qr, approval, connection, name)
-        val code = Core.pairingCode(invite.qr, approval, connection, name)
+    override fun pair(
+        invite: Invite, approval: ByteArray, connection: ByteArray, name: String, unlock: ByteArray?,
+    ): String {
+        val message = if (unlock != null) Core.pairMessageWithUnlock(invite.qr, approval, connection, name, unlock)
+        else Core.pairMessage(invite.qr, approval, connection, name)
+        val code = if (unlock != null) Core.pairingCodeWithUnlock(invite.qr, approval, connection, name, unlock)
+        else Core.pairingCode(invite.qr, approval, connection, name)
         connectAny(invite.endpoints, invite.fingerprint) { expect(it.ask(message), "pairing") }
         return code
     }
@@ -213,6 +217,16 @@ class Link(
 
     override fun sendToken(pairing: Pairing, token: String) {
         val message = Core.pushToken(token)
+        authenticated(pairing) { expect(it.ask(message), "ok") }
+    }
+
+    override fun warmUnlock(pairing: Pairing, offerPlain: ByteArray, nonce: ByteArray, hours: Int) {
+        val message = Core.warmUnlock(offerPlain, pairing.id, nonce, hours)
+        authenticated(pairing) { expect(it.ask(message), "ok") }
+    }
+
+    override fun lockVault(pairing: Pairing) {
+        val message = Core.lockVault()
         authenticated(pairing) { expect(it.ask(message), "ok") }
     }
 

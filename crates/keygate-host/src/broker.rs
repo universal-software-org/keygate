@@ -229,8 +229,10 @@ pub enum Msg {
     SetManualEndpoint(String),
     /// User clicked "Use automatic" in the pairing sheet; backs up `endpoints.txt` and restarts pairing.
     ClearManualEndpoint,
-    /// "Lock now".
+    /// "Lock now" (keeps warm phone unlock armed).
     LockVault,
+    /// "Lock until Hello" (locks vault and wipes warm phone unlock).
+    HardLockVault,
     /// The user did not confirm this pairing.
     RefusePairing {
         offer: u64,
@@ -305,6 +307,8 @@ pub struct Broker<H, D, C> {
     challenge: [u8; 32],
     /// The private keys of the unlocked vault, which a paired phone approves with. Each is zeroized when dropped.
     vault_keys: BTreeMap<KeyId, VaultKey>,
+    /// RAM-only warm split-secret blob (`None`: disarmed).
+    warm_blob: Option<crate::vault::WarmBlob>,
     offer: Option<Offer>,
     offers: u64,
     /// The QR code that is out.
@@ -396,6 +400,7 @@ impl<H: Hello, D: Desktop, C: Clock> Broker<H, D, C> {
             phone,
             challenge,
             vault_keys: BTreeMap::new(),
+            warm_blob: None,
             offer: None,
             offers: 0,
             scan: None,
@@ -448,6 +453,7 @@ impl<H: Hello, D: Desktop, C: Clock> Broker<H, D, C> {
             Msg::SetManualEndpoint(raw) => self.set_manual_endpoint(&raw),
             Msg::ClearManualEndpoint => self.clear_manual_endpoint(),
             Msg::LockVault => self.lock_now(),
+            Msg::HardLockVault => self.hard_lock_now(),
             Msg::RefusePairing { offer } => self.refuse_pairing(offer),
             Msg::Lock | Msg::Suspend => {
                 self.drop_scan();
@@ -473,6 +479,7 @@ impl<H: Hello, D: Desktop, C: Clock> Broker<H, D, C> {
                 self.why = "Keygate quit";
                 (self.quiet, self.quitting) = (true, true);
                 self.event(Event::EndAll);
+                self.event(Event::HardLockVault);
                 self.event(Event::LockVault);
                 // Locking refuses every row, and what is served after it.
                 self.event(Event::Lock);
@@ -481,6 +488,7 @@ impl<H: Hello, D: Desktop, C: Clock> Broker<H, D, C> {
                 self.stop_managing("Keygate quit");
                 self.keys.clear();
                 self.vault_keys.clear();
+                self.warm_blob = None;
                 (self.scan, self.offer) = (None, None);
                 self.waiting.clear();
                 self.finished = true;
@@ -699,6 +707,7 @@ impl<H: Hello, D: Desktop, C: Clock> Broker<H, D, C> {
                 Action::RefusedLocked(key) => self.refused_locked(&key),
                 Action::NotInVault(key) => self.not_in_vault(&key),
                 Action::WipeVault => self.vault_closed(),
+                Action::WipeWarm => self.warm_wiped(),
                 Action::WipeKey(key) => {
                     self.vault_keys.remove(&key);
                 }

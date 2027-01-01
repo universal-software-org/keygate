@@ -23,6 +23,9 @@ sealed interface Screen {
         val listChanged: Boolean,
         val busy: Boolean,
         val keysGone: Boolean,
+        val warmSeconds: Int? = null,
+        val vaultOpen: Boolean = false,
+        val vaultBusy: Boolean = false,
     ) : Screen
     data class Approval(
         val request: Request,
@@ -125,9 +128,10 @@ class Model(
             "create_and_pair" -> {
                 val epoch = effect.getLong("epoch")
                 val invite = Invite.fromJson(effect.getJSONObject("invite"))
+                val allowWarm = effect.optBoolean("allowWarm", false)
                 async({
-                    val made = keys.create()
-                    made to pc.pair(invite, made.approval, made.connection, phoneName)
+                    val made = keys.create(withUnlock = allowWarm)
+                    made to pc.pair(invite, made.approval, made.connection, phoneName, made.unlock)
                 }) { result ->
                     val ev = JSONObject().put("type", "pair_done").put("epoch", epoch).put("invite", invite.toJson())
                     result.onSuccess { (made, code) ->
@@ -246,7 +250,57 @@ class Model(
                     )
                 }
             }
+            "decrypt_warm" -> {
+                val epoch = effect.getLong("epoch")
+                val attempt = effect.getLong("attempt")
+                val ciphertext = unb64(effect.getString("ciphertext"))
+                val nonce = effect.getString("nonce")
+                val hours = effect.getInt("hours")
+                val title = effect.getString("title")
+                val detail = effect.getString("detail")
+                val finger = activeFinger ?: return
+                finger.decrypt(ciphertext, title, detail) { plain ->
+                    if (activeFinger === finger) activeFinger = null
+                    dispatch(
+                        JSONObject().put("type", "warm_decrypt_done")
+                            .put("epoch", epoch)
+                            .put("attempt", attempt)
+                            .put("offerPlain", plain?.let(::b64) ?: JSONObject.NULL)
+                            .put("nonce", nonce)
+                            .put("hours", hours)
+                            .put("keysUsable", if (plain == null) keys.usable() else true),
+                    )
+                }
+            }
+            "send_warm_unlock" -> {
+                val epoch = effect.getLong("epoch")
+                val attempt = effect.getLong("attempt")
+                val paired = Pairing.fromJson(effect.getJSONObject("pairing"))
+                val offerPlain = unb64(effect.getString("offerPlain"))
+                val nonce = unb64(effect.getString("nonce"))
+                val hours = effect.getInt("hours")
+                async({ pc.warmUnlock(paired, offerPlain, nonce, hours) }) { result ->
+                    dispatchVaultAction(epoch, attempt, result)
+                }
+            }
+            "send_lock_vault" -> {
+                val epoch = effect.getLong("epoch")
+                val attempt = effect.getLong("attempt")
+                val paired = Pairing.fromJson(effect.getJSONObject("pairing"))
+                async({ pc.lockVault(paired) }) { result ->
+                    dispatchVaultAction(epoch, attempt, result)
+                }
+            }
         }
+    }
+
+    private fun dispatchVaultAction(epoch: Long, attempt: Long, result: Result<Unit>) {
+        val ev = JSONObject().put("type", "vault_action_done")
+            .put("epoch", epoch)
+            .put("attempt", attempt)
+            .put("notifications", push.status())
+        result.onFailure { putError(ev, it) }
+        dispatch(ev)
     }
 
     private fun dispatchAnswer(epoch: Long, attempt: Long, result: Result<Outcome>) {
@@ -284,7 +338,13 @@ class Model(
     // --- Public API (unchanged for MainActivity, App, and JVM tests) ---
 
     fun shown() = dispatch(JSONObject().put("type", "shown"))
-    fun startScan() = dispatch(JSONObject().put("type", "start_scan"))
+    fun startScan(allowWarm: Boolean = false) =
+        dispatch(JSONObject().put("type", "start_scan").put("allowWarm", allowWarm))
+    fun warmUnlock(hours: Int, finger: Finger) {
+        activeFinger = finger
+        dispatch(JSONObject().put("type", "warm_unlock").put("hours", hours))
+    }
+    fun lockVault() = dispatch(JSONObject().put("type", "lock_vault"))
     fun cameraDenied() = dispatch(JSONObject().put("type", "camera_denied"))
     fun cancelPairing() = dispatch(JSONObject().put("type", "cancel_pairing"))
 
@@ -375,6 +435,9 @@ class Model(
             listChanged = json.getBoolean("listChanged"),
             busy = json.getBoolean("busy"),
             keysGone = json.getBoolean("keysGone"),
+            warmSeconds = json.intOrNull("warmSeconds"),
+            vaultOpen = json.optBoolean("vaultOpen", false),
+            vaultBusy = json.optBoolean("vaultBusy", false),
         )
         "approval" -> Screen.Approval(
             request = Request.fromModelJson(json.getJSONObject("request")),

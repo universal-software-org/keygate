@@ -25,6 +25,9 @@ cat > "$WORK/jobs" <<'J'
 all-rules-pairing|pairing|safety|ok|
 all-rules-requests|requests|safety|ok|
 all-rules-vault|vault|safety|ok|
+all-rules-warm|warm|safety|ok|
+reaches-warm-unlock|warm|neverWarmUnlocked|violation|
+reaches-warm-lock|warm|neverWarmLocked|violation|
 reaches-pairing|pairing|neverPaired|violation|
 reaches-address-change-during-pairing|pairing|neverChurn|violation|
 reaches-second-secret|pairing|neverSecondSecret|violation|
@@ -64,6 +67,10 @@ expired-request-offered|requests|noStaleOffered|violation|requests.filter(r => n
 open-vault-keeps-unlock|vault|unlockHonest|violation|unlock' = if (isOpen) 0 else unlock,==>unlock' = unlock,
 lock-not-told|vault|vaultAsTold|violation|      vault' = until,==>      vault' = if (isOpen) until else vault,
 refusals-not-throttled|vault|refusalThrottled|violation|val push = refusedAt == -1 or now >= refusedAt + REFUSAL_GAP==>val push = true
+warm-without-phone|warm|pairedOnly|violation|val until = if (armed and phone != "none") now + VAULT_TIME else 0==>val until = if (armed) now + VAULT_TIME else 0
+warm-removal-keeps-offer|warm|pairedOnly|violation|told' = told, warmUntil' = 0, warmEpoch' = 0, toldWarm' = 0==>told' = told, warmUntil' = warmUntil, warmEpoch' = warmEpoch, toldWarm' = 0
+warm-stale-offered|warm|noStaleOffered|violation|def offeredWarm = if (phone == "none" or now >= warmUntil) 0 else warmEpoch==>def offeredWarm = if (phone == "none") 0 else warmEpoch
+warm-action-flips-vault|warm|vaultAsTold|violation|requests' = requests, closed' = closed, waiters' = waiters, vault' = vault, warmUntil' = warmUntil==>requests' = requests, closed' = closed, waiters' = waiters, vault' = if (isUnlock) now + VAULT_TIME else 0, warmUntil' = warmUntil
 J
 
 if [ -n "${ONLY:-}" ]; then awk -F'|' -v only=" $ONLY " 'index(only, " " $1 " ")' "$WORK/jobs" > "$WORK/some"; mv "$WORK/some" "$WORK/jobs"; fi

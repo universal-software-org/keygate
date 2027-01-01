@@ -1,6 +1,6 @@
 # keygate Mobile App State Machine Rules
 
-**Status: approved by the user on 2026-12-31.** This file and `app.qnt` are locked by hash in `spec.lock`, and
+**Status: approved by the user on 2027-01-01 (warm phone unlock, refresh, and lock-now rules; before that 2026-12-31).** This file and `app.qnt` are locked by hash in `spec.lock`, and
 `crates/keygate-app` has to follow them. A failing check is never fixed by loosening a rule.
 
 The mobile app (`crates/keygate-app`, bound to thin native UIs on Android and iOS) owns all screen state, tap guards,
@@ -43,6 +43,7 @@ reveal server or key details.
 | 7 | `epochDropsStaleCallbacks` | Unpairing (`remove`, gated by `Remove` screen + tap guard) increments `epoch`, clears pairing, `storedList`, `snapList`, `snapReq`, and `open`. Any callback (`fetchDone`, `fetchFailed`, `fingerDone`, `confirmListDone`, `answerDone`) with `cbEpoch != epoch` (or while unpaired) is ignored and leaves pairing, stored/snapshot state, open request, and screen unchanged. | Late network or biometric callbacks from a previous pairing mutating the app, re-pairing it, or carrying over an old PC's trusted list after unpair. |
 | 8 | `lockScreenRedactsDetails` | On a locked screen (`locked == true`), notification text carries no server name, key name, or refusal detail (`detailShown == false`). A quiet push (`quiet == true`) never shows a notification when none was up, and never shows `Unknown` on a failed fetch. | Leaking SSH hostnames/keys on a locked phone or waking the user for a quiet/failed background fetch. |
 | 9 | `onlyPcOutcomeSaysSigned` | `ending == "signed"` occurs ONLY when `answerDone` receives `Outcome::Signed` for an in-flight **approval** (never a denial) in the current `epoch` for the open request — never while sending, on gone/expired closure, on `Refused`/`Gone`/`NotAccepted`/`NoAnswer`, or on network error. | Telling the user a login was signed when the PC did not confirm it. |
+| 10 | `warmUnlockGuarded` | Phone vault **Unlock** / **Refresh** (1, 4, 8, or 20h) and **Lock now** (confirmation tap) are gated by the 500 ms tap guard and current `epoch`, cannot start while an approval or list-confirmation biometric prompt is active, and never show the vault as unlocked until the PC confirms via a fresh `state` snapshot. Unlocking or refreshing never approves a waiting request. | Tap-jacking a remote unlock/lock, racing two biometric prompts, stale-epoch vault callbacks mutating state, or falsely displaying an unlocked vault. |
 
 ## What is assumed of the native shell
 The Rust model enforces all state transitions, guards, and redaction rules, while the native shell (Android/iOS) is

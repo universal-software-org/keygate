@@ -210,6 +210,7 @@ fn attempt() -> Attempt {
         approval: point(5).to_vec(),
         connection: point(6).to_vec(),
         name: "Pixel".into(),
+        unlock: None,
     }
 }
 
@@ -1318,7 +1319,7 @@ fn a_version_1_vault_is_written_as_version_2_at_the_next_unlock_and_no_key_file_
     rig.answer(None);
     assert_eq!((last_news(&rig), asked(&rig), rig.broker.vault_keys()), (News::Ok, 1, 2));
     let (vault, keys) = read(&dir).unwrap();
-    assert_eq!(std::fs::read(files::vault_path(&dir)).unwrap()[13], 2);
+    assert_eq!(std::fs::read(files::vault_path(&dir)).unwrap()[13], 3);
     assert_eq!((vault.phone, vault.entries, keys.len()), (v2.phone, v2.entries, 2));
     assert_eq!(before, [0, 1].map(|k| std::fs::read(files::key_path(&dir, &public(k))).unwrap()));
     // The phone approves with it.

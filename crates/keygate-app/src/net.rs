@@ -31,6 +31,37 @@ pub fn push_token(token: &str) -> Result<Vec<u8>, Refusal> {
     frame(&ClientMessage::PushToken { token: token.into(), kind: None, env: None })
 }
 
+pub fn lock_vault() -> Result<Vec<u8>, Refusal> {
+    frame(&ClientMessage::LockVault {})
+}
+
+/// Builds the encrypted `warm_unlock` frame from the decrypted RSA-OAEP offer plaintext (`S || host_pub || epoch`).
+pub fn warm_unlock(offer_plain: &[u8], pairing: &[u8], nonce: &[u8], hours: u32) -> Result<Vec<u8>, Refusal> {
+    let offer = keygate_core::warm::OfferPlain::decode(offer_plain).map_err(|_| UNREADABLE)?;
+    let pairing: [u8; 16] = exact(pairing)?;
+    let nonce: [u8; 32] = exact(nonce)?;
+    let time = match hours {
+        1 => keygate_core::machine::VaultTime::Hour,
+        4 => keygate_core::machine::VaultTime::Hours4,
+        8 => keygate_core::machine::VaultTime::Hours8,
+        20 => keygate_core::machine::VaultTime::Hours20,
+        _ => return Err("That vault time is not offered."),
+    };
+    let mut eph_bytes = [0u8; 32];
+    let eph = loop {
+        getrandom::fill(&mut eph_bytes).map_err(|_| "The phone gave no random numbers.")?;
+        if let Ok(sk) = p256::SecretKey::from_slice(&eph_bytes) {
+            break sk;
+        }
+    };
+    let reply = keygate_core::warm::seal_reply(&offer, &pairing, &nonce, time, &eph).map_err(|_| UNREADABLE)?;
+    frame(&ClientMessage::WarmUnlock {
+        epoch: offer.epoch,
+        ephemeral_pub: reply.ephemeral_pub.to_vec(),
+        ciphertext: reply.ciphertext,
+    })
+}
+
 pub(crate) fn approve(id: &[u8], choice: u32, signature: &[u8]) -> Result<Vec<u8>, Refusal> {
     frame(&ClientMessage::Approve { id: id.to_vec(), choice, signature: signature.to_vec() })
 }

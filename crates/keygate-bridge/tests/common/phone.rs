@@ -153,7 +153,7 @@ impl Phone {
 
     pub fn pair_message(&self, secret: &[u8], name: &str) -> ClientMessage {
         let (approval, connection) = (point(self.approval), point(self.connection));
-        ClientMessage::Pair { secret: secret.to_vec(), approval, connection, name: name.into() }
+        ClientMessage::Pair { secret: secret.to_vec(), approval, connection, name: name.into(), unlock: None }
     }
 
     /// Sends its keys with the QR code's secret. `None`: refused.

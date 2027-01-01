@@ -70,11 +70,29 @@ export!(Java_org_universalsoftware_keygate_Core_pairingCode(
     text(env, pairing::code(&qr, &approval, &connection, &name))
 });
 
+export!(Java_org_universalsoftware_keygate_Core_pairingCodeWithUnlock(
+    env, qr: JString<'a>, approval: JByteArray<'a>, connection: JByteArray<'a>, name: JString<'a>, unlock: JByteArray<'a>
+) -> JString<'a> {
+    let (qr, name) = (string(env, &qr)?, string(env, &name)?);
+    let (approval, connection) = (take(env, &approval)?, take(env, &connection)?);
+    let unlock = if unlock.is_null() { None } else { Some(take(env, &unlock)?) };
+    text(env, pairing::code_with_unlock(&qr, &approval, &connection, &name, unlock.as_deref()))
+});
+
 export!(Java_org_universalsoftware_keygate_Core_pairMessage(
     env, qr: JString<'a>, approval: JByteArray<'a>, connection: JByteArray<'a>, name: JString<'a>) -> JByteArray<'a> {
     let (qr, name) = (string(env, &qr)?, string(env, &name)?);
     let (approval, connection) = (take(env, &approval)?, take(env, &connection)?);
     blob(env, pairing::message(&qr, &approval, &connection, &name))
+});
+
+export!(Java_org_universalsoftware_keygate_Core_pairMessageWithUnlock(
+    env, qr: JString<'a>, approval: JByteArray<'a>, connection: JByteArray<'a>, name: JString<'a>, unlock: JByteArray<'a>
+) -> JByteArray<'a> {
+    let (qr, name) = (string(env, &qr)?, string(env, &name)?);
+    let (approval, connection) = (take(env, &approval)?, take(env, &connection)?);
+    let unlock = if unlock.is_null() { None } else { Some(take(env, &unlock)?) };
+    blob(env, pairing::message_with_unlock(&qr, &approval, &connection, &name, unlock.as_deref()))
 });
 
 export!(Java_org_universalsoftware_keygate_Core_connectBytes(
@@ -111,6 +129,17 @@ export!(Java_org_universalsoftware_keygate_Core_deny(env, id: JByteArray<'a>) ->
 export!(Java_org_universalsoftware_keygate_Core_pushToken(env, token: JString<'a>) -> JByteArray<'a> {
     let token = string(env, &token)?;
     blob(env, net::push_token(&token))
+});
+
+export!(Java_org_universalsoftware_keygate_Core_lockVault(env) -> JByteArray<'a> {
+    blob(env, net::lock_vault())
+});
+
+export!(Java_org_universalsoftware_keygate_Core_warmUnlock(
+    env, offer_plain: JByteArray<'a>, pairing_id: JByteArray<'a>, nonce: JByteArray<'a>, hours: jint
+) -> JByteArray<'a> {
+    let (offer_plain, id, nonce) = (take(env, &offer_plain)?, take(env, &pairing_id)?, take(env, &nonce)?);
+    blob(env, net::warm_unlock(&offer_plain, &id, &nonce, u32::try_from(hours).unwrap_or(0)))
 });
 
 export!(Java_org_universalsoftware_keygate_Core_reply(env, payload: JByteArray<'a>) -> JString<'a> {

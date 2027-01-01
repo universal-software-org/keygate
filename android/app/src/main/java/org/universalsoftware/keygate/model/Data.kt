@@ -129,6 +129,35 @@ data class Refusal(val key: String, val locked: Boolean, val secondsAgo: Int) {
     }
 }
 
+data class WarmOffer(
+    val epoch: Long,
+    val ciphertext: ByteArray,
+    val nonce: ByteArray,
+    val secondsLeft: Int,
+) {
+    fun toJson(): JSONObject = JSONObject()
+        .put("epoch", epoch)
+        .put("ciphertext", b64(ciphertext))
+        .put("nonce", b64(nonce))
+        .put("secondsLeft", secondsLeft)
+
+    companion object {
+        fun fromStateJson(json: JSONObject): WarmOffer = WarmOffer(
+            json.getLong("epoch"),
+            unb64(json.getString("ciphertext")),
+            unb64(json.getString("nonce")),
+            json.getInt("seconds_left"),
+        )
+
+        fun fromModelJson(json: JSONObject): WarmOffer = WarmOffer(
+            json.getLong("epoch"),
+            unb64(json.getString("ciphertext")),
+            unb64(json.getString("nonce")),
+            json.getInt("secondsLeft"),
+        )
+    }
+}
+
 /** One answer to `list`. */
 data class Snapshot(
     val unlockedSeconds: Int?,
@@ -141,6 +170,8 @@ data class Snapshot(
     val unlockAsked: Int? = null,
     /** Refreshed endpoints advertised by the bridge on this authenticated fetch. */
     val endpoints: List<Endpoint> = emptyList(),
+    /** Armed warm phone-unlock offer, when enabled and armed. */
+    val warm: WarmOffer? = null,
 ) {
     fun toJson(): JSONObject = JSONObject()
         .put("unlockedSeconds", unlockedSeconds ?: JSONObject.NULL)
@@ -151,6 +182,7 @@ data class Snapshot(
         .put("changes", JSONArray(changes))
         .put("unlockAsked", unlockAsked ?: JSONObject.NULL)
         .put("endpoints", JSONArray(endpoints.map { it.toJson() }))
+        .put("warm", warm?.toJson() ?: JSONObject.NULL)
 
     companion object {
         fun parse(text: String): Snapshot {
@@ -161,6 +193,7 @@ data class Snapshot(
                 val port = obj.optInt("port", 0)
                 if (host.isNotEmpty() && port in 1..65535) Endpoint(host, port) else null
             } ?: emptyList()
+            val warm = json.optJSONObject("warm")?.let(WarmOffer::fromStateJson)
             return Snapshot(
                 json.intOrNull("unlocked_seconds"),
                 json.getInt("missing"),
@@ -170,6 +203,7 @@ data class Snapshot(
                 json.getJSONArray("changes").strings(),
                 json.intOrNull("unlock_seconds"),
                 eps,
+                warm,
             )
         }
 
@@ -182,6 +216,7 @@ data class Snapshot(
             json.optJSONArray("changes")?.strings() ?: emptyList(),
             json.intOrNull("unlockAsked"),
             json.optJSONArray("endpoints")?.objects()?.map(Endpoint::fromJson) ?: emptyList(),
+            json.optJSONObject("warm")?.let(WarmOffer::fromModelJson),
         )
 
         private fun request(json: JSONObject): Request {

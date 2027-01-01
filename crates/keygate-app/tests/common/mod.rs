@@ -84,7 +84,7 @@ pub fn state(requests: Vec<Request>) -> Vec<u8> {
 
 pub fn state_with(requests: Vec<Request>, keys: Vec<Key>) -> Vec<u8> {
     let vault = Vault { unlocked_seconds: Some(500), missing: 0 };
-    payload(&ServerMessage::State { vault, requests, keys, refused: None, unlock_seconds: None, endpoints: None })
+    payload(&ServerMessage::State { vault, requests, keys, refused: None, unlock_seconds: None, endpoints: None, warm: None })
 }
 
 pub fn payload(message: &ServerMessage) -> Vec<u8> {

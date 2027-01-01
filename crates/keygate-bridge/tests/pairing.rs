@@ -24,7 +24,8 @@ fn the_secret_pairs_once_and_only_while_the_pairing_is_open() {
     assert_eq!(phone.pair(&wrong, "Pixel"), None);
     assert_eq!(phone.pair(&SECRET[..31], "Pixel"), None);
     // Nor do broken keys or a name without end use it up.
-    let message = ClientMessage::Pair { secret: SECRET.into(), approval: vec![4; 64], connection: vec![4; 65], name: "a".into() };
+    let message =
+        ClientMessage::Pair { secret: SECRET.into(), approval: vec![4; 64], connection: vec![4; 65], name: "a".into(), unlock: None };
     assert!(matches!(phone.connect().unwrap().ask(&message), Some(ServerMessage::Error { .. })));
     assert_eq!(phone.pair(&SECRET, &"x".repeat(300)), None);
     assert!(bridge.nothing());

@@ -13,13 +13,21 @@ fn hex(s: &str) -> Vec<u8> {
 fn client() -> Vec<ClientMessage> {
     vec![
         ClientMessage::Auth { signature: vec![1; 70] },
-        ClientMessage::Pair { secret: vec![2; 32], approval: vec![4; 65], connection: vec![4; 65], name: "Pixel".into() },
+        ClientMessage::Pair {
+            secret: vec![2; 32],
+            approval: vec![4; 65],
+            connection: vec![4; 65],
+            name: "Pixel".into(),
+            unlock: Some(vec![7; 294]),
+        },
         ClientMessage::PairStatus { signature: vec![3; 71] },
         ClientMessage::List {},
         ClientMessage::Approve { id: vec![5; 16], choice: 3600, signature: vec![6; 72] },
         ClientMessage::Deny { id: vec![5; 16] },
         ClientMessage::PushToken { token: "fcm:token".into(), kind: None, env: None },
         ClientMessage::PushToken { token: "a".repeat(64), kind: Some(PushKind::Apns), env: Some(PushEnv::Production) },
+        ClientMessage::WarmUnlock { epoch: 5, ephemeral_pub: vec![4; 65], ciphertext: vec![9; 76] },
+        ClientMessage::LockVault {},
     ]
 }
 
@@ -50,6 +58,7 @@ fn server() -> Vec<ServerMessage> {
             refused: refused.clone(),
             unlock_seconds: Some(90),
             endpoints: None,
+            warm: None,
         },
         ServerMessage::State {
             vault,
@@ -58,6 +67,7 @@ fn server() -> Vec<ServerMessage> {
             refused,
             unlock_seconds: None,
             endpoints: Some(vec!["192.168.1.5:7390".into(), "pc.local:7390".into()]),
+            warm: Some(WarmOffer { epoch: 3, ciphertext: vec![8; 256], nonce: vec![9; 32], seconds_left: 7200 }),
         },
         ServerMessage::Result { outcome: Outcome::NotAccepted },
         ServerMessage::Error { error: ErrorCode::Denied },

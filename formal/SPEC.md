@@ -1,6 +1,6 @@
 # keygate approval rules
 
-**Status: approved by the user on 2026-12-30 (shared keys; before that 2026-12-27: one vault for PC and phone; cross-platform native Unix session & hardware touch wording).** This file and `keygate.qnt` are locked by
+**Status: approved by the user on 2027-01-01 (warm split-secret phone unlock; before that 2026-12-30: shared keys).** This file and `keygate.qnt` are locked by
 hash in `spec.lock`, and the code has to follow them. A failing check is never fixed by loosening a rule.
 
 keygate holds SSH keys and signs login requests. These rules say when it may sign.
@@ -13,10 +13,10 @@ needs your approval, on the PC or on the paired phone, or a window you opened be
 - **Proof:** a single-use message signed by the session's key. It shows which session a request comes from.
 - **Hello (hardware touch):** the platform's per-use hardware gesture that derives a deterministic key-wrapping secret (Windows Hello on Windows, FIDO2 `hmac-secret` on Linux, Secure Enclave Touch ID on macOS).
 - **Vault:** what holds the keys. One Hello touch unlocks it for the time you pick: 1, 4, 8 or 20 hours. It locks when that time is up, on
-  "Lock now" and when keygate quits. Locking the screen does not lock it. "Refresh" is one more touch, which starts the time you pick from now.
+  "Lock now" (on the PC or the phone), on "Lock until Hello", and when keygate quits. Locking the screen does not lock it. "Refresh" is one more touch (PC Hello, or phone biometric while warm unlock is armed), which starts the time you pick from now without ending open windows.
+- **Warm phone unlock:** an optional capability enabled during pairing (and removable anytime on the PC with Hello). Each PC Hello Unlock or Refresh arms a warm split secret in keygate's process memory for a fixed 72-hour deadline (never extended by the phone), covering only the keys sealed at that Hello touch. While armed, the paired phone can unlock or refresh the vault for 1, 4, 8 or 20 hours (capped by the 72-hour warm deadline) with one per-use strong biometric touch. "Lock now" keeps warm unlock armed (rotating its epoch so prior replies cannot replay); "Lock until Hello", keygate exit, phone removal, disabling phone unlock, and warm expiry destroy it.
 - **Row:** one request waiting for your answer. It is on the PC's screen and on the phone at the same time, and the first answer counts, also a
-  denial. While the screen is locked it is only on the phone; while the vault is locked it is only on the PC, where you have to unlock the vault
-  first. It waits at most 100 seconds in all.
+  denial. While the screen is locked it is only on the phone; while the vault is locked it waits on the PC (if the screen is unlocked) or waits for warm phone unlock (if the screen is locked, warm unlock is armed, and the warm blob offers that key). Otherwise it is refused. It waits at most 100 seconds in all.
 - **Click:** on the PC, with the vault unlocked, Once or a time on one row, or "Approve ticked" for several. Each key in it then needs one Hello touch.
 - **Phone approval:** on the paired phone, Once or a time for one row, signed with your fingerprint. The signature covers that row, that choice
   and whether the key is shared.
@@ -42,11 +42,12 @@ needs your approval, on the PC or on the paired phone, or a window you opened be
 | 7 | `noApprovalLocked` | While the screen is locked, no row can be answered on the PC, no click is pending there and nothing can be approved there. The phone can still approve. What still waits on the phone when you unlock the screen is then on the PC as well, where it needs a click and Hello like any other. Open windows keep working if the lock setting is "keep" (the default you chose); if it is "end", there are none while the screen is locked, and the phone cannot open one. | Someone at the locked PC approving a request. |
 | 8 | `batchOnceOnly` | Only a time picked on a row itself opens a window, on the PC or on the phone, and only for that row's key and server, and its session unless the key is shared. "Approve ticked" and Once never do. | One click on several rows giving away hours of access. |
 | 9 | `nothingLate` | A row is never signed after its time ran out, even if Hello finishes, or the phone's answer arrives, later. | An old request being signed after you stopped expecting it. |
-| 10 | `managedKeys` | A removed key never signs and has no windows. Managing a key signs nothing, refuses everything that waits for that key, also on the phone, and ends its windows. The phone cannot use that key again until the vault's next Hello touch. | A removed key that still works, a window that outlives the settings it was opened under, or a Hello touch meant for a settings change approving a login. |
-| 11 | `vaultBacked` | Nothing at all is signed while the vault is locked: not by a click, not by the phone, not by a window. The phone also cannot use a key that was changed since the vault's Hello touch. An unlocked vault alone never signs anything. | Keygate saying "locked" while an agent can still log in, or unlocking in the morning counting as approval for the day. |
-| 12 | `vaultBounded` | The vault locks no later than the time you picked at its last Hello touch, which is at most 20 hours. Using it never extends that. While it is locked there are no windows, no click is pending and nothing can be answered on the phone. | Keys staying available for days, or longer than you chose. |
-| 13 | `pairedOnly` | A phone you removed approves nothing, and nothing waits on it. | A lost or replaced phone that still works. |
-| 14 | `rowsVisible` | A request that waits can be answered somewhere, on the PC or on the phone. If that ends, it is refused. | An agent hanging on a request that nobody can see. |
+| 10 | `managedKeys` | A removed key never signs and has no windows. Managing a key signs nothing, refuses everything that waits for that key, also on the phone, and ends its windows. The phone cannot use that key again — even after a warm phone unlock — until the vault's next PC Hello touch. | A removed key that still works, a window that outlives the settings it was opened under, a stale key reappearing after phone unlock, or a Hello touch meant for a settings change approving a login. |
+| 11 | `vaultBacked` | Nothing at all is signed while the vault is locked: not by a click, not by the phone, not by a window. Opening the vault requires either a PC Hello touch or a valid warm phone unlock within its chosen time. The phone also cannot use a key that was changed since the last PC Hello touch. An unlocked vault alone never signs anything. | Keygate saying "locked" while an agent can still log in, or unlocking (on PC or phone) counting as approval for the day. |
+| 12 | `vaultBounded` | The vault locks no later than the time you picked at its last unlock or refresh (at most 20 hours, and never past the 72-hour warm deadline when opened from the phone). Using it never extends that. While it is locked there are no windows, no click is pending and nothing can be approved on the phone. | Keys staying available for days, or longer than you chose. |
+| 13 | `pairedOnly` | A phone you removed approves nothing, unlocks nothing, and nothing waits on it. | A lost or replaced phone that still works. |
+| 14 | `rowsVisible` | A request that waits can be answered somewhere: on the PC, on the phone, or waiting for an armed warm phone unlock that offers its key. If that ends, it is refused. | An agent hanging on a request that nobody can see or unlock for. |
+| 15 | `warmBounded` | Warm phone unlock is armed only while a phone is paired with phone unlock enabled, only after a PC Hello touch, and never past the fixed 72-hour warm deadline from that Hello touch. A phone unlock or refresh requires a fresh per-epoch biometric proof for the exact chosen time, works at most once per epoch, never extends the warm deadline, never offers keys changed since the last PC Hello touch, and never signs a row or opens a window. | Cold unlock from disk, unbounded remote unlock without PC Hello, replayed unlock messages after Lock now, altered unlock durations, or unlocking approving a waiting login. |
 
 A window can end before the time you picked for it, because the vault locks. If you refresh the vault before that, the window keeps its own time.
 
@@ -63,8 +64,9 @@ A shared key still needs a valid proof and its pinned server (rule 4): a program
 Every order of events with 2 sessions, 2 keys (one shared, one not), 2 servers, 3 proofs and 4 time steps, with the lock setting both ways, every choice of rows for a
 click or a denial, and either key being changed, removed and put back at any moment. It is searched in two parts:
 
-- **Starting with a phone and a locked vault, 2 requests:** unlocking, refreshing and locking the vault at any moment, removing the phone, and
+- **Starting with a phone and a locked vault, 2 requests (warm phone unlock off):** unlocking, refreshing and locking the vault at any moment, removing the phone, and
   messages in its name that arrive late, twice or with another choice than it signed.
+- **Starting with a phone and warm phone unlock enabled, 1 request:** PC Hello unlock arming the warm state, soft "Lock now" (on PC or phone) vs hard "Lock until Hello", disabling phone unlock, removing the phone, managing a key across a soft lock, warm expiry, phone unlock and refresh (plus late, replayed, or altered unlock messages), and a request arriving while both screen and vault are locked.
 - **Without a phone, 3 requests:** the vault is unlocked at the start and can lock at any moment, but is not unlocked again.
 
 The vault and every window can be given 1 or 2 time steps, standing for a short and a long time; a row waits 2 steps.

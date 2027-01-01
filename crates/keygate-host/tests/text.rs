@@ -214,7 +214,7 @@ fn vault() -> VaultView {
 }
 
 fn phone() -> PhoneView {
-    PhoneView { name: "Pixel".into(), missing: 0, notifications: true }
+    PhoneView { name: "Pixel".into(), missing: 0, notifications: true, warm_enabled: false, warm_until: None }
 }
 
 #[test]

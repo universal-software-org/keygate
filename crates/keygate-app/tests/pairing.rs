@@ -58,7 +58,8 @@ fn the_pairing_code_is_the_documented_one() {
 fn the_pair_message_carries_the_secret_and_both_keys() {
     let frame = pairing::message(QR, &point(2), &point(3), "Pixel").unwrap();
     let message: ClientMessage = decode(&frame[4..]).unwrap();
-    let wanted = ClientMessage::Pair { secret: vec![1; 32], approval: point(2), connection: point(3), name: "Pixel".into() };
+    let wanted =
+        ClientMessage::Pair { secret: vec![1; 32], approval: point(2), connection: point(3), name: "Pixel".into(), unlock: None };
     assert_eq!(message, wanted);
 }
 

@@ -64,7 +64,7 @@ pub enum ClientMessage {
         #[serde(with = "base64")]
         signature: Vec<u8>,
     },
-    /// Only while a pairing is open: the QR code's secret and the phone's two public keys.
+    /// Only while a pairing is open: the QR code's secret and the phone's public keys.
     Pair {
         #[serde(with = "base64")]
         secret: Vec<u8>,
@@ -73,6 +73,8 @@ pub enum ClientMessage {
         #[serde(with = "base64")]
         connection: Vec<u8>,
         name: String,
+        #[serde(default, skip_serializing_if = "Option::is_none", with = "base64::option")]
+        unlock: Option<Vec<u8>>,
     },
     PairStatus {
         #[serde(with = "base64")]
@@ -98,6 +100,16 @@ pub enum ClientMessage {
         #[serde(default, skip_serializing_if = "Option::is_none")]
         env: Option<PushEnv>,
     },
+    /// Encrypted warm unlock/refresh reply (opaque to the bridge).
+    WarmUnlock {
+        epoch: u64,
+        #[serde(with = "base64")]
+        ephemeral_pub: Vec<u8>,
+        #[serde(with = "base64")]
+        ciphertext: Vec<u8>,
+    },
+    /// Request soft "Lock now" from the paired phone.
+    LockVault {},
 }
 
 /// Which push service a phone's token belongs to. Omitted on the wire for legacy FCM clients.
@@ -155,6 +167,17 @@ pub struct Vault {
     pub unlocked_seconds: Option<u32>,
     /// Keys that the open vault does not offer.
     pub missing: u32,
+}
+
+/// Armed warm phone-unlock offer forwarded opaquely by the bridge.
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+pub struct WarmOffer {
+    pub epoch: u64,
+    #[serde(with = "base64")]
+    pub ciphertext: Vec<u8>,
+    #[serde(with = "base64")]
+    pub nonce: Vec<u8>,
+    pub seconds_left: u32,
 }
 
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
@@ -230,6 +253,9 @@ pub enum ServerMessage {
         /// Omitted when empty or unknown; older apps ignore unknown fields.
         #[serde(default, skip_serializing_if = "Option::is_none")]
         endpoints: Option<Vec<String>>,
+        /// Armed warm phone-unlock offer, when enabled and armed. Omitted when disarmed; older apps ignore unknown fields.
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        warm: Option<WarmOffer>,
     },
     Result {
         outcome: Outcome,

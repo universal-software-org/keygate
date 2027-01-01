@@ -166,6 +166,7 @@ mod tests {
             changes: vec![],
             unlock_asked: None,
             endpoints: vec![],
+            warm: None,
         };
         let n = Notice::of(Some(&snap));
         let unlocked = n.text(false).unwrap();

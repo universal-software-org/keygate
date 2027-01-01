@@ -319,7 +319,7 @@ impl Message {
 
 /// Test phone `n` under its `pairing`th pairing. Phones take turns.
 fn paired_phone(pairing: u8) -> Phone {
-    Phone { pairing: [pairing; 16], key: phone(phone_number(pairing)).key }
+    Phone { pairing: [pairing; 16], key: phone(phone_number(pairing)).key, allow_warm: false }
 }
 
 fn phone_number(pairing: u8) -> u8 {
@@ -1318,6 +1318,7 @@ impl Checker {
                     self.held.remove(&key_index(key));
                 }
                 Action::WipeVault => self.vault_held.clear(),
+                Action::WipeWarm => {}
                 Action::WipeKey(key) => {
                     self.vault_held.remove(&key_index(key));
                 }

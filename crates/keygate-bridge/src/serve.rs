@@ -340,8 +340,8 @@ fn converse(shared: &Shared, id: u64, tls: &mut Tls, fingerprint: &[u8; 32]) {
                 None => deny(shared, tls),
             }
         }
-        Some(ClientMessage::Pair { secret, approval, connection, name }) => {
-            pair(shared, tls, fingerprint, secret, approval, connection, name);
+        Some(ClientMessage::Pair { secret, approval, connection, name, unlock }) => {
+            pair(shared, tls, fingerprint, secret, approval, connection, name, unlock);
         }
         Some(ClientMessage::PairStatus { signature }) => {
             let status = shared.state().candidate.as_ref().and_then(|c| {
@@ -374,12 +374,16 @@ fn pair(
     approval: Vec<u8>,
     connection: Vec<u8>,
     name: String,
+    unlock: Option<Vec<u8>>,
 ) {
     let Ok(point) = <[u8; 65]>::try_from(connection.as_slice()) else {
         send(tls, &ServerMessage::Error { error: ErrorCode::Bad });
         return;
     };
-    if approval.len() != 65 || name.len() > MAX_NAME {
+    if approval.len() != 65
+        || name.len() > MAX_NAME
+        || unlock.as_ref().is_some_and(|u| u.len() > keygate_core::warm::MAX_UNLOCK_SPKI)
+    {
         send(tls, &ServerMessage::Error { error: ErrorCode::Bad });
         return;
     }
@@ -391,7 +395,7 @@ fn pair(
             pairing.used = true;
             *candidate = Some(Candidate { connection: point, state: PairState::Waiting, pairing: [0; 16] });
             let frozen = pairing.frozen_address.clone().unwrap_or_else(|| address.clone());
-            Attempt { secret, fingerprint: fingerprint.to_vec(), address: frozen, approval, connection, name }
+            Attempt { secret, fingerprint: fingerprint.to_vec(), address: frozen, approval, connection, name, unlock }
         })
     };
     let Some(attempt) = attempt else { return deny(shared, tls) };
@@ -417,6 +421,36 @@ fn serve_phone(shared: &Shared, tls: &mut Tls, pairing: &[u8; 16]) {
                 true => ServerMessage::Ok {},
                 false => ServerMessage::Error { error: ErrorCode::Bad },
             },
+            ClientMessage::WarmUnlock { epoch, ephemeral_pub, ciphertext } => {
+                match <[u8; 65]>::try_from(ephemeral_pub.as_slice()) {
+                    Ok(ephemeral_pub) if ciphertext.len() == keygate_core::warm::REPLY_CIPHER_LEN => {
+                        let offered = shared
+                            .state()
+                            .warm
+                            .as_ref()
+                            .is_some_and(|(o, until)| Instant::now() < *until && o.epoch == epoch);
+                        if !offered {
+                            ServerMessage::Result { outcome: Outcome::Gone }
+                        } else if shared.tell(&FromBridge::WarmUnlock { epoch, ephemeral_pub, ciphertext }) {
+                            shared.wait_until(Duration::from_secs(5), |s| {
+                                s.warm.as_ref().is_none_or(|(o, _)| o.epoch != epoch)
+                            });
+                            ServerMessage::Ok {}
+                        } else {
+                            ServerMessage::Result { outcome: Outcome::NotAccepted }
+                        }
+                    }
+                    _ => ServerMessage::Error { error: ErrorCode::Bad },
+                }
+            }
+            ClientMessage::LockVault {} => {
+                if shared.tell(&FromBridge::LockVault) {
+                    shared.wait_until(Duration::from_secs(2), |s| s.vault.is_none());
+                    ServerMessage::Ok {}
+                } else {
+                    ServerMessage::Result { outcome: Outcome::NotAccepted }
+                }
+            }
             _ => ServerMessage::Error { error: ErrorCode::Bad },
         };
         // Waiting for keygate is not the phone's time.
@@ -457,5 +491,13 @@ fn list(state: &State) -> ServerMessage {
             seconds_ago: now.duration_since(at).as_secs() as u32,
         }),
         endpoints: (!state.advertised_endpoints.is_empty()).then(|| state.advertised_endpoints.clone()),
+        warm: state.warm.as_ref().filter(|(_, until)| *until > now).map(|(o, until)| {
+            keygate_wire::phone::WarmOffer {
+                epoch: o.epoch,
+                ciphertext: o.ciphertext.clone(),
+                nonce: o.nonce.to_vec(),
+                seconds_left: seconds(*until),
+            }
+        }),
     }
 }

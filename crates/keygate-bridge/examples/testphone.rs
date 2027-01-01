@@ -50,6 +50,7 @@ fn pair(dir: &Path, text: &str) -> Result<(), String> {
         approval: point(phone.approval),
         connection: point(phone.connection),
         name: "TestPhone".into(),
+        unlock: None,
     };
     println!("code {}", pairing::code(&attempt));
     phone.pair(&qr.secret, "TestPhone").ok_or("the bridge refused")?;

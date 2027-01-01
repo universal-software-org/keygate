@@ -39,7 +39,7 @@ fn read(text: &str) -> Result<(Qr, &str), Refusal> {
     Ok((qr, address))
 }
 
-fn attempt(qr: &str, approval: &[u8], connection: &[u8], name: &str) -> Result<Attempt, Refusal> {
+fn attempt(qr: &str, approval: &[u8], connection: &[u8], name: &str, unlock: Option<&[u8]>) -> Result<Attempt, Refusal> {
     let (qr, address) = read(qr)?;
     if approval.len() != 65 || connection.len() != 65 {
         return Err("The phone's keys are not of the right kind.");
@@ -47,6 +47,15 @@ fn attempt(qr: &str, approval: &[u8], connection: &[u8], name: &str) -> Result<A
     if name.len() > MAX_NAME {
         return Err("The phone's name is too long.");
     }
+    let unlock = match unlock {
+        None => None,
+        Some(bytes) => {
+            if keygate_core::warm::Rsa2048PublicKey::from_spki_der(bytes).is_err() {
+                return Err("The phone's unlock key is not of the right kind.");
+            }
+            Some(bytes.to_vec())
+        }
+    };
     Ok(Attempt {
         secret: qr.secret.to_vec(),
         fingerprint: qr.fingerprint.to_vec(),
@@ -54,17 +63,41 @@ fn attempt(qr: &str, approval: &[u8], connection: &[u8], name: &str) -> Result<A
         approval: approval.to_vec(),
         connection: connection.to_vec(),
         name: name.into(),
+        unlock,
     })
 }
 
 /// The 12 characters the user compares with the PC's.
 pub fn code(qr: &str, approval: &[u8], connection: &[u8], name: &str) -> Result<String, Refusal> {
-    attempt(qr, approval, connection, name).map(|a| pairing::code(&a))
+    attempt(qr, approval, connection, name, None).map(|a| pairing::code(&a))
+}
+
+/// The 12 characters the user compares with the PC's, including an opt-in warm unlock key.
+pub fn code_with_unlock(
+    qr: &str,
+    approval: &[u8],
+    connection: &[u8],
+    name: &str,
+    unlock: Option<&[u8]>,
+) -> Result<String, Refusal> {
+    attempt(qr, approval, connection, name, unlock).map(|a| pairing::code(&a))
 }
 
 /// The `pair` frame.
 pub fn message(qr: &str, approval: &[u8], connection: &[u8], name: &str) -> Result<Vec<u8>, Refusal> {
-    let a = attempt(qr, approval, connection, name)?;
-    let message = ClientMessage::Pair { secret: a.secret, approval: a.approval, connection: a.connection, name: a.name };
+    message_with_unlock(qr, approval, connection, name, None)
+}
+
+/// The `pair` frame, optionally carrying the phone's RSA-2048 warm unlock public key.
+pub fn message_with_unlock(
+    qr: &str,
+    approval: &[u8],
+    connection: &[u8],
+    name: &str,
+    unlock: Option<&[u8]>,
+) -> Result<Vec<u8>, Refusal> {
+    let a = attempt(qr, approval, connection, name, unlock)?;
+    let message =
+        ClientMessage::Pair { secret: a.secret, approval: a.approval, connection: a.connection, name: a.name, unlock: a.unlock };
     encode(&message).map_err(|_| "The message is too large.")
 }

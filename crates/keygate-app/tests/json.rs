@@ -13,7 +13,8 @@ fn the_state_text_is_the_one_the_app_is_tested_with() {
     let vault = Vault { unlocked_seconds: Some(500), missing: 1 };
     let refused = Some(Refused { key: public(1), locked: true, seconds_ago: 12 });
     let requests = vec![Request { shared: true, ..request(0, 0) }, unknown, bad];
-    let message = ServerMessage::State { vault, requests, keys: keys(), refused, unlock_seconds: Some(90), endpoints: None };
+    let message =
+        ServerMessage::State { vault, requests, keys: keys(), refused, unlock_seconds: Some(90), endpoints: None, warm: None };
     let state = check::state(&payload(&message), &known(), &phone(), CLOCK).unwrap();
     let mut value = json::state(&state);
     // Handles count up across the process; the file holds fixed ones.

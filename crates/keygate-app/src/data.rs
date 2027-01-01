@@ -63,6 +63,16 @@ pub struct Request {
     pub shared: bool,
 }
 
+/// Armed warm phone-unlock offer in a snapshot. `ciphertext` and `nonce` are base64-encoded bytes.
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+pub struct WarmOffer {
+    pub epoch: u64,
+    pub ciphertext: String,
+    pub nonce: String,
+    #[serde(rename = "secondsLeft")]
+    pub seconds_left: u32,
+}
+
 /// One answer to `list`.
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
 pub struct Snapshot {
@@ -82,4 +92,6 @@ pub struct Snapshot {
     pub unlock_asked: Option<u32>,
     #[serde(default)]
     pub endpoints: Vec<Endpoint>,
+    #[serde(default)]
+    pub warm: Option<WarmOffer>,
 }

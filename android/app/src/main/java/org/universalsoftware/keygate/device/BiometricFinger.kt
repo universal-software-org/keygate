@@ -35,6 +35,23 @@ class BiometricFinger(private val context: Context, private val keys: DeviceKeys
         }
     }
 
+    override fun decrypt(ciphertext: ByteArray, title: String, detail: String, done: (ByteArray?) -> Unit) {
+        val cipher = try {
+            keys.unlockCipher()
+        } catch (e: GeneralSecurityException) {
+            return done(null)
+        }
+        ask(title, detail, BiometricPrompt.CryptoObject(cipher)) { result ->
+            val unlocked = result?.cryptoObject?.cipher
+            val plain = try {
+                unlocked?.doFinal(ciphertext)
+            } catch (e: GeneralSecurityException) {
+                null
+            }
+            done(plain)
+        }
+    }
+
     override fun confirm(title: String, done: (Boolean) -> Unit) = ask(title, "Keygate", null) { done(it != null) }
 
     private fun ask(

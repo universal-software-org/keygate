@@ -15,20 +15,25 @@ module keygate {
   pure def signer(p) = if (p == 0) "none" else if (p == 3) "s2" else "s1"
   // How long a row waits for an answer (100 seconds in the app).
   pure val ROW_TIME = 2
-  // The times the user can pick for the vault, counted from its Hello touch (1, 4, 8 and 20 hours in the app).
+  // The times the user can pick for the vault, counted from its unlock/refresh (1, 4, 8 and 20 hours in the app).
   pure val VAULT_TIMES = Set(1, 2)
+  // Fixed warm phone-unlock deadline counted from the last PC Hello touch (72 hours in the app; never extended by the phone).
+  pure val WARM_TIME = 2
+  pure val MAX_WARM_EPOCH = 2
   pure val MAX_TIME = 3
   // Requests in one run. Runs that start with a phone have far more cases to go through, so they have one request less. Runs without
   // a phone start with the vault unlocked, and do not unlock it again. These are limits of the search, not rules.
   pure val MAX_REQUESTS = 3
   pure val MAX_REQUESTS_PHONE = 2
+  pure val MAX_REQUESTS_WARM = 1
 
   // login: false for a forwarded connection or data that is not an SSH login.
   type Req = { id: int, s: str, k: str, h: str, login: bool }
   // One request that waits for an answer. pc, phone: where it can be answered now: on the PC's screen, on the phone, or on both.
+  // unlockWait: waiting on the phone to warm-unlock the vault while the PC screen is locked.
   // until is what keygate goes by; shown is when it really appeared, and only the rules read it. said is the choice the paired phone's approval key really signed
   // for this request (a time, 0 for Once, -1 for nothing yet). keygate only learns whether a message that claims a choice matches it.
-  type Row = { r: Req, until: int, shown: int, pc: bool, phone: bool, said: int }
+  type Row = { r: Req, until: int, shown: int, pc: bool, phone: bool, unlockWait: bool, said: int }
   type Window = { s: str, k: str, h: str, until: int }
   type Grant = { s: str, k: str, h: str, at: int, time: int }
 
@@ -45,6 +50,9 @@ module keygate {
   var windows: Set[Window]
   // until: when the vault locks (0 while it is locked). keys: those it offers to the phone. paired: whether there is a phone.
   var vault: { paired: bool, until: int, keys: Set[str] }
+  // Warm split-secret phone unlock state (RAM-only): allow is opt-in from pairing; until is fixed from last PC Hello;
+  // keys are the non-stale keys sealed at that Hello; epoch rotates on every Hello, soft/hard lock, and phone unlock.
+  var warm: { allow: bool, until: int, keys: Set[str], epoch: int }
 
   // --- what really happened: written by the user's actions, never read by keygate's decisions ---
   var arrived: int
@@ -53,18 +61,26 @@ module keygate {
   var chosen: Set[Req]      // the requests the user saw and chose in the last click, and has not taken back since
   var removed: Set[str]     // keys the user removed and has not put back
   var choseTime: int        // the time the user picked in that click
-  // touch: when the user last unlocked the vault with Hello (-1: not since it last locked). time: what the user picked then.
-  // stale: keys changed since then. gone: the user removed the phone.
-  var real: { touch: int, time: int, stale: Set[str], gone: bool }
+  // touch: when the user last unlocked/refreshed the vault (PC Hello or phone biometric; -1: not since it last locked).
+  // time: what the user picked then (capped by warm deadline when from phone).
+  // helloTouch: when the user last unlocked/refreshed with PC Hello (-1: never or cleared).
+  // stale: keys changed since helloTouch (survives soft lock). gone: the user removed the phone.
+  // phoneUnlock*: the phone's actual biometric unlock/refresh choice for the current epoch (-1 / 0 when none).
+  var real: { touch: int, time: int, helloTouch: int, stale: Set[str], gone: bool,
+              phoneUnlockEpoch: int, phoneUnlockTime: int }
   // The signatures given in this step ("none" = none), the key Hello was passed for, and what the user had chosen until then.
   // managed: the key that was changed, removed or put back in this step ("none" = none).
   var last: { how: str, signed: Set[Row], k: str, chosen: Set[Req], choseTime: int, opened: bool, managed: str }
 
   pure val NOSIG = { how: "none", signed: Set(), k: "none", chosen: Set(), choseTime: 0, opened: false, managed: "none" }
+  pure def minInt(a, b) = if (a < b) a else b
 
   def trusted(r) = r.s != "none" and r.h == pin(r.k)
   // Whether the phone can be asked about key k at time t.
   def usable(k, t) = vault.paired and vault.keys.contains(k) and t < vault.until
+  // Whether warm phone unlock is armed at time t (and offers key k).
+  def warmArmed(t) = vault.paired and warm.allow and t < warm.until
+  def warmUsable(k, t) = warmArmed(t) and warm.keys.contains(k)
   val isOpen = now < vault.until
   def covered(r) = isOpen and trusted(r) and windows.exists(w => (w.s == r.s or shared(r.k)) and w.k == r.k and w.h == r.h and now < w.until)
 
@@ -88,10 +104,13 @@ module keygate {
     grants' = Set(),
     nondet phone = Set(true, false).oneOf()
     nondet setting = Set(true, false).oneOf()
+    nondet allowWarm = Set(false).oneOf()
     all {
       endOnLock' = setting,
       vault' = { paired: phone, until: if (phone) 0 else 2, keys: if (phone) Set() else KEYS },
-      real' = { touch: if (phone) -1 else 0, time: if (phone) 0 else 2, stale: Set(), gone: false },
+      warm' = { allow: phone and allowWarm, until: 0, keys: Set(), epoch: 0 },
+      real' = { touch: if (phone) -1 else 0, time: if (phone) 0 else 2, helloTouch: if (phone) -1 else 0,
+                stale: Set(), gone: false, phoneUnlockEpoch: -1, phoneUnlockTime: 0 },
     },
     last' = NOSIG,
   }
@@ -101,8 +120,8 @@ module keygate {
     val s = if (usedProofs.contains(p)) "none" else signer(p)
     val r: Req = { id: arrived + 1, s: s, k: k, h: h, login: login }
     all {
-      arrived < (if (withPhone) MAX_REQUESTS_PHONE else MAX_REQUESTS),
-      vault' = vault, real' = real,
+      arrived < (if (warm.allow) MAX_REQUESTS_WARM else if (withPhone) MAX_REQUESTS_PHONE else MAX_REQUESTS),
+      vault' = vault, warm' = warm, real' = real,
       arrived' = arrived + 1,
       usedProofs' = if (p == 0) usedProofs else usedProofs.union(Set(p)),
       proofUses' = if (s != "none") proofUses.set(p, proofUses.get(p) + 1) else proofUses,
@@ -114,17 +133,20 @@ module keygate {
   }
 
   // Take a request from the queue: sign it if a window covers it. Otherwise it waits on the PC unless the screen is locked, and at the
-  // same time on the phone if the vault offers it the key. While the vault is locked it waits on the PC for the vault to be
-  // unlocked. If it can be shown nowhere, it is refused.
-  action serve(r) = all {
-    queue' = queue.exclude(Set(r)),
-    rows' = if (covered(r) or (locked and not(usable(r.k, now)))) rows
-      else rows.union(Set({ r: r, until: now + ROW_TIME, shown: now, pc: not(locked), phone: usable(r.k, now), said: -1 })),
-    last' = if (covered(r)) { ...NOSIG, how: "window", signed: Set({ r: r, until: now, shown: now, pc: false, phone: false, said: -1 }) } else NOSIG,
-    picked' = picked, pickedTime' = pickedTime, chosen' = chosen, choseTime' = choseTime,
-    now' = now, locked' = locked, endOnLock' = endOnLock, known' = known, removed' = removed, usedProofs' = usedProofs, windows' = windows,
-    vault' = vault, real' = real,
-    arrived' = arrived, proofUses' = proofUses, grants' = grants,
+  // same time on the phone if the vault offers it the key. While the vault is locked it waits on the PC (if unlocked) or waits for warm
+  // phone unlock (if the screen is locked and warm unlock is armed for this key). If it can be shown nowhere, it is refused.
+  action serve(r) = {
+    val canWaitUnlock = not(isOpen) and locked and warmUsable(r.k, now)
+    all {
+      queue' = queue.exclude(Set(r)),
+      rows' = if (covered(r) or (locked and not(usable(r.k, now)) and not(canWaitUnlock))) rows
+        else rows.union(Set({ r: r, until: now + ROW_TIME, shown: now, pc: not(locked), phone: usable(r.k, now), unlockWait: canWaitUnlock, said: -1 })),
+      last' = if (covered(r)) { ...NOSIG, how: "window", signed: Set({ r: r, until: now, shown: now, pc: false, phone: false, unlockWait: false, said: -1 }) } else NOSIG,
+      picked' = picked, pickedTime' = pickedTime, chosen' = chosen, choseTime' = choseTime,
+      now' = now, locked' = locked, endOnLock' = endOnLock, known' = known, removed' = removed, usedProofs' = usedProofs, windows' = windows,
+      vault' = vault, warm' = warm, real' = real,
+      arrived' = arrived, proofUses' = proofUses, grants' = grants,
+    }
   }
 
   // A window that was opened from another row also covers this one.
@@ -136,7 +158,7 @@ module keygate {
     last' = { ...NOSIG, how: "window", signed: Set(w) },
     pickedTime' = ofClick(picked.exclude(Set(w.r.id)).size(), pickedTime), choseTime' = ofClick(chosen.exclude(Set(w.r)).size(), choseTime),
     now' = now, locked' = locked, endOnLock' = endOnLock, known' = known, removed' = removed, usedProofs' = usedProofs, queue' = queue, windows' = windows,
-    vault' = vault, real' = real,
+    vault' = vault, warm' = warm, real' = real,
     arrived' = arrived, proofUses' = proofUses, grants' = grants,
   }
 
@@ -155,7 +177,7 @@ module keygate {
     choseTime' = time,
     last' = NOSIG,
     now' = now, locked' = locked, endOnLock' = endOnLock, known' = known, removed' = removed, usedProofs' = usedProofs, queue' = queue, rows' = rows,
-    windows' = windows, vault' = vault, real' = real,
+    windows' = windows, vault' = vault, warm' = warm, real' = real,
     arrived' = arrived, proofUses' = proofUses, grants' = grants,
   }
 
@@ -174,7 +196,7 @@ module keygate {
       chosen' = chosen.filter(r => r.k != k),
       pickedTime' = ofClick(picked.exclude(done.map(w => w.r.id)).size(), pickedTime), choseTime' = ofClick(chosen.filter(r => r.k != k).size(), choseTime),
       now' = now, locked' = locked, endOnLock' = endOnLock, known' = known, removed' = removed, usedProofs' = usedProofs, queue' = queue,
-      vault' = vault, real' = real,
+      vault' = vault, warm' = warm, real' = real,
     arrived' = arrived, proofUses' = proofUses,
     }
   }
@@ -190,7 +212,7 @@ module keygate {
       last' = NOSIG,
       pickedTime' = 0, choseTime' = 0,
       now' = now, locked' = locked, endOnLock' = endOnLock, known' = known, removed' = removed, usedProofs' = usedProofs, queue' = queue, windows' = windows,
-      vault' = vault, real' = real,
+      vault' = vault, warm' = warm, real' = real,
     arrived' = arrived, proofUses' = proofUses, grants' = grants,
     }
   }
@@ -204,13 +226,13 @@ module keygate {
     last' = NOSIG,
     pickedTime' = ofClick(picked.exclude(ws.map(w => w.r.id)).size(), pickedTime), choseTime' = ofClick(chosen.exclude(ws.map(w => w.r)).size(), choseTime),
     now' = now, locked' = locked, endOnLock' = endOnLock, known' = known, removed' = removed, usedProofs' = usedProofs, queue' = queue, windows' = windows,
-    vault' = vault, real' = real,
+    vault' = vault, warm' = warm, real' = real,
     arrived' = arrived, proofUses' = proofUses, grants' = grants,
   }
 
   // With the vault unlocked, the user changes ("change"), removes ("remove") or puts back ("restore") key k and passes Hello for that. It is not a click
   // on rows: everything that waits for this key, also on the phone, is refused, its windows end, and the vault no longer offers it to the
-  // phone. Not while a click waits for Hello.
+  // phone (including across warm phone unlocks). Not while a click waits for Hello.
   action manage(k, what) = {
     val after = if (what == "remove") known.exclude(Set(k)) else known.union(Set(k))
     all {
@@ -225,7 +247,8 @@ module keygate {
       windows' = windows.filter(w => w.k != k),
       grants' = grants.filter(g => g.k != k),
       vault' = { ...vault, keys: vault.keys.exclude(Set(k)) },
-      real' = { ...real, stale: if (real.touch >= 0) real.stale.union(Set(k)) else Set() },
+      warm' = { ...warm, keys: warm.keys.exclude(Set(k)) },
+      real' = { ...real, stale: if (real.helloTouch >= 0) real.stale.union(Set(k)) else Set() },
       last' = { ...NOSIG, managed: k },
       picked' = picked, pickedTime' = pickedTime, chosen' = chosen, choseTime' = choseTime,
       now' = now, locked' = locked, endOnLock' = endOnLock, usedProofs' = usedProofs, arrived' = arrived, proofUses' = proofUses,
@@ -233,22 +256,35 @@ module keygate {
   }
 
   // Time passes: windows and rows end, and the vault locks when its time is up. That ends every window and takes back a click that
-  // waits for Hello; what waits stays on the PC for the vault to be unlocked, and is refused if the screen is locked.
+  // waits for Hello; what waits stays on the PC for the vault to be unlocked, or waits for an armed warm phone unlock if the screen is locked.
   action tick = {
     val stays = now + 1 < vault.until
+    val warmStays = now + 1 < warm.until
     val still = rows.filter(w => now + 1 < w.until)
     val waiting = if (stays) picked.filter(i => still.exists(w => w.r.id == i)) else Set()
     // The user's choice of a request ends with the time it was shown for.
     val meant = if (stays) chosen.filter(r => rows.exists(w => w.r == r and now + 1 < w.shown + ROW_TIME)) else Set()
+    val rowsAfter = if (stays) still
+      else still.filter(w => w.pc or (warmStays and warmUsable(w.r.k, now + 1))).map(w =>
+        { ...w, phone: false, unlockWait: not(w.pc) and warmStays and warmUsable(w.r.k, now + 1) })
+    val realVaultStays = real.touch >= 0 and now + 1 < real.touch + real.time
+    val realHelloStays = real.helloTouch >= 0 and (realVaultStays or now + 1 < real.helloTouch + WARM_TIME)
     all {
       now < MAX_TIME,
       now' = now + 1,
       windows' = if (stays) windows.filter(w => now + 1 < w.until) else Set(),
       grants' = if (stays) grants.filter(g => now + 1 < g.at + g.time) else Set(),
       // A row without an answer in time is refused, also if it was picked and Hello is still open.
-      rows' = if (stays) still else still.filter(w => w.pc).map(w => { ...w, phone: false }),
+      rows' = rowsAfter,
       vault' = if (stays) vault else { ...vault, until: 0, keys: Set() },
-      real' = if (now + 1 < real.touch + real.time) real else { ...real, touch: -1, time: 0, stale: Set() },
+      warm' = if (warmStays) warm else { ...warm, until: 0, keys: Set() },
+      real' = {
+        ...real,
+        touch: if (realVaultStays) real.touch else -1,
+        time: if (realVaultStays) real.time else 0,
+        helloTouch: if (realHelloStays) real.helloTouch else -1,
+        stale: if (realHelloStays) real.stale else Set(),
+      },
       picked' = waiting, chosen' = meant,
       last' = NOSIG,
       pickedTime' = ofClick(waiting.size(), pickedTime), choseTime' = ofClick(meant.size(), choseTime),
@@ -257,19 +293,20 @@ module keygate {
     }
   }
 
-  // The screen locks or the PC sleeps: what waits goes on only on the phone, and is refused if it is not there; windows end if the
-  // setting says so. The vault stays as it is.
+  // The screen locks or the PC sleeps: what waits goes on only on the phone (or waits for warm phone unlock), and is refused if neither;
+  // windows end if the setting says so. The vault stays as it is.
   action lock = all {
     not(locked),
     locked' = true,
-    rows' = rows.filter(w => w.phone).map(w => { ...w, pc: false }),
+    rows' = rows.filter(w => w.phone or (not(isOpen) and warmUsable(w.r.k, now))).map(w =>
+      { ...w, pc: false, unlockWait: not(isOpen) and warmUsable(w.r.k, now) }),
     picked' = Set(),
     chosen' = Set(),
     pickedTime' = 0, choseTime' = 0,
     windows' = if (endOnLock) Set() else windows,
     grants' = if (endOnLock) Set() else grants,
     last' = NOSIG,
-    now' = now, endOnLock' = endOnLock, known' = known, removed' = removed, usedProofs' = usedProofs, queue' = queue, vault' = vault, real' = real,
+    now' = now, endOnLock' = endOnLock, known' = known, removed' = removed, usedProofs' = usedProofs, queue' = queue, vault' = vault, warm' = warm, real' = real,
     arrived' = arrived, proofUses' = proofUses,
   }
 
@@ -277,8 +314,8 @@ module keygate {
   action unlock = all {
     locked,
     locked' = false,
-    rows' = rows.map(w => { ...w, pc: true }),
-    vault' = vault,
+    rows' = rows.map(w => { ...w, pc: true, unlockWait: false }),
+    vault' = vault, warm' = warm,
     last' = NOSIG,
     now' = now, endOnLock' = endOnLock, known' = known, removed' = removed, usedProofs' = usedProofs, queue' = queue,
     picked' = picked, pickedTime' = pickedTime, chosen' = chosen, choseTime' = choseTime,
@@ -294,31 +331,40 @@ module keygate {
     last' = NOSIG,
     now' = now, locked' = locked, endOnLock' = endOnLock, known' = known, removed' = removed, usedProofs' = usedProofs, queue' = queue, rows' = rows,
     picked' = picked, pickedTime' = pickedTime, chosen' = chosen, choseTime' = choseTime,
-    vault' = vault, real' = real,
+    vault' = vault, warm' = warm, real' = real,
     arrived' = arrived, proofUses' = proofUses,
   }
 
   // The user clicks Unlock, or Refresh while it is unlocked, picks a time and passes Hello for the vault. It signs nothing and ends
-  // no window. What waits is now on the phone too.
+  // no window. What waits is now on the phone too. If phone unlock is enabled, this arms the warm split secret for WARM_TIME.
   action vaultUnlock(time) = all {
     withPhone,
     picked == Set(),
     not(locked),
+    (vault.paired and warm.allow) implies warm.epoch < MAX_WARM_EPOCH,
     vault' = { ...vault, until: now + time, keys: known },
-    real' = { ...real, touch: now, time: time, stale: Set() },
-    rows' = rows.map(w => { ...w, phone: vault.paired }),
+    warm' = if (vault.paired and warm.allow) { ...warm, until: now + WARM_TIME, keys: known, epoch: warm.epoch + 1 } else warm,
+    real' = { ...real, touch: now, time: time, helloTouch: now, stale: Set(),
+              phoneUnlockEpoch: -1, phoneUnlockTime: 0 },
+    rows' = rows.map(w => { ...w, phone: vault.paired, unlockWait: false }),
     last' = NOSIG,
     now' = now, locked' = locked, endOnLock' = endOnLock, known' = known, removed' = removed, usedProofs' = usedProofs, queue' = queue,
     picked' = picked, pickedTime' = pickedTime, chosen' = chosen, choseTime' = choseTime, windows' = windows,
     arrived' = arrived, proofUses' = proofUses, grants' = grants,
   }
 
-  // "Lock now", or keygate quits: as when the vault's time is up.
+  // "Lock now" (on PC or phone): locks the vault and ends every window, keeping warm phone unlock armed (with a rotated epoch).
   action vaultLock = all {
     vault.until > 0,
+    warm.until > 0 implies warm.epoch < MAX_WARM_EPOCH,
     vault' = { ...vault, until: 0, keys: Set() },
-    real' = { ...real, touch: -1, time: 0, stale: Set() },
-    rows' = rows.filter(w => w.pc).map(w => { ...w, phone: false }),
+    warm' = if (warm.until > 0) { ...warm, epoch: warm.epoch + 1 } else warm,
+    real' = { ...real, touch: -1, time: 0,
+              stale: if (warm.until > 0) real.stale else Set(),
+              helloTouch: if (warm.until > 0) real.helloTouch else -1,
+              phoneUnlockEpoch: -1, phoneUnlockTime: 0 },
+    rows' = rows.filter(w => w.pc or warmUsable(w.r.k, now)).map(w =>
+      { ...w, phone: false, unlockWait: not(w.pc) and warmUsable(w.r.k, now) }),
     windows' = Set(),
     grants' = Set(),
     picked' = Set(),
@@ -329,21 +375,94 @@ module keygate {
     arrived' = arrived, proofUses' = proofUses,
   }
 
-  // The user removes the phone and passes Hello, also while the vault is locked: nothing waits on the phone any more and every
-  // window ends. The vault stays as it is.
+  // "Lock until Hello" (on PC), or keygate quits: locks the vault and wipes warm phone unlock.
+  action vaultHardLock = all {
+    warm.allow,
+    picked == Set(),
+    not(locked),
+    vault.until > 0 or warm.until > 0,
+    vault' = { ...vault, until: 0, keys: Set() },
+    warm' = { ...warm, until: 0, keys: Set(), epoch: 0 },
+    real' = { ...real, touch: -1, time: 0, helloTouch: -1, stale: Set(),
+              phoneUnlockEpoch: -1, phoneUnlockTime: 0 },
+    rows' = rows.filter(w => w.pc).map(w => { ...w, phone: false, unlockWait: false }),
+    windows' = Set(),
+    grants' = Set(),
+    picked' = Set(),
+    chosen' = Set(),
+    last' = NOSIG,
+    now' = now, locked' = locked, endOnLock' = endOnLock, known' = known, removed' = removed, usedProofs' = usedProofs, queue' = queue,
+    pickedTime' = 0, choseTime' = 0,
+    arrived' = arrived, proofUses' = proofUses,
+  }
+
+  // Disable phone unlock on the PC (Hello-gated): wipes warm state without locking an open vault.
+  action disablePhoneUnlock = all {
+    picked == Set(),
+    not(locked),
+    vault.paired,
+    warm.allow,
+    warm' = { allow: false, until: 0, keys: Set(), epoch: 0 },
+    rows' = rows.filter(w => w.pc or w.phone).map(w => { ...w, unlockWait: false }),
+    real' = { ...real, phoneUnlockEpoch: -1, phoneUnlockTime: 0 },
+    last' = NOSIG,
+    now' = now, locked' = locked, endOnLock' = endOnLock, known' = known, removed' = removed, usedProofs' = usedProofs, queue' = queue,
+    picked' = picked, pickedTime' = pickedTime, chosen' = chosen, choseTime' = choseTime, windows' = windows, vault' = vault,
+    arrived' = arrived, proofUses' = proofUses, grants' = grants,
+  }
+
+  // The user removes the phone and passes Hello, also while the vault is locked: nothing waits on the phone any more, warm unlock is wiped,
+  // and every window ends. The vault stays as it is.
   action unpair = all {
     picked == Set(),
     not(locked),
     vault.paired,
     vault' = { ...vault, paired: false },
-    real' = { ...real, gone: true },
-    rows' = rows.map(w => { ...w, phone: false }),
+    warm' = { allow: false, until: 0, keys: Set(), epoch: 0 },
+    real' = { ...real, gone: true, phoneUnlockEpoch: -1, phoneUnlockTime: 0 },
+    rows' = rows.filter(w => w.pc).map(w => { ...w, phone: false, unlockWait: false }),
     windows' = Set(),
     grants' = Set(),
     last' = NOSIG,
     now' = now, locked' = locked, endOnLock' = endOnLock, known' = known, removed' = removed, usedProofs' = usedProofs, queue' = queue,
     picked' = picked, pickedTime' = pickedTime, chosen' = chosen, choseTime' = choseTime,
     arrived' = arrived, proofUses' = proofUses,
+  }
+
+  // On the phone, the user picks a vault duration and gives a biometric touch to decrypt the warm split secret for the current epoch.
+  action phoneUnlockSays(time) = all {
+    warmArmed(now),
+    warm.epoch <= MAX_WARM_EPOCH,
+    real.phoneUnlockEpoch != warm.epoch,
+    real' = { ...real, phoneUnlockEpoch: warm.epoch, phoneUnlockTime: time },
+    last' = NOSIG,
+    now' = now, locked' = locked, endOnLock' = endOnLock, known' = known, removed' = removed, usedProofs' = usedProofs, queue' = queue,
+    rows' = rows, picked' = picked, pickedTime' = pickedTime, chosen' = chosen, choseTime' = choseTime, windows' = windows,
+    vault' = vault, warm' = warm, arrived' = arrived, proofUses' = proofUses, grants' = grants,
+  }
+
+  // A message arrives claiming a phone unlock/refresh for epoch ep and duration time. Keygate verifies the split secret and epoch,
+  // caps the vault deadline by warm.until, offers only warm.keys (never stale keys), re-arms with a new epoch, and signs nothing.
+  action phoneUnlockMessage(ep, time) = {
+    val valid = real.phoneUnlockEpoch == ep and real.phoneUnlockTime == time
+    val newUntil = minInt(now + time, warm.until)
+    all {
+      warmArmed(now),
+      warm.epoch <= MAX_WARM_EPOCH,
+      picked == Set(),
+      ep == warm.epoch,
+      valid,
+      vault' = { ...vault, until: newUntil, keys: warm.keys },
+      warm' = { ...warm, epoch: warm.epoch + 1 },
+      real' = if (real.phoneUnlockEpoch == ep and real.phoneUnlockTime == time)
+          { ...real, touch: now, time: minInt(real.phoneUnlockTime, warm.until - now), phoneUnlockEpoch: -1, phoneUnlockTime: 0 }
+        else real,
+      rows' = rows.map(w => { ...w, phone: warm.keys.contains(w.r.k), unlockWait: false }),
+      last' = { ...NOSIG, how: "phoneUnlock" },
+      now' = now, locked' = locked, endOnLock' = endOnLock, known' = known, removed' = removed, usedProofs' = usedProofs, queue' = queue,
+      picked' = picked, pickedTime' = pickedTime, chosen' = chosen, choseTime' = choseTime, windows' = windows,
+      arrived' = arrived, proofUses' = proofUses, grants' = grants,
+    }
   }
 
   // On the phone, the user picks Once (0) or a time for one request and gives a fingerprint. Any time, also where the app should
@@ -355,7 +474,7 @@ module keygate {
     last' = NOSIG,
     now' = now, locked' = locked, endOnLock' = endOnLock, known' = known, removed' = removed, usedProofs' = usedProofs, queue' = queue,
     picked' = picked, pickedTime' = pickedTime, chosen' = chosen, choseTime' = choseTime, windows' = windows,
-    arrived' = arrived, proofUses' = proofUses, grants' = grants, vault' = vault, real' = real,
+    arrived' = arrived, proofUses' = proofUses, grants' = grants, vault' = vault, warm' = warm, real' = real,
   }
 
   // A message says that the phone approved row w with this time. Anyone can send one, at any moment and more than once; keygate
@@ -376,7 +495,7 @@ module keygate {
         opened: time != 0, managed: "none" },
       now' = now, locked' = locked, endOnLock' = endOnLock, known' = known, removed' = removed, usedProofs' = usedProofs, queue' = queue,
       picked' = picked.exclude(Set(w.r.id)), chosen' = chosen.exclude(Set(w.r)), pickedTime' = ofClick(picked.exclude(Set(w.r.id)).size(), pickedTime), choseTime' = ofClick(chosen.exclude(Set(w.r)).size(), choseTime),
-      arrived' = arrived, proofUses' = proofUses, vault' = vault, real' = real,
+      arrived' = arrived, proofUses' = proofUses, vault' = vault, warm' = warm, real' = real,
     }
   }
 
@@ -405,7 +524,13 @@ module keygate {
     },
     tick, lock, unlock, endAll,
     { nondet time = VAULT_TIMES.oneOf() vaultUnlock(time) },
-    vaultLock, unpair,
+    vaultLock, vaultHardLock, disablePhoneUnlock, unpair,
+    { nondet time = VAULT_TIMES.oneOf() phoneUnlockSays(time) },
+    {
+      nondet ep = Set(warm.epoch, warm.epoch - 1).oneOf()
+      nondet time = VAULT_TIMES.oneOf()
+      phoneUnlockMessage(ep, time)
+    },
     all { rows != Set(), { nondet w = rows.oneOf() nondet time = TIMES.oneOf() phoneSays(w, time) } },
     all { rows != Set(), { nondet w = rows.oneOf() nondet time = TIMES.oneOf() phoneMessage(w, time) } },
   }
@@ -480,13 +605,25 @@ module keygate {
       rows.forall(w => not(w.phone)),
     },
   }
-  // 13. A removed phone approves nothing, and nothing waits on it.
-  val pairedOnly = real.gone implies (last.how != "phone" and rows.forall(w => not(w.phone)))
+  // 13. A removed phone approves nothing, unlocks nothing, and nothing waits on it.
+  val pairedOnly = real.gone implies (last.how != "phone" and rows.forall(w => not(w.phone) and not(w.unlockWait)) and warm.until == 0)
   // 14. A request can be answered somewhere for as long as it waits: none is left waiting out of sight.
-  val rowsVisible = rows.forall(w => w.pc or w.phone)
+  val rowsVisible = rows.forall(w => w.pc or w.phone or (w.unlockWait and warmUsable(w.r.k, now)))
+  // 15. Warm phone unlock is armed only with an enabled paired phone after a PC Hello touch, never past helloTouch + WARM_TIME,
+  //     and never offers keys changed or removed since that PC Hello touch.
+  val warmBounded = and {
+    warm.until > 0 implies and {
+      vault.paired,
+      warm.allow,
+      real.helloTouch >= 0,
+      warm.until <= real.helloTouch + WARM_TIME,
+      warm.keys.forall(k => not(real.stale.contains(k)) and not(removed.contains(k))),
+    },
+    vault.keys.forall(k => not(real.stale.contains(k))),
+  }
 
   val safety = and { signedAsShown, windowBacked, windowBounded, windowTrusted, loginsOnly, proofOnce, noApprovalLocked,
-    batchOnceOnly, nothingLate, managedKeys, vaultBacked, vaultBounded, pairedOnly, rowsVisible }
+    batchOnceOnly, nothingLate, managedKeys, vaultBacked, vaultBounded, pairedOnly, rowsVisible, warmBounded }
 
   // Expected to be VIOLATED: they show that the model really reaches these cases.
   val neverApproved = last.how != "approved"
@@ -504,4 +641,7 @@ module keygate {
   val neverSharedUse = not(last.how == "window" and last.signed.exists(w =>                   // a window opened by another session
     not(grants.exists(g => g.s == w.r.s and g.k == w.r.k and g.h == w.r.h))))
   val neverRowByWindow = not(last.how == "window" and last.signed.exists(w => w.until > now)) // a waiting row let through
+  val neverWarmUnlocked = last.how != "phoneUnlock"
+  val neverWarmWaitLocked = not(locked and vault.until == 0 and rows.exists(w => w.unlockWait))
+  val neverWarmWaitApproved = not(last.how == "phone" and locked and warm.epoch >= 2 and last.signed.exists(w => w.shown < real.touch))
 }

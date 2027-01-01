@@ -83,5 +83,13 @@ pub fn state(state: &State) -> Value {
     if !state.endpoints.is_empty() {
         out["endpoints"] = json!(state.endpoints.iter().map(|e| json!({"host": e.host, "port": e.port})).collect::<Vec<_>>());
     }
+    if let Some(warm) = &state.warm {
+        out["warm"] = json!({
+            "epoch": warm.epoch,
+            "ciphertext": bytes(&warm.ciphertext),
+            "nonce": bytes(&warm.nonce),
+            "seconds_left": warm.seconds_left,
+        });
+    }
     out
 }

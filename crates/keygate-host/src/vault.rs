@@ -7,7 +7,10 @@ use aes_gcm::{Aes256Gcm, Nonce};
 use ed25519_dalek::SigningKey;
 use hkdf::Hkdf;
 use keygate_core::approval::PhoneKey;
-use keygate_core::machine::Phone;
+use keygate_core::machine::{Phone, VaultTime};
+use keygate_core::warm::{OfferPlain, ReplyCipher, Rsa2048PublicKey, open_reply};
+use p256::SecretKey as P256SecretKey;
+use p256::elliptic_curve::sec1::ToSec1Point;
 use sha2::{Digest, Sha256};
 use zeroize::Zeroizing;
 
@@ -21,12 +24,18 @@ pub struct PairedPhone {
     /// Its connection key, with which it only fetches requests.
     pub connection: [u8; 65],
     pub name: String,
+    /// Optional RSA-2048 SPKI DER public key for warm split-secret phone unlock.
+    pub unlock: Option<Vec<u8>>,
 }
 
 impl PairedPhone {
     /// What the machine knows of it. `None`: the approval key is not a P-256 key.
     pub fn machine_phone(&self) -> Option<Phone> {
-        Some(Phone { pairing: self.pairing, key: PhoneKey::from_sec1(&self.approval).ok()? })
+        Some(Phone {
+            pairing: self.pairing,
+            key: PhoneKey::from_sec1(&self.approval).ok()?,
+            allow_warm: self.unlock.is_some(),
+        })
     }
 }
 
@@ -60,14 +69,16 @@ pub enum VaultError {
 }
 
 const MAGIC: &[u8] = b"keygate-vault";
-/// What is written. [`PHONE_ALWAYS`] is still read.
-const VERSION: u8 = 2;
+/// What is written. [`V2`] and [`PHONE_ALWAYS`] (v1) are still read.
+const VERSION: u8 = 3;
+const V2: u8 = 2;
 /// The first version: a phone is always there, with no byte that says so.
 const PHONE_ALWAYS: u8 = 1;
 /// Larger than any vault keygate writes.
 pub const MAX_VAULT: usize = 64 * 1024;
 const CHALLENGE_DOMAIN: &[u8] = b"keygate-vault-challenge-v1\0";
 const KEY_DOMAIN: &[u8] = b"keygate-vault-key-v1";
+const WARM_BLOB_DOMAIN: &[u8] = b"keygate-warm-blob-v1\0";
 const SEED: usize = 32;
 const TAG: usize = 16;
 
@@ -180,6 +191,12 @@ impl Vault {
             out.extend_from_slice(&phone.approval);
             out.extend_from_slice(&phone.connection);
             put(&mut out, phone.name.as_bytes());
+            if self.version >= VERSION {
+                out.push(phone.unlock.is_some().into());
+                if let Some(unlock) = &phone.unlock {
+                    put(&mut out, unlock);
+                }
+            }
         }
         out.extend_from_slice(&(self.entries.len() as u32).to_be_bytes());
         for entry in &self.entries {
@@ -201,7 +218,7 @@ impl Vault {
             return Err(VaultError::Format);
         }
         let [version] = r.array()?;
-        if version != VERSION && version != PHONE_ALWAYS {
+        if version != VERSION && version != V2 && version != PHONE_ALWAYS {
             return Err(VaultError::Format);
         }
         let (challenge, nonce) = (r.array()?, r.array()?);
@@ -212,7 +229,27 @@ impl Vault {
         let phone = match paired {
             [0] => None,
             [1] => {
-                let phone = PairedPhone { pairing: r.array()?, approval: r.array()?, connection: r.array()?, name: r.text()? };
+                let pairing = r.array()?;
+                let approval = r.array()?;
+                let connection = r.array()?;
+                let name = r.text()?;
+                let unlock = if version >= VERSION {
+                    match r.array()? {
+                        [0] => None,
+                        [1] => {
+                            let len = r.count()?;
+                            let bytes = r.take(len)?.to_vec();
+                            if Rsa2048PublicKey::from_spki_der(&bytes).is_err() {
+                                return Err(VaultError::Format);
+                            }
+                            Some(bytes)
+                        }
+                        _ => return Err(VaultError::Format),
+                    }
+                } else {
+                    None
+                };
+                let phone = PairedPhone { pairing, approval, connection, name, unlock };
                 if !has_keys(&phone) {
                     return Err(VaultError::Format);
                 }
@@ -233,6 +270,138 @@ impl Vault {
         }
         Ok(Vault { version, phone, challenge, entries, nonce, sealed: r.0.to_vec() })
     }
+}
+
+/// RAM-only warm split-secret blob. Holds `k_mem` + ephemeral P-256 `host_secret` + AES-256-GCM sealed key seeds.
+/// Plaintext `S` is wiped immediately after arming; neither this RAM blob nor the phone's `S` alone can decrypt the seeds.
+pub struct WarmBlob {
+    k_mem: Zeroizing<[u8; 32]>,
+    host_secret: P256SecretKey,
+    nonce: [u8; 32],
+    gcm_nonce: [u8; 12],
+    epoch: u64,
+    until: std::time::Duration,
+    pairing: [u8; 16],
+    entries: Vec<Entry>,
+    sealed: Vec<u8>,
+    offer_ciphertext: [u8; keygate_core::warm::RSA_BYTES],
+}
+
+impl WarmBlob {
+    pub fn arm(
+        unlock_spki: &[u8],
+        pairing: [u8; 16],
+        epoch: u64,
+        until: std::time::Duration,
+        keys: &[(Entry, Zeroizing<[u8; SEED]>)],
+    ) -> Result<Self, VaultError> {
+        let rsa = Rsa2048PublicKey::from_spki_der(unlock_spki).map_err(|_| VaultError::Format)?;
+        let mut s = Zeroizing::new([0u8; 32]);
+        let mut k_mem = Zeroizing::new([0u8; 32]);
+        let mut nonce = [0u8; 32];
+        let mut gcm_nonce = [0u8; 12];
+        let mut oaep_seed = [0u8; 32];
+        let mut host_bytes = Zeroizing::new([0u8; 32]);
+        getrandom::fill(&mut *s).map_err(|_| VaultError::Random)?;
+        getrandom::fill(&mut *k_mem).map_err(|_| VaultError::Random)?;
+        getrandom::fill(&mut nonce).map_err(|_| VaultError::Random)?;
+        getrandom::fill(&mut gcm_nonce).map_err(|_| VaultError::Random)?;
+        getrandom::fill(&mut oaep_seed).map_err(|_| VaultError::Random)?;
+        let host_secret = loop {
+            getrandom::fill(&mut *host_bytes).map_err(|_| VaultError::Random)?;
+            if let Ok(sk) = P256SecretKey::from_slice(&*host_bytes) {
+                break sk;
+            }
+        };
+        let host_pub: [u8; 65] = host_secret
+            .public_key()
+            .to_sec1_point(false)
+            .as_bytes()
+            .try_into()
+            .map_err(|_| VaultError::Format)?;
+
+        let offer_plain = OfferPlain { secret: *s, host_pub, epoch };
+        let offer_ciphertext = rsa.encrypt_oaep_sha256(&offer_plain.encode(), oaep_seed).map_err(|_| VaultError::Format)?;
+
+        let entries: Vec<Entry> = keys.iter().map(|(e, _)| *e).collect();
+        let mut plain = Zeroizing::new(Vec::with_capacity(keys.len() * SEED));
+        for (_, seed) in keys {
+            plain.extend_from_slice(&seed[..]);
+        }
+        let aad = warm_aad(epoch, &pairing, &entries);
+        let sealed = warm_cipher(&k_mem, &s, epoch)?
+            .encrypt(Nonce::from_slice(&gcm_nonce), Payload { msg: &plain[..], aad: &aad })
+            .map_err(|_| VaultError::Decrypt)?;
+        // `s` is dropped and zeroized here.
+        Ok(Self { k_mem, host_secret, nonce, gcm_nonce, epoch, until, pairing, entries, sealed, offer_ciphertext })
+    }
+
+    pub fn epoch(&self) -> u64 {
+        self.epoch
+    }
+
+    pub fn until(&self) -> std::time::Duration {
+        self.until
+    }
+
+    pub fn offer(&self, now: std::time::Duration) -> keygate_wire::ipc::WarmOffer {
+        keygate_wire::ipc::WarmOffer {
+            epoch: self.epoch,
+            ciphertext: self.offer_ciphertext.to_vec(),
+            nonce: self.nonce,
+            left_secs: self.until.saturating_sub(now).as_secs().min(u32::MAX as u64) as u32,
+        }
+    }
+
+    pub fn open(&self, reply: &ReplyCipher) -> Result<(VaultTime, Vec<(Entry, Zeroizing<[u8; SEED]>)>), VaultError> {
+        let opened = open_reply(reply, &self.host_secret, &self.pairing, &self.nonce).map_err(|_| VaultError::Decrypt)?;
+        if opened.epoch != self.epoch {
+            return Err(VaultError::Decrypt);
+        }
+        let s = Zeroizing::new(opened.secret);
+        let aad = warm_aad(self.epoch, &self.pairing, &self.entries);
+        let plain = Zeroizing::new(
+            warm_cipher(&self.k_mem, &s, self.epoch)?
+                .decrypt(Nonce::from_slice(&self.gcm_nonce), Payload { msg: &self.sealed, aad: &aad })
+                .map_err(|_| VaultError::Decrypt)?,
+        );
+        if plain.len() != self.entries.len() * SEED {
+            return Err(VaultError::Decrypt);
+        }
+        let mut out = Vec::with_capacity(self.entries.len());
+        for (entry, chunk) in self.entries.iter().zip(plain.as_chunks::<SEED>().0) {
+            let mut seed = Zeroizing::new([0u8; SEED]);
+            seed.copy_from_slice(chunk);
+            if SigningKey::from_bytes(&seed).verifying_key().to_bytes() != entry.public {
+                return Err(VaultError::Decrypt);
+            }
+            out.push((*entry, seed));
+        }
+        Ok((opened.time, out))
+    }
+}
+
+fn warm_aad(epoch: u64, pairing: &[u8; 16], entries: &[Entry]) -> Vec<u8> {
+    let mut out = Vec::with_capacity(WARM_BLOB_DOMAIN.len() + 8 + 16 + entries.len() * 64);
+    out.extend_from_slice(WARM_BLOB_DOMAIN);
+    out.extend_from_slice(&epoch.to_be_bytes());
+    out.extend_from_slice(pairing);
+    for e in entries {
+        out.extend_from_slice(&e.public);
+        out.extend_from_slice(&e.file_hash);
+    }
+    out
+}
+
+fn warm_cipher(k_mem: &[u8; 32], s: &[u8; 32], epoch: u64) -> Result<Aes256Gcm, VaultError> {
+    let mut ikm = Zeroizing::new([0u8; 64]);
+    ikm[..32].copy_from_slice(k_mem);
+    ikm[32..64].copy_from_slice(s);
+    let mut key = Zeroizing::new([0u8; 32]);
+    Hkdf::<Sha256>::new(Some(&epoch.to_be_bytes()), &*ikm)
+        .expand(WARM_BLOB_DOMAIN, &mut *key)
+        .map_err(|_| VaultError::Decrypt)?;
+    Aes256Gcm::new_from_slice(&*key).map_err(|_| VaultError::Decrypt)
 }
 
 /// Kani proofs of the file format, without the cryptography: `cargo kani -p keygate-host -Z stubbing`. Contents are any bytes;

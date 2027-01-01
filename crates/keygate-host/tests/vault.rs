@@ -63,10 +63,10 @@ fn a_version_1_file_is_still_read_with_its_phone() {
     assert_eq!(vault.entries, keys().into_iter().map(|k| k.0).collect::<Vec<_>>());
     let seeds = vault.open(&signature(&[9; 32])).unwrap();
     assert_eq!(seeds, keys().into_iter().map(|k| k.1).collect::<Vec<_>>());
-    // As read, byte for byte; what is sealed now is version 2.
+    // As read, byte for byte; what is sealed now is version 3.
     assert_eq!(vault.encode(), bytes);
     assert!(!sealed().outdated());
-    assert_eq!((bytes[13], sealed().encode()[13]), (1, 2));
+    assert_eq!((bytes[13], sealed().encode()[13]), (1, 3));
 }
 
 #[test]
@@ -106,7 +106,7 @@ fn a_phone_cannot_be_added_to_or_taken_from_a_file_as_it_stands() {
     // The byte that says whether there is a phone follows magic, version, challenge and nonce.
     let at = 13 + 1 + 32 + 12;
     assert_eq!((with[at], without[at]), (1, 0));
-    let fields = 16 + 65 + 65 + 4 + "Pixel".len();
+    let fields = 16 + 65 + 65 + 4 + "Pixel".len() + 1;
     let spliced = [&without[..at], &[1], &with[at + 1..at + 1 + fields], &without[at + 1..]].concat();
     let cut = [&with[..at], &[0], &with[at + 1 + fields..]].concat();
     for changed in [spliced, cut] {
@@ -307,6 +307,7 @@ fn attempt() -> Attempt {
         approval,
         connection,
         name: "Pixel".into(),
+        unlock: None,
     }
 }
 

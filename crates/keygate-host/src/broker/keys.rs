@@ -78,6 +78,8 @@ pub enum Job {
     },
     /// Removes the paired phone. The vault stays as it is.
     Unpair,
+    /// Disables warm phone unlock on the paired phone. The vault stays as it is.
+    DisablePhoneUnlock,
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -156,12 +158,13 @@ pub(super) enum Step {
     Vault(Box<VaultJob>),
     Pair { phone: PairedPhone, challenge: [u8; 32] },
     Unpair { challenge: [u8; 32] },
+    DisablePhoneUnlock { challenge: [u8; 32] },
 }
 
 impl Step {
-    /// Everything but unlocking and removing the phone needs the unlocked vault.
+    /// Everything but unlocking, removing the phone, and disabling phone unlock needs the unlocked vault.
     fn needs_vault(&self) -> bool {
-        !matches!(self, Step::Vault(_) | Step::Unpair { .. })
+        !matches!(self, Step::Vault(_) | Step::Unpair { .. } | Step::DisablePhoneUnlock { .. })
     }
 
     /// What Hello signs next, and whether its credential may have to be made.
@@ -172,7 +175,9 @@ impl Step {
                 (hello_message(&record.challenge), false)
             }
             Step::Vault(job) => job.message(),
-            Step::Pair { challenge, .. } | Step::Unpair { challenge } => (vault::hello_message(challenge), false),
+            Step::Pair { challenge, .. } | Step::Unpair { challenge } | Step::DisablePhoneUnlock { challenge } => {
+                (vault::hello_message(challenge), false)
+            }
         }
     }
 }
@@ -307,7 +312,7 @@ impl<H: Hello, D: Desktop, C: Clock> Broker<H, D, C> {
         self.read_known_hosts();
         let step = match () {
             () if self.managing.is_some() || !self.machine.picked().is_empty() => Err(OTHER_APPROVAL.into()),
-            () => match self.not_allowed(!matches!(job, Job::Unlock { .. } | Job::Unpair)) {
+            () => match self.not_allowed(!matches!(job, Job::Unlock { .. } | Job::Unpair | Job::DisablePhoneUnlock)) {
                 Some(why) => Err(why.into()),
                 None => self.prepare(job),
             },
@@ -345,6 +350,7 @@ impl<H: Hello, D: Desktop, C: Clock> Broker<H, D, C> {
             }
             Job::Pair { offer } => self.prepare_pairing(offer),
             Job::Unpair => self.prepare_unpair(),
+            Job::DisablePhoneUnlock => self.prepare_disable_phone_unlock(),
             Job::New { form, backup } => {
                 if backup.as_ref().is_some_and(|b| b.symlink_metadata().is_ok()) {
                     return Err("The backup file is already there. Choose a new name.".into());
@@ -462,6 +468,10 @@ impl<H: Hello, D: Desktop, C: Clock> Broker<H, D, C> {
                 Ok(Some(warning)) => News::Warning(warning),
                 Err(why) => News::Failed(why),
             },
+            (Step::DisablePhoneUnlock { .. }, None, Ok(signature)) => match self.disable_phone_unlock(signature) {
+                Ok(()) => News::Ok,
+                Err(why) => News::Failed(why),
+            },
             (step, None, Ok(signature)) => match self.carry_out(step, signature, now) {
                 Ok((did, key, file)) => News::Done { did, key, file },
                 Err(why) => News::Failed(why),
@@ -517,7 +527,9 @@ impl<H: Hello, D: Desktop, C: Clock> Broker<H, D, C> {
                 files::put_back(&self.dir, &file, &record.public).map_err(|e| format!("Could not restore the key: {e}"))?;
                 (Did::Restored, record, None)
             }
-            Step::Vault(_) | Step::Pair { .. } | Step::Unpair { .. } => return Err("That is not a job about a key.".into()),
+            Step::Vault(_) | Step::Pair { .. } | Step::Unpair { .. } | Step::DisablePhoneUnlock { .. } => {
+                return Err("That is not a job about a key.".into());
+            }
         };
         let there = did != Did::Removed;
         let (id, key) = (key_id(&record.public), record.public);

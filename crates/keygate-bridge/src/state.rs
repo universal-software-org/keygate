@@ -77,6 +77,8 @@ pub struct State {
     /// When the open vault closes.
     pub vault: Option<Instant>,
     pub missing: u32,
+    /// Armed warm phone-unlock offer and its absolute deadline.
+    pub warm: Option<(keygate_wire::ipc::WarmOffer, Instant)>,
     /// The latest refusal for the vault: key, whether it was locked, and when.
     pub refused: Option<([u8; 32], bool, Instant)>,
     refusal_pushed: Option<Instant>,
@@ -195,6 +197,19 @@ impl Shared {
         out.write_all(&frame).and_then(|()| out.flush()).is_ok()
     }
 
+    /// Waits up to `max` for `done` to become true on `State`.
+    pub fn wait_until(&self, max: Duration, mut done: impl FnMut(&State) -> bool) {
+        let deadline = Instant::now() + max;
+        let mut state = self.state();
+        while !done(&state) && !self.stopping() {
+            let left = deadline.saturating_duration_since(Instant::now());
+            if left.is_zero() {
+                break;
+            }
+            state = self.changed.wait_timeout(state, left).unwrap_or_else(|e| e.into_inner()).0;
+        }
+    }
+
     /// Asks keygate for something about request `id`, and waits to hear what became of it.
     pub fn answer(&self, id: &[u8], message: impl FnOnce([u8; 16]) -> FromBridge) -> Outcome {
         let Ok(id) = <[u8; 16]>::try_from(id) else { return Outcome::Gone };
@@ -272,6 +287,14 @@ impl Shared {
             ToBridge::EndPairing => self.end_pairing(),
             ToBridge::AskUnlock => self.ask_unlock(),
             ToBridge::UnlockOver => self.end_unlock(&mut self.state()),
+            ToBridge::WarmOffer(offer) => {
+                let mut state = self.state();
+                state.warm = if state.phone.is_some() {
+                    offer.filter(|o| o.left_secs > 0).map(|o| (o.clone(), Instant::now() + Duration::from_secs(o.left_secs.into())))
+                } else {
+                    None
+                };
+            }
         }
         self.changed.notify_all();
     }
@@ -284,7 +307,7 @@ impl Shared {
         let Some(phone) = phone else {
             files::delete(&self.dir, CERTIFICATE);
             files::delete(&self.dir, PUSH_TOKEN);
-            (state.phone, state.token, state.candidate) = (None, None, None);
+            (state.phone, state.token, state.candidate, state.warm) = (None, None, None, None);
             state.requests.clear();
             state.poke_gen = state.poke_gen.wrapping_add(1);
             return;

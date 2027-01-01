@@ -69,7 +69,9 @@ class FakePc : Pc {
         return Invite(qr, "127.0.0.1", 7390, byteArrayOf(8))
     }
 
-    override fun pair(invite: Invite, approval: ByteArray, connection: ByteArray, name: String): String {
+    override fun pair(
+        invite: Invite, approval: ByteArray, connection: ByteArray, name: String, unlock: ByteArray?,
+    ): String {
         pairTrouble?.let { throw PcException(it) }
         return "ABCD-EFGH-JKLM"
     }
@@ -117,10 +119,10 @@ class FakeKeys : Keys {
     var works = true
     var refusal: String? = null
     var note: String? = null
-    override fun create(): PublicKeys {
+    override fun create(withUnlock: Boolean): PublicKeys {
         refusal?.let { throw KeysRefused(it) }
         made++
-        return PublicKeys(byteArrayOf(4, 1), byteArrayOf(4, 2), note)
+        return PublicKeys(byteArrayOf(4, 1), byteArrayOf(4, 2), note, if (withUnlock) ByteArray(294) else null)
     }
 
     override fun usable() = works

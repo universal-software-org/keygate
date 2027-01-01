@@ -8,7 +8,7 @@ pub use keygate_core::pairing::Attempt;
 use crate::WireError;
 use crate::codec::{Reader, Writer};
 
-pub const VERSION: u8 = 3;
+pub const VERSION: u8 = 4;
 /// The bridge's files in keygate's folder: its certificate and key, and the phone's push token. keygate deletes them.
 pub const CERT_FILE: &str = "bridge-cert";
 pub const TOKEN_FILE: &str = "push-token";
@@ -34,6 +34,18 @@ const MAX_HINTS: usize = 8;
 const MAX_SIGNATURE: usize = 80;
 const MAX_POINT: usize = 65;
 const MAX_SECRET: usize = 32;
+const MAX_UNLOCK_SPKI: usize = keygate_core::warm::MAX_UNLOCK_SPKI;
+const MAX_WARM_OFFER: usize = keygate_core::warm::RSA_BYTES;
+const MAX_WARM_REPLY: usize = keygate_core::warm::REPLY_CIPHER_LEN;
+
+/// Armed warm phone-unlock offer forwarded opaquely by the bridge.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct WarmOffer {
+    pub epoch: u64,
+    pub ciphertext: Vec<u8>,
+    pub nonce: [u8; 32],
+    pub left_secs: u32,
+}
 
 /// The paired phone, as far as the bridge needs it.
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -114,6 +126,8 @@ pub enum ToBridge {
     AskUnlock,
     /// Nothing waits for the unlock any more, though the vault is still locked: it was denied or given up.
     UnlockOver,
+    /// Armed warm phone-unlock offer (`None`: disarmed).
+    WarmOffer(Option<WarmOffer>),
 }
 
 /// Whether the phone can reach the bridge.
@@ -197,6 +211,14 @@ pub enum FromBridge {
     Push {
         ready: bool,
     },
+    /// Encrypted warm unlock/refresh reply from the paired phone (opaque to the bridge).
+    WarmUnlock {
+        epoch: u64,
+        ephemeral_pub: [u8; 65],
+        ciphertext: Vec<u8>,
+    },
+    /// Paired phone requested soft "Lock now".
+    LockVault,
 }
 
 impl ToBridge {
@@ -275,6 +297,16 @@ impl ToBridge {
             ToBridge::EndPairing => Writer::new(VERSION, 10),
             ToBridge::AskUnlock => Writer::new(VERSION, 11),
             ToBridge::UnlockOver => Writer::new(VERSION, 12),
+            ToBridge::WarmOffer(offer) => {
+                let mut w = Writer::new(VERSION, 13);
+                w.option(offer, |w, o| {
+                    w.u64(o.epoch);
+                    w.bytes(&o.ciphertext, MAX_WARM_OFFER);
+                    w.fixed(&o.nonce);
+                    w.u32(o.left_secs);
+                });
+                w
+            }
         };
         w.finish(MAX_FRAME)
     }
@@ -309,6 +341,14 @@ impl ToBridge {
             10 => ToBridge::EndPairing,
             11 => ToBridge::AskUnlock,
             12 => ToBridge::UnlockOver,
+            13 => ToBridge::WarmOffer(r.option(|r| {
+                Ok(WarmOffer {
+                    epoch: r.u64()?,
+                    ciphertext: r.bytes(MAX_WARM_OFFER)?,
+                    nonce: r.array()?,
+                    left_secs: r.u32()?,
+                })
+            })?),
             _ => return Err(WireError::Format),
         };
         r.end(message)
@@ -355,6 +395,7 @@ impl FromBridge {
                 w.bytes(&a.approval, MAX_POINT);
                 w.bytes(&a.connection, MAX_POINT);
                 w.bytes(a.name.as_bytes(), MAX_NAME);
+                w.option(&a.unlock, |w, u| w.bytes(u, MAX_UNLOCK_SPKI));
                 w
             }
             FromBridge::Approve { id, choice, signature } => {
@@ -374,6 +415,14 @@ impl FromBridge {
                 w.u8((*ready).into());
                 w
             }
+            FromBridge::WarmUnlock { epoch, ephemeral_pub, ciphertext } => {
+                let mut w = Writer::new(VERSION, 6);
+                w.u64(*epoch);
+                w.fixed(ephemeral_pub);
+                w.bytes(ciphertext, MAX_WARM_REPLY);
+                w
+            }
+            FromBridge::LockVault => Writer::new(VERSION, 7),
         };
         w.finish(MAX_FROM_BRIDGE)
     }
@@ -404,10 +453,17 @@ impl FromBridge {
                 approval: r.bytes(MAX_POINT)?,
                 connection: r.bytes(MAX_POINT)?,
                 name: r.text(MAX_NAME)?,
+                unlock: r.option(|r| r.bytes(MAX_UNLOCK_SPKI))?,
             }),
             3 => FromBridge::Approve { id: r.array()?, choice: r.u32()?, signature: r.bytes(MAX_SIGNATURE)? },
             4 => FromBridge::Deny { id: r.array()? },
             5 => FromBridge::Push { ready: r.bool()? },
+            6 => FromBridge::WarmUnlock {
+                epoch: r.u64()?,
+                ephemeral_pub: r.array()?,
+                ciphertext: r.bytes(MAX_WARM_REPLY)?,
+            },
+            7 => FromBridge::LockVault,
             _ => return Err(WireError::Format),
         };
         r.end(message)

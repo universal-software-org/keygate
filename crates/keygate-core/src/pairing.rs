@@ -16,9 +16,12 @@ pub struct Attempt {
     pub connection: Vec<u8>,
     /// What the phone calls itself.
     pub name: String,
+    /// Optional RSA-2048 SPKI DER public key for warm split-secret phone unlock.
+    pub unlock: Option<Vec<u8>>,
 }
 
 const DOMAIN: &[u8] = b"keygate-pairing-code-v1\0";
+const DOMAIN_V2: &[u8] = b"keygate-pairing-code-v2\0";
 /// 32 characters, none that looks like another.
 const ALPHABET: &[u8; 32] = b"23456789ABCDEFGHJKLMNPQRSTUVWXYZ";
 const LENGTH: u32 = 12;
@@ -26,10 +29,15 @@ const LENGTH: u32 = 12;
 /// Twelve characters, 60 bits, in groups of four.
 pub fn code(attempt: &Attempt) -> String {
     let a = attempt;
-    let mut hash = Sha256::new_with_prefix(DOMAIN);
+    let domain = if a.unlock.is_some() { DOMAIN_V2 } else { DOMAIN };
+    let mut hash = Sha256::new_with_prefix(domain);
     for field in [&a.secret[..], &a.fingerprint, a.address.as_bytes(), &a.approval, &a.connection, a.name.as_bytes()] {
         hash.update((field.len() as u32).to_be_bytes());
         hash.update(field);
+    }
+    if let Some(unlock) = &a.unlock {
+        hash.update((unlock.len() as u32).to_be_bytes());
+        hash.update(unlock);
     }
     let first: [u8; 8] = std::array::from_fn({
         let digest = hash.finalize();

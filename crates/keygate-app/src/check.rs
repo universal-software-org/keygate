@@ -86,11 +86,13 @@ pub struct State {
     pub changes: Vec<String>,
     /// Current valid endpoints advertised by the bridge, so paired phones can refresh hints after DHCP/IP changes.
     pub endpoints: Vec<keygate_wire::qr::Endpoint>,
+    /// Armed warm phone-unlock offer, when enabled and armed.
+    pub warm: Option<phone::WarmOffer>,
 }
 
 /// `known`: the list the app keeps, empty before it has one.
 pub fn state(payload: &[u8], known: &str, phone: &Phone, clock: Clock) -> Result<State, Refusal> {
-    let Ok(ServerMessage::State { vault, requests, keys, refused, unlock_seconds, endpoints }) = decode(payload) else {
+    let Ok(ServerMessage::State { vault, requests, keys, refused, unlock_seconds, endpoints, warm }) = decode(payload) else {
         return Err(net::UNREADABLE);
     };
     let kept = list::parse(known)?;
@@ -105,6 +107,9 @@ pub fn state(payload: &[u8], known: &str, phone: &Phone, clock: Clock) -> Result
         .filter_map(|raw| keygate_wire::qr::Endpoint::parse(&raw))
         .take(keygate_wire::qr::MAX_ENDPOINTS)
         .collect();
+    let valid_warm = warm.filter(|w| {
+        w.ciphertext.len() == keygate_core::warm::RSA_BYTES && w.nonce.len() == 32 && w.seconds_left > 0
+    });
     Ok(State {
         unlocked_seconds: vault.unlocked_seconds,
         unlock_seconds: unlock_seconds.map(row_seconds),
@@ -114,6 +119,7 @@ pub fn state(payload: &[u8], known: &str, phone: &Phone, clock: Clock) -> Result
         changes: list::changes(&kept, &keys),
         list: list::text(&keys),
         endpoints: valid_endpoints,
+        warm: valid_warm,
     })
 }
 

@@ -26,6 +26,11 @@ all-rules-with-phone-lock-setting-end|safety|ok|nondet phone = Set(true, false)=
 all-rules-with-phone-lock-setting-keep|safety|ok|nondet phone = Set(true, false)==>nondet phone = Set(true);;nondet setting = Set(true, false)==>nondet setting = Set(false)
 all-rules-without-phone-lock-setting-end|safety|ok|nondet phone = Set(true, false)==>nondet phone = Set(false);;nondet setting = Set(true, false)==>nondet setting = Set(true)
 all-rules-without-phone-lock-setting-keep|safety|ok|nondet phone = Set(true, false)==>nondet phone = Set(false);;nondet setting = Set(true, false)==>nondet setting = Set(false)
+all-rules-warm-lock-setting-end|safety|ok|nondet phone = Set(true, false)==>nondet phone = Set(true);;nondet setting = Set(true, false)==>nondet setting = Set(true);;nondet allowWarm = Set(false)==>nondet allowWarm = Set(true);;pure val PROOFS = Set(0, 1, 2, 3)==>pure val PROOFS = Set(0, 1)
+all-rules-warm-lock-setting-keep|safety|ok|nondet phone = Set(true, false)==>nondet phone = Set(true);;nondet setting = Set(true, false)==>nondet setting = Set(false);;nondet allowWarm = Set(false)==>nondet allowWarm = Set(true);;pure val PROOFS = Set(0, 1, 2, 3)==>pure val PROOFS = Set(0, 1)
+reaches-warm-unlock|neverWarmUnlocked|violation|nondet phone = Set(true, false)==>nondet phone = Set(true);;nondet allowWarm = Set(false)==>nondet allowWarm = Set(true)
+reaches-warm-wait-locked|neverWarmWaitLocked|violation|nondet phone = Set(true, false)==>nondet phone = Set(true);;nondet allowWarm = Set(false)==>nondet allowWarm = Set(true)
+reaches-warm-wait-approved|neverWarmWaitApproved|violation|nondet phone = Set(true, false)==>nondet phone = Set(true);;nondet allowWarm = Set(false)==>nondet allowWarm = Set(true)
 reaches-approval|neverApproved|violation|
 reaches-window|neverWindow|violation|
 reaches-window-while-locked|neverWindowLocked|violation|
@@ -42,7 +47,7 @@ reaches-window-from-locked-phone|neverPhoneWindow|violation|
 reaches-shared-window|neverSharedUse|violation|
 signs-other-request|signedAsShown|violation|how: "approved", signed: done==>how: "approved", signed: done.map(w => { ...w, r: { ...w.r, h: "hr" } })
 signs-unticked-rows|signedAsShown|violation|val done = rows.filter(w => picked.contains(w.r.id) and w.r.k == k)==>val done = rows.filter(w => picked != Set() and w.r.k == k)
-signs-new-arrivals|signedAsShown|violation|phone: usable(r.k, now), said: -1 })),==>phone: usable(r.k, now), said: -1 })), picked' = if (picked == Set() or covered(r) or locked) picked else picked.union(Set(r.id)),;;said: -1 }) } else NOSIG,\n    picked' = picked, ==>said: -1 }) } else NOSIG,\n    
+signs-new-arrivals|signedAsShown|violation|phone: usable(r.k, now), unlockWait: canWaitUnlock, said: -1 })),==>phone: usable(r.k, now), unlockWait: canWaitUnlock, said: -1 })), picked' = if (picked == Set() or covered(r) or locked) picked else picked.union(Set(r.id)),;;unlockWait: false, said: -1 }) } else NOSIG,\n      picked' = picked, ==>unlockWait: false, said: -1 }) } else NOSIG,\n      
 one-touch-all-keys|signedAsShown|violation|val done = rows.filter(w => picked.contains(w.r.id) and w.r.k == k)==>val done = rows.filter(w => picked.contains(w.r.id))
 cancel-keeps-click|signedAsShown|violation|rows' = rows.exclude(refused),\n      picked' = Set()==>rows' = rows.exclude(refused),\n      picked' = picked.exclude(refused.map(w => w.r.id))
 signed-row-stays|signedAsShown|violation|rows' = rows.exclude(done)==>rows' = rows
@@ -54,11 +59,11 @@ end-all-keeps-windows|windowBacked|violation|windows' = Set(),\n    grants' = Se
 lock-setting-ignored|windowBacked|violation|windows' = if (endOnLock) Set() else windows==>windows' = windows
 window-too-long|windowBounded|violation|until: now + pickedTime }==>until: now + pickedTime + 1 }
 longer-than-picked|windowBounded|violation|until: now + pickedTime }==>until: now + 2 }
-use-extends-window|windowBounded|violation|usedProofs' = usedProofs, windows' = windows,\n    vault' = vault, real' = real,\n    arrived'==>usedProofs' = usedProofs, windows' = if (covered(r)) windows.map(w => { ...w, until: now + 2 }) else windows,\n    vault' = vault, real' = real,\n    arrived'
+use-extends-window|windowBounded|violation|usedProofs' = usedProofs, windows' = windows,\n      vault' = vault, warm' = warm, real' = real,\n      arrived'==>usedProofs' = usedProofs, windows' = if (covered(r)) windows.map(w => { ...w, until: now + 2 }) else windows,\n      vault' = vault, warm' = warm, real' = real,\n      arrived'
 window-for-untrusted|windowTrusted|violation| and ws.forall(w => trusted(w.r))==>
 signs-non-login|loginsOnly|violation|if (login and known.contains(k)) queue==>if (known.contains(k)) queue
 proof-replay|proofOnce|violation|if (usedProofs.contains(p)) "none" else signer(p)==>signer(p)
-rows-survive-lock|noApprovalLocked|violation|rows' = rows.filter(w => w.phone).map(w => { ...w, pc: false })==>rows' = rows.filter(w => w.phone)
+rows-survive-lock|noApprovalLocked|violation|rows' = rows.filter(w => w.phone or (not(isOpen) and warmUsable(w.r.k, now))).map(w =>\n      { ...w, pc: false, unlockWait: not(isOpen) and warmUsable(w.r.k, now) })==>rows' = rows.filter(w => w.phone or (not(isOpen) and warmUsable(w.r.k, now)))
 row-while-locked|noApprovalLocked|violation|pc: not(locked), phone==>pc: true, phone
 ticked-rows-open-windows|batchOnceOnly|violation|val opens = if (pickedTime != 0) done==>val opens = if (true) done;;until: now + pickedTime }==>until: now + 1 }
 late-hello-signs|nothingLate|violation|val still = rows.filter(w => now + 1 < w.until)==>val still = rows.filter(w => now + 1 < w.until or picked.contains(w.r.id))
@@ -71,32 +76,41 @@ managing-signs|managedKeys|violation|last' = { ...NOSIG, managed: k }==>last' = 
 change-keeps-vault-key|managedKeys|violation|vault' = { ...vault, keys: vault.keys.exclude(Set(k)) }==>vault' = vault
 phone-forged-approval|signedAsShown|violation|      valid,\n==>
 phone-row-stays|signedAsShown|violation|rows' = rows.exclude(Set(w)),\n      windows'==>rows' = rows,\n      windows'
-vault-alone-signs|signedAsShown|violation|said: -1 }) } else NOSIG==>said: -1 }) } else if (usable(r.k, now)) { ...NOSIG, how: "phone", signed: Set({ r: r, until: now, shown: now, pc: false, phone: true, said: -1 }) } else NOSIG
-unlocking-signs|signedAsShown|violation|phone: vault.paired }),\n    last' = NOSIG==>phone: vault.paired }),\n    last' = { ...NOSIG, how: "approved", signed: rows }
+vault-alone-signs|signedAsShown|violation|unlockWait: false, said: -1 }) } else NOSIG==>unlockWait: false, said: -1 }) } else if (usable(r.k, now)) { ...NOSIG, how: "phone", signed: Set({ r: r, until: now, shown: now, pc: false, phone: true, unlockWait: false, said: -1 }) } else NOSIG
+unlocking-signs|signedAsShown|violation|phone: vault.paired, unlockWait: false }),\n    last' = NOSIG==>phone: vault.paired, unlockWait: false }),\n    last' = { ...NOSIG, how: "approved", signed: rows }
 phone-choice-not-signed|windowBounded|violation|val valid = w.said == time==>val valid = w.said >= 0
 phone-window-too-long|windowBounded|violation|until: now + time }==>until: now + time + 1 }
 phone-window-for-untrusted|windowTrusted|violation|val windowAllowed = trusted(w.r) and not==>val windowAllowed = not
 phone-once-opens-window|batchOnceOnly|violation|opened: time != 0==>opened: true
 phone-window-despite-lock-setting|noApprovalLocked|violation|trusted(w.r) and not(locked and endOnLock)==>trusted(w.r)
-lock-now-keeps-windows|windowBacked|violation|phone: false }),\n    windows' = Set(),\n    grants' = Set(),\n    picked'==>phone: false }),\n    windows' = windows,\n    grants' = Set(),\n    picked'
-removed-phone-keeps-windows|windowBacked|violation|phone: false }),\n    windows' = Set(),\n    grants' = Set(),\n    last'==>phone: false }),\n    windows' = windows,\n    grants' = Set(),\n    last'
+lock-now-keeps-windows|windowBacked|violation|unlockWait: not(w.pc) and warmUsable(w.r.k, now) }),\n    windows' = Set(),\n    grants' = Set(),\n    picked'==>unlockWait: not(w.pc) and warmUsable(w.r.k, now) }),\n    windows' = windows,\n    grants' = Set(),\n    picked'
+removed-phone-keeps-windows|windowBacked|violation|phone: false, unlockWait: false }),\n    windows' = Set(),\n    grants' = Set(),\n    last'==>phone: false, unlockWait: false }),\n    windows' = windows,\n    grants' = Set(),\n    last'
 vault-end-keeps-windows|vaultBounded|violation|windows' = if (stays) windows.filter(w => now + 1 < w.until) else Set()==>windows' = windows.filter(w => now + 1 < w.until)
 window-signs-while-locked|vaultBacked|violation|windows' = if (stays) windows.filter(w => now + 1 < w.until) else Set()==>windows' = windows.filter(w => now + 1 < w.until);;def covered(r) = isOpen and==>def covered(r) =
 vault-end-keeps-click|vaultBacked|violation|val waiting = if (stays) picked.filter(i => still.exists(w => w.r.id == i)) else Set()==>val waiting = picked.filter(i => still.exists(w => w.r.id == i))
 lock-now-keeps-click|vaultBacked|violation|    picked' = Set(),\n    chosen' = Set(),\n    last' = NOSIG,\n    now' = now, locked' = locked, endOnLock' = endOnLock, known' = known, removed' = removed, usedProofs' = usedProofs, queue' = queue,\n    pickedTime' = 0==>    picked' = picked,\n    chosen' = chosen,\n    last' = NOSIG,\n    now' = now, locked' = locked, endOnLock' = endOnLock, known' = known, removed' = removed, usedProofs' = usedProofs, queue' = queue,\n    pickedTime' = 0
 click-while-vault-locked|vaultBacked|violation|    isOpen,\n    ws != Set()==>    ws != Set()
-phone-while-vault-locked|vaultBacked|violation|else still.filter(w => w.pc).map(w => { ...w, phone: false })==>else still;;      usable(w.r.k, now),\n==>
+phone-while-vault-locked|vaultBacked|violation|else still.filter(w => w.pc or (warmStays and warmUsable(w.r.k, now + 1))).map(w =>\n        { ...w, phone: false, unlockWait: not(w.pc) and warmStays and warmUsable(w.r.k, now + 1) })==>else still;;      usable(w.r.k, now),\n==>
 vault-offers-changed-key|vaultBacked|violation|vault' = { ...vault, keys: vault.keys.exclude(Set(k)) }==>vault' = vault
 vault-open-too-long|vaultBounded|violation|until: now + time, keys==>until: now + time + 1, keys
 vault-longer-than-picked|vaultBounded|violation|until: now + time, keys==>until: now + 2, keys
-use-extends-vault|vaultBounded|violation|proofUses' = proofUses, vault' = vault, real' = real,\n    }\n  }==>proofUses' = proofUses, vault' = { ...vault, until: now + 2 }, real' = real,\n    }\n  }
-lock-now-ignored|vaultBounded|violation|vault.until > 0,\n    vault' = { ...vault, until: 0, keys: Set() }==>vault.until > 0,\n    vault' = vault
+use-extends-vault|vaultBounded|violation|proofUses' = proofUses, vault' = vault, warm' = warm, real' = real,\n    }\n  }==>proofUses' = proofUses, vault' = { ...vault, until: now + 2 }, warm' = warm, real' = real,\n    }\n  }
+lock-now-ignored|vaultBounded|violation|warm.until > 0 implies warm.epoch < MAX_WARM_EPOCH,\n    vault' = { ...vault, until: 0, keys: Set() }==>warm.until > 0 implies warm.epoch < MAX_WARM_EPOCH,\n    vault' = vault
 vault-end-ignored|vaultBounded|violation|vault' = if (stays) vault else { ...vault, until: 0, keys: Set() }==>vault' = vault
 removed-phone-still-asked|pairedOnly|violation|vault' = { ...vault, paired: false }==>vault' = vault
-removed-phone-keeps-rows|pairedOnly|violation|rows' = rows.map(w => { ...w, phone: false })==>rows' = rows
-unseen-row-after-lock|rowsVisible|violation|rows' = rows.filter(w => w.phone).map(==>rows' = rows.map(
-unseen-row-after-vault-end|rowsVisible|violation|else still.filter(w => w.pc).map(==>else still.map(
-unseen-new-row|rowsVisible|violation|if (covered(r) or (locked and not(usable(r.k, now)))) rows==>if (covered(r)) rows
+removed-phone-keeps-rows|pairedOnly|violation|rows' = rows.filter(w => w.pc).map(w => { ...w, phone: false, unlockWait: false })==>rows' = rows
+unseen-row-after-lock|rowsVisible|violation|rows' = rows.filter(w => w.phone or (not(isOpen) and warmUsable(w.r.k, now))).map(w =>==>rows' = rows.map(w =>
+unseen-row-after-vault-end|rowsVisible|violation|else still.filter(w => w.pc or (warmStays and warmUsable(w.r.k, now + 1))).map(w =>==>else still.map(w =>
+unseen-new-row|rowsVisible|violation|if (covered(r) or (locked and not(usable(r.k, now)) and not(canWaitUnlock))) rows==>if (covered(r)) rows
+warm-extends-deadline|warmBounded|violation|nondet allowWarm = Set(false)==>nondet allowWarm = Set(true);;warm' = { ...warm, epoch: warm.epoch + 1 }==>warm' = { ...warm, until: now + WARM_TIME, epoch: warm.epoch + 1 }
+phone-unlock-offers-stale-key|warmBounded|violation|nondet allowWarm = Set(false)==>nondet allowWarm = Set(true);;vault' = { ...vault, until: newUntil, keys: warm.keys }==>vault' = { ...vault, until: newUntil, keys: known }
+phone-unlock-ignores-epoch|vaultBounded|violation|nondet allowWarm = Set(false)==>nondet allowWarm = Set(true);;val valid = real.phoneUnlockEpoch == ep and real.phoneUnlockTime == time==>val valid = true;;ep == warm.epoch,==>
+phone-unlock-altered-time|vaultBounded|violation|nondet allowWarm = Set(false)==>nondet allowWarm = Set(true);;val newUntil = minInt(now + time, warm.until)==>val newUntil = now + 2
+phone-unlock-signs-row|signedAsShown|violation|nondet allowWarm = Set(false)==>nondet allowWarm = Set(true);;rows' = rows.map(w => { ...w, phone: warm.keys.contains(w.r.k), unlockWait: false }),\n      last' = { ...NOSIG, how: "phoneUnlock" }==>rows' = rows.map(w => { ...w, phone: warm.keys.contains(w.r.k), unlockWait: false }),\n      last' = { ...NOSIG, how: "phone", signed: rows }
+hard-lock-keeps-warm|warmBounded|violation|nondet allowWarm = Set(false)==>nondet allowWarm = Set(true);;warm' = { ...warm, until: 0, keys: Set(), epoch: 0 }==>warm' = warm
+disable-keeps-warm|warmBounded|violation|nondet allowWarm = Set(false)==>nondet allowWarm = Set(true);;warm' = { allow: false, until: 0, keys: Set(), epoch: 0 }==>warm' = { ...warm, allow: false }
+unpair-keeps-warm|pairedOnly|violation|nondet allowWarm = Set(false)==>nondet allowWarm = Set(true);;warm' = { allow: false, until: 0, keys: Set(), epoch: 0 },\n    real' = { ...real, gone: true==>warm' = warm,\n    real' = { ...real, gone: true
+unseen-row-when-warm-expired|rowsVisible|violation|nondet allowWarm = Set(false)==>nondet allowWarm = Set(true);;warmStays and warmUsable(w.r.k, now + 1)==>warmUsable(w.r.k, now)
 J
 
 # ONLY="name name" runs just those.

@@ -1,11 +1,14 @@
 package org.universalsoftware.keygate.ui
 
+import android.app.AlertDialog
+import android.content.Context
 import android.graphics.Typeface
 import android.text.SpannableStringBuilder
 import android.text.Spanned
 import android.text.style.ForegroundColorSpan
 import android.text.style.StyleSpan
 import android.widget.Button
+import android.widget.CheckBox
 import android.widget.TextView
 import org.universalsoftware.keygate.R
 import org.universalsoftware.keygate.model.Act
@@ -17,9 +20,11 @@ import org.universalsoftware.keygate.model.Tone
 
 /** What the screens can ask for. */
 interface Actions {
-    fun pair()
+    fun pair(allowWarm: Boolean)
     fun cancel()
     fun refresh()
+    fun warmUnlock(hours: Int)
+    fun lockVault()
     fun open(request: Request)
     fun otherTimes()
     fun approve(choice: Int)
@@ -40,8 +45,14 @@ object Screens {
         body.mark()
         body.title("Approve SSH logins on your phone", 16)
         body.dim("See who wants to log in where, and decide with your fingerprint.", sp = 15f)
+        val allowWarm = CheckBox(body.context).apply {
+            text = "Allow unlocking PC vault from this phone"
+            isChecked = false
+            setTextColor(body.context.getColor(R.color.ink))
+        }
+        body.addView(allowWarm)
         screen.message?.let { message -> body.box(R.color.soft) { status(message, 0) } }
-        foot.button("Pair with your PC", Tone.MAIN) { act.pair() }
+        foot.button("Pair with your PC", Tone.MAIN) { act.pair(allowWarm.isChecked) }
     }
 
     fun scan(body: Column, foot: Column, screen: Screen.Scan, act: Actions) {
@@ -102,6 +113,23 @@ object Screens {
         body.heading("Your PC")
         body.dim(screen.vault, 4)
         body.dim(screen.notifications, 4)
+        if (!screen.keysGone && (screen.warmSeconds != null || screen.vaultOpen)) {
+            val actions = buildList {
+                if (screen.warmSeconds != null) {
+                    val label = if (screen.vaultOpen) "Refresh vault" else "Unlock vault"
+                    val tone = if (!screen.vaultOpen && screen.unlock) Tone.MAIN else Tone.PLAIN
+                    add(pill(foot.context, if (screen.vaultBusy) "Working…" else label, tone, false, !screen.vaultBusy) {
+                        pickVaultHours(foot.context, label, act::warmUnlock)
+                    })
+                }
+                if (screen.vaultOpen) {
+                    add(pill(foot.context, "Lock now", Tone.PLAIN, false, !screen.vaultBusy) {
+                        confirmLockNow(foot.context, act::lockVault)
+                    })
+                }
+            }
+            if (actions.isNotEmpty()) foot.beside(actions)
+        }
         if (askNotifications) {
             body.box(R.color.soft) {
                 text("Without notifications you are not told that a request waits.", 0)
@@ -242,5 +270,24 @@ object Screens {
             act.openUrl("https://github.com/universal-software-org/keygate/blob/main/THIRD-PARTY-NOTICES.txt")
         }
         foot.button("Back") { act.back() }
+    }
+
+    private fun pickVaultHours(context: Context, title: String, onPick: (Int) -> Unit) {
+        val labels = arrayOf("1 hour", "4 hours", "8 hours", "20 hours")
+        val hours = intArrayOf(1, 4, 8, 20)
+        AlertDialog.Builder(context)
+            .setTitle(title)
+            .setItems(labels) { _, which -> onPick(hours[which]) }
+            .setNegativeButton("Cancel", null)
+            .show()
+    }
+
+    private fun confirmLockNow(context: Context, onConfirm: () -> Unit) {
+        AlertDialog.Builder(context)
+            .setTitle("Lock Keygate vault?")
+            .setMessage("This locks the vault and ends all open approval windows on your PC.")
+            .setPositiveButton("Lock now") { _, _ -> onConfirm() }
+            .setNegativeButton("Cancel", null)
+            .show()
     }
 }

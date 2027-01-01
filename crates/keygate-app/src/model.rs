@@ -48,6 +48,12 @@ pub enum Screen {
         busy: bool,
         #[serde(rename = "keysGone")]
         keys_gone: bool,
+        #[serde(rename = "warmSeconds", default)]
+        warm_seconds: Option<u32>,
+        #[serde(rename = "vaultOpen", default)]
+        vault_open: bool,
+        #[serde(rename = "vaultBusy", default)]
+        vault_busy: bool,
     },
     Approval {
         request: Box<Request>,
@@ -88,6 +94,8 @@ pub enum Effect {
     CreateAndPair {
         epoch: u64,
         invite: Invite,
+        #[serde(rename = "allowWarm", default)]
+        allow_warm: bool,
     },
     PollPairStatus {
         epoch: u64,
@@ -137,13 +145,39 @@ pub enum Effect {
         list: String,
         title: String,
     },
+    DecryptWarm {
+        epoch: u64,
+        attempt: u64,
+        ciphertext: String,
+        nonce: String,
+        hours: u32,
+        title: String,
+        detail: String,
+    },
+    SendWarmUnlock {
+        epoch: u64,
+        attempt: u64,
+        pairing: Pairing,
+        #[serde(rename = "offerPlain")]
+        offer_plain: String,
+        nonce: String,
+        hours: u32,
+    },
+    SendLockVault {
+        epoch: u64,
+        attempt: u64,
+        pairing: Pairing,
+    },
 }
 
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(tag = "type", rename_all = "snake_case")]
 pub enum Event {
     Shown,
-    StartScan,
+    StartScan {
+        #[serde(rename = "allowWarm", default)]
+        allow_warm: bool,
+    },
     CameraDenied,
     CancelPairing,
     Scanned {
@@ -240,6 +274,27 @@ pub enum Event {
     AskRemove,
     OpenAbout,
     Remove,
+    WarmUnlock {
+        hours: u32,
+    },
+    WarmDecryptDone {
+        epoch: u64,
+        attempt: u64,
+        #[serde(rename = "offerPlain")]
+        offer_plain: Option<String>,
+        nonce: String,
+        hours: u32,
+        #[serde(rename = "keysUsable")]
+        keys_usable: bool,
+    },
+    LockVault,
+    VaultActionDone {
+        epoch: u64,
+        attempt: u64,
+        trouble: Option<Trouble>,
+        error: Option<String>,
+        notifications: String,
+    },
     Tick {
         notifications: String,
         #[serde(rename = "knownLines", default)]
@@ -316,6 +371,9 @@ pub struct AppModel {
     epoch: u64,
     next_attempt: u64,
     next_confirm_attempt: u64,
+    allow_warm_pair: bool,
+    vault_busy: bool,
+    vault_attempt: u64,
 }
 
 impl AppModel {
@@ -341,6 +399,9 @@ impl AppModel {
             epoch: 1,
             next_attempt: 1,
             next_confirm_attempt: 1,
+            allow_warm_pair: false,
+            vault_busy: false,
+            vault_attempt: 0,
         };
         if pairing.is_some() {
             model.gone = !keys_usable;
@@ -361,8 +422,9 @@ impl AppModel {
         let mut effects = Vec::new();
         match event {
             Event::Shown => self.guard.changed(now_ms),
-            Event::StartScan => {
+            Event::StartScan { allow_warm } => {
                 if self.pairing.is_none() {
+                    self.allow_warm_pair = allow_warm;
                     self.screen = Screen::Scan { message: None };
                 }
             }
@@ -426,6 +488,15 @@ impl AppModel {
             Event::AskRemove => self.ask_remove(now_ms),
             Event::OpenAbout => self.open_about(now_ms),
             Event::Remove => self.remove(now_ms, &mut effects),
+            Event::WarmUnlock { hours } => self.warm_unlock(hours, now_ms, &mut effects),
+            Event::WarmDecryptDone { epoch, attempt, offer_plain, nonce, hours, keys_usable } => {
+                self.warm_decrypt_done(epoch, attempt, offer_plain, nonce, hours, keys_usable, now_ms, &mut effects);
+            }
+            Event::LockVault => self.lock_vault(now_ms, &mut effects),
+            Event::VaultActionDone { epoch, attempt, trouble, error, notifications } => {
+                self.notifications = notifications;
+                self.vault_action_done(epoch, attempt, trouble, error, now_ms, &mut effects);
+            }
             Event::Tick { notifications, known_lines } => {
                 self.notifications = notifications;
                 if !known_lines.is_empty() {
@@ -465,7 +536,7 @@ impl AppModel {
             return;
         };
         self.screen = Screen::Compare { code: None, note: Some("Connecting to the PC…".into()) };
-        effects.push(Effect::CreateAndPair { epoch: self.epoch, invite });
+        effects.push(Effect::CreateAndPair { epoch: self.epoch, invite, allow_warm: self.allow_warm_pair });
     }
 
     #[allow(clippy::too_many_arguments)]
@@ -627,7 +698,124 @@ impl AppModel {
             list_changed,
             busy: self.fetching,
             keys_gone: self.gone,
+            warm_seconds: self.snapshot.as_ref().and_then(|s| s.warm.as_ref()).map(|w| w.seconds_left),
+            vault_open: self.snapshot.as_ref().and_then(|s| s.unlocked_seconds).is_some(),
+            vault_busy: self.vault_busy,
         };
+    }
+
+    fn warm_unlock(&mut self, hours: u32, now_ms: u64, effects: &mut Vec<Effect>) {
+        // Rule 10 (warmUnlockGuarded): 500ms tap guard, paired, armed warm offer, mutually exclusive with approval/list prompt.
+        if !matches!(self.screen, Screen::Home { .. })
+            || !self.guard.counts(now_ms)
+            || self.pairing.is_none()
+            || self.vault_busy
+            || self.open.is_some()
+            || self.list_prompt.as_ref().is_some_and(|p| p.confirm_pending)
+            || !matches!(hours, 1 | 4 | 8 | 20)
+        {
+            return;
+        }
+        let Some(warm) = self.snapshot.as_ref().and_then(|s| s.warm.clone()) else {
+            return;
+        };
+        let is_refresh = self.snapshot.as_ref().and_then(|s| s.unlocked_seconds).is_some();
+        let attempt = self.next_attempt;
+        self.next_attempt += 1;
+        self.vault_busy = true;
+        self.vault_attempt = attempt;
+        let label = if hours == 1 { "1 hour".into() } else { format!("{hours} hours") };
+        let title = if is_refresh { format!("Refresh vault for {label}") } else { format!("Unlock vault for {label}") };
+        let detail = "Keygate on your PC".into();
+        effects.push(Effect::DecryptWarm {
+            epoch: self.epoch,
+            attempt,
+            ciphertext: warm.ciphertext,
+            nonce: warm.nonce,
+            hours,
+            title,
+            detail,
+        });
+        self.render_home(now_ms);
+    }
+
+    #[allow(clippy::too_many_arguments)]
+    fn warm_decrypt_done(
+        &mut self,
+        cb_epoch: u64,
+        attempt: u64,
+        offer_plain: Option<String>,
+        nonce: String,
+        hours: u32,
+        keys_usable: bool,
+        now_ms: u64,
+        effects: &mut Vec<Effect>,
+    ) {
+        if cb_epoch != self.epoch || !self.vault_busy || attempt != self.vault_attempt {
+            return;
+        }
+        let Some(pairing) = self.pairing.clone() else {
+            self.vault_busy = false;
+            return;
+        };
+        let Some(offer_plain) = offer_plain else {
+            self.vault_busy = false;
+            self.gone = !keys_usable;
+            if matches!(self.screen, Screen::Home { .. }) {
+                self.render_home(now_ms);
+            }
+            return;
+        };
+        effects.push(Effect::SendWarmUnlock { epoch: self.epoch, attempt, pairing, offer_plain, nonce, hours });
+    }
+
+    fn lock_vault(&mut self, now_ms: u64, effects: &mut Vec<Effect>) {
+        if !matches!(self.screen, Screen::Home { .. })
+            || !self.guard.counts(now_ms)
+            || self.vault_busy
+            || self.open.is_some()
+            || self.snapshot.as_ref().and_then(|s| s.unlocked_seconds).is_none()
+        {
+            return;
+        }
+        let Some(pairing) = self.pairing.clone() else { return };
+        let attempt = self.next_attempt;
+        self.next_attempt += 1;
+        self.vault_busy = true;
+        self.vault_attempt = attempt;
+        effects.push(Effect::SendLockVault { epoch: self.epoch, attempt, pairing });
+        self.render_home(now_ms);
+    }
+
+    fn vault_action_done(
+        &mut self,
+        cb_epoch: u64,
+        attempt: u64,
+        trouble: Option<Trouble>,
+        error: Option<String>,
+        now_ms: u64,
+        effects: &mut Vec<Effect>,
+    ) {
+        if cb_epoch != self.epoch || attempt != self.vault_attempt {
+            return;
+        }
+        self.vault_busy = false;
+        if let Some(t) = trouble {
+            self.problem = Some(texts::trouble(t).into());
+            self.danger = matches!(t, Trouble::WrongCertificate | Trouble::Removed);
+            if matches!(self.screen, Screen::Home { .. }) {
+                self.render_home(now_ms);
+            }
+        } else if let Some(err) = error {
+            self.problem = Some(err);
+            self.danger = false;
+            if matches!(self.screen, Screen::Home { .. }) {
+                self.render_home(now_ms);
+            }
+        } else {
+            // Never assume unlocked/locked locally: fetch fresh PC-confirmed state.
+            self.refresh(now_ms, effects);
+        }
     }
 
     fn vault_open(&self, missing: u32) -> String {
@@ -1211,6 +1399,8 @@ impl AppModel {
         self.again = false;
         self.open = None;
         self.list_prompt = None;
+        self.vault_busy = false;
+        self.vault_attempt = 0;
         self.gone = false;
         self.guard.changed(now_ms);
         effects.push(Effect::ForgetPush);
@@ -1342,6 +1532,7 @@ mod tests {
             changes: changes.into_iter().map(Into::into).collect(),
             unlock_asked: None,
             endpoints: vec![],
+            warm: None,
         }
     }
 
@@ -1456,7 +1647,7 @@ mod tests {
 
         // 4. Cancelling pairing bumps epoch and drops late pairDone & pairStatusDone
         let mut m3 = AppModel::new(None, true, "Notifications: on.".into(), 1000);
-        m3.dispatch(Event::StartScan, 1000);
+        m3.dispatch(Event::StartScan { allow_warm: false }, 1000);
         let inv = Invite {
             qr: "keygate".into(),
             address: "127.0.0.1".into(),

@@ -11,7 +11,13 @@ object Core {
 
     external fun qr(text: String): String
     external fun pairingCode(qr: String, approval: ByteArray, connection: ByteArray, name: String): String
+    external fun pairingCodeWithUnlock(
+        qr: String, approval: ByteArray, connection: ByteArray, name: String, unlock: ByteArray?,
+    ): String
     external fun pairMessage(qr: String, approval: ByteArray, connection: ByteArray, name: String): ByteArray
+    external fun pairMessageWithUnlock(
+        qr: String, approval: ByteArray, connection: ByteArray, name: String, unlock: ByteArray?,
+    ): ByteArray
     external fun connectBytes(challenge: ByteArray, pairingId: ByteArray, fingerprint: ByteArray): ByteArray
     external fun pairStatusBytes(challenge: ByteArray, fingerprint: ByteArray): ByteArray
     external fun auth(signature: ByteArray): ByteArray
@@ -19,6 +25,8 @@ object Core {
     external fun list(): ByteArray
     external fun deny(id: ByteArray): ByteArray
     external fun pushToken(token: String): ByteArray
+    external fun lockVault(): ByteArray
+    external fun warmUnlock(offerPlain: ByteArray, pairingId: ByteArray, nonce: ByteArray, hours: Int): ByteArray
     external fun reply(payload: ByteArray): String
     external fun state(
         payload: ByteArray, known: String, pairingId: ByteArray, approval: ByteArray, wall: Long, nowMs: Long,

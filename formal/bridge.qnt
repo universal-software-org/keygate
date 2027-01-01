@@ -4,7 +4,7 @@
 // The plain-English contract is BRIDGE_SPEC.md. TLS, signatures, files and the push route are outside this model.
 module bridge {
   // The model is searched in parts, each with the actions that can matter to its rules. A run stays in one part.
-  pure val PARTS = Set("pairing", "requests", "vault")
+  pure val PARTS = Set("pairing", "requests", "vault", "warm")
 
   pure val PHONES = Set("A", "B")
   pure val CONNS = Set(1, 2)       // connections of the phone that can be waiting for keygate at once
@@ -41,6 +41,8 @@ module bridge {
   var closed: List[{ id: int, signed: bool }]
   var waiters: int -> Waiter       // answer() calls that wait for keygate, by connection
   var vault: int                   // when the open vault closes, as the bridge says it; 0 = locked
+  var warmUntil: int               // when warm unlock ends, as keygate last said; 0 = disarmed
+  var warmEpoch: int               // current warm unlock epoch; 0 = none
   var unlock: int                  // until when a request waits at the PC for the unlock; 0 = none
   var refusedAt: int               // the last push about a refusal; -1 = none yet
 
@@ -57,6 +59,7 @@ module bridge {
   var notTaken: Set[int]           // requests for which an answer did not reach keygate or was not taken
   var ended: Set[int]              // requests closed, or dropped with the phone
   var told: int                    // until when the vault is open, as keygate last said
+  var toldWarm: int                // until when warm unlock is armed, as keygate last said
   var unlockFor: str               // the phone that was paired when the unlock wait began
   var last: Event
 
@@ -65,6 +68,7 @@ module bridge {
 
   // What the authenticated "state" reply offers the phone.
   def offered = if (phone == "none") Set() else requests.filter(r => now < r.until)
+  def offeredWarm = if (phone == "none" or now >= warmUntil) 0 else warmEpoch
 
   action init = all {
     nondet p = PARTS.oneOf()
@@ -80,6 +84,8 @@ module bridge {
     closed' = [],
     waiters' = CONNS.mapBy(_ => NO_WAITER),
     vault' = 0,
+    warmUntil' = 0,
+    warmEpoch' = 0,
     unlock' = 0,
     refusedAt' = -1,
     secrets' = 0,
@@ -94,6 +100,7 @@ module bridge {
     notTaken' = Set(),
     ended' = Set(),
     told' = 0,
+    toldWarm' = 0,
     unlockFor' = "none",
     last' = NOTHING,
   }
@@ -111,7 +118,7 @@ module bridge {
     last' = NOTHING,
     part' = part, now' = now, phone' = phone, address' = address, requests' = requests, closed' = closed, waiters' = waiters,
     vault' = vault, unlock' = unlock, refusedAt' = refusedAt, shown' = shown, used' = used, user' = user, asked' = asked,
-    askedUntil' = askedUntil, open' = open, verdict' = verdict, notTaken' = notTaken, ended' = ended, told' = told,
+    askedUntil' = askedUntil, open' = open, verdict' = verdict, notTaken' = notTaken, ended' = ended, told' = told, warmUntil' = warmUntil, warmEpoch' = warmEpoch, toldWarm' = toldWarm,
     unlockFor' = unlockFor,
   }
 
@@ -125,7 +132,7 @@ module bridge {
     part' = part, now' = now, phone' = phone, candidate' = candidate, requests' = requests, closed' = closed,
     waiters' = waiters, vault' = vault, unlock' = unlock, refusedAt' = refusedAt, secrets' = secrets, used' = used,
     user' = user, named' = named, asked' = asked, askedUntil' = askedUntil, open' = open, verdict' = verdict,
-    notTaken' = notTaken, ended' = ended, told' = told, unlockFor' = unlockFor,
+    notTaken' = notTaken, ended' = ended, told' = told, warmUntil' = warmUntil, warmEpoch' = warmEpoch, toldWarm' = toldWarm, unlockFor' = unlockFor,
   }
 
   // A phone that read the QR code with secret g sends "pair", at any time after.
@@ -142,7 +149,7 @@ module bridge {
       part' = part, now' = now, phone' = phone, address' = address, requests' = requests, closed' = closed, waiters' = waiters,
       vault' = vault, unlock' = unlock, refusedAt' = refusedAt, secrets' = secrets, shown' = shown, named' = named,
       asked' = asked, askedUntil' = askedUntil, open' = open, verdict' = verdict, notTaken' = notTaken, ended' = ended,
-      told' = told, unlockFor' = unlockFor,
+      told' = told, warmUntil' = warmUntil, warmEpoch' = warmEpoch, toldWarm' = toldWarm, unlockFor' = unlockFor,
     }
   }
 
@@ -154,7 +161,7 @@ module bridge {
     part' = part, now' = now, phone' = phone, address' = address, requests' = requests, closed' = closed, waiters' = waiters,
     vault' = vault, unlock' = unlock, refusedAt' = refusedAt, secrets' = secrets, shown' = shown, used' = used, user' = user,
     named' = named, asked' = asked, askedUntil' = askedUntil, open' = open, verdict' = verdict, notTaken' = notTaken,
-    ended' = ended, told' = told, unlockFor' = unlockFor,
+    ended' = ended, told' = told, warmUntil' = warmUntil, warmEpoch' = warmEpoch, toldWarm' = toldWarm, unlockFor' = unlockFor,
   }
 
   // --- the paired phone, as keygate names it ---
@@ -170,7 +177,7 @@ module bridge {
     part' = part, now' = now, pairing' = pairing, address' = address, requests' = requests, closed' = closed,
     waiters' = waiters, vault' = vault, refusedAt' = refusedAt, secrets' = secrets, shown' = shown, used' = used,
     user' = user, asked' = asked, askedUntil' = askedUntil, open' = open, verdict' = verdict, notTaken' = notTaken,
-    ended' = ended, told' = told, unlockFor' = unlockFor,
+    ended' = ended, told' = told, warmUntil' = warmUntil, warmEpoch' = warmEpoch, toldWarm' = toldWarm, unlockFor' = unlockFor,
   }
 
   // Phone(None): the user removed the phone.
@@ -184,7 +191,7 @@ module bridge {
     last' = { ...NOTHING, kind: "removed", id: requests.size() },
     part' = part, now' = now, pairing' = pairing, address' = address, closed' = closed, waiters' = waiters, vault' = vault,
     refusedAt' = refusedAt, secrets' = secrets, shown' = shown, used' = used, user' = user, named' = named, asked' = asked,
-    askedUntil' = askedUntil, open' = open, verdict' = verdict, notTaken' = notTaken, told' = told, unlockFor' = unlockFor,
+    askedUntil' = askedUntil, open' = open, verdict' = verdict, notTaken' = notTaken, told' = told, warmUntil' = 0, warmEpoch' = 0, toldWarm' = 0, unlockFor' = unlockFor,
   }
 
   // --- requests ---
@@ -204,7 +211,7 @@ module bridge {
       part' = part, now' = now, phone' = phone, pairing' = pairing, address' = address, candidate' = candidate,
       closed' = closed, waiters' = waiters, vault' = vault, unlock' = unlock, refusedAt' = refusedAt, secrets' = secrets,
       shown' = shown, used' = used, user' = user, named' = named, verdict' = verdict, notTaken' = notTaken, ended' = ended,
-      told' = told, unlockFor' = unlockFor,
+      told' = told, warmUntil' = warmUntil, warmEpoch' = warmEpoch, toldWarm' = toldWarm, unlockFor' = unlockFor,
     }
   }
 
@@ -224,7 +231,7 @@ module bridge {
       part' = part, now' = now, phone' = phone, pairing' = pairing, address' = address, candidate' = candidate,
       waiters' = waiters, vault' = vault, unlock' = unlock, refusedAt' = refusedAt, secrets' = secrets, shown' = shown,
       used' = used, user' = user, named' = named, asked' = asked, askedUntil' = askedUntil, notTaken' = notTaken,
-      told' = told, unlockFor' = unlockFor,
+      told' = told, warmUntil' = warmUntil, warmEpoch' = warmEpoch, toldWarm' = toldWarm, unlockFor' = unlockFor,
     }
   }
 
@@ -238,7 +245,7 @@ module bridge {
     part' = part, now' = now, phone' = phone, pairing' = pairing, address' = address, candidate' = candidate, closed' = closed,
     waiters' = waiters, vault' = vault, unlock' = unlock, refusedAt' = refusedAt, secrets' = secrets, shown' = shown,
     used' = used, user' = user, named' = named, asked' = asked, askedUntil' = askedUntil, open' = open, verdict' = verdict,
-    ended' = ended, told' = told, unlockFor' = unlockFor,
+    ended' = ended, told' = told, warmUntil' = warmUntil, warmEpoch' = warmEpoch, toldWarm' = toldWarm, unlockFor' = unlockFor,
   }
 
   // "approve" or "deny" from a phone that authenticated while it was paired. writes: whether the message reached keygate.
@@ -258,7 +265,7 @@ module bridge {
       part' = part, now' = now, phone' = phone, pairing' = pairing, address' = address, candidate' = candidate,
       closed' = closed, vault' = vault, unlock' = unlock, refusedAt' = refusedAt, secrets' = secrets, shown' = shown,
       used' = used, user' = user, named' = named, asked' = asked, askedUntil' = askedUntil, open' = open, verdict' = verdict,
-      ended' = ended, told' = told, unlockFor' = unlockFor,
+      ended' = ended, told' = told, warmUntil' = warmUntil, warmEpoch' = warmEpoch, toldWarm' = toldWarm, unlockFor' = unlockFor,
     }
   }
 
@@ -283,7 +290,7 @@ module bridge {
       part' = part, now' = now, phone' = phone, pairing' = pairing, address' = address, candidate' = candidate,
       closed' = closed, vault' = vault, unlock' = unlock, refusedAt' = refusedAt, secrets' = secrets, shown' = shown,
       used' = used, user' = user, named' = named, asked' = asked, askedUntil' = askedUntil, open' = open, verdict' = verdict,
-      notTaken' = notTaken, ended' = ended, told' = told, unlockFor' = unlockFor,
+      notTaken' = notTaken, ended' = ended, told' = told, warmUntil' = warmUntil, warmEpoch' = warmEpoch, toldWarm' = toldWarm, unlockFor' = unlockFor,
     }
   }
 
@@ -296,6 +303,7 @@ module bridge {
     all {
       vault' = until,
       told' = until,
+      warmUntil' = warmUntil, warmEpoch' = warmEpoch, toldWarm' = toldWarm,
       unlock' = if (isOpen) 0 else unlock,
       last' = { ...NOTHING, kind: if (ends) "unlockedOpen" else "none",
                 push: if (ends and requests == Set()) "quiet" else "none" },
@@ -315,7 +323,7 @@ module bridge {
     part' = part, now' = now, phone' = phone, pairing' = pairing, address' = address, candidate' = candidate,
     requests' = requests, closed' = closed, waiters' = waiters, vault' = vault, refusedAt' = refusedAt, secrets' = secrets,
     shown' = shown, used' = used, user' = user, named' = named, asked' = asked, askedUntil' = askedUntil, open' = open,
-    verdict' = verdict, notTaken' = notTaken, ended' = ended, told' = told,
+    verdict' = verdict, notTaken' = notTaken, ended' = ended, told' = told, warmUntil' = warmUntil, warmEpoch' = warmEpoch, toldWarm' = toldWarm,
   }
 
   action unlockOver = all {
@@ -325,7 +333,7 @@ module bridge {
     part' = part, now' = now, phone' = phone, pairing' = pairing, address' = address, candidate' = candidate,
     requests' = requests, closed' = closed, waiters' = waiters, vault' = vault, refusedAt' = refusedAt, secrets' = secrets,
     shown' = shown, used' = used, user' = user, named' = named, asked' = asked, askedUntil' = askedUntil, open' = open,
-    verdict' = verdict, notTaken' = notTaken, ended' = ended, told' = told, unlockFor' = unlockFor,
+    verdict' = verdict, notTaken' = notTaken, ended' = ended, told' = told, warmUntil' = warmUntil, warmEpoch' = warmEpoch, toldWarm' = toldWarm, unlockFor' = unlockFor,
   }
 
   // NotInVault: keygate refused a request for the vault. locked: the screen is locked too, so nothing waits for the unlock.
@@ -339,7 +347,7 @@ module bridge {
       part' = part, now' = now, phone' = phone, pairing' = pairing, address' = address, candidate' = candidate,
       requests' = requests, closed' = closed, waiters' = waiters, vault' = vault, secrets' = secrets, shown' = shown,
       used' = used, user' = user, named' = named, asked' = asked, askedUntil' = askedUntil, open' = open, verdict' = verdict,
-      notTaken' = notTaken, ended' = ended, told' = told, unlockFor' = unlockFor,
+      notTaken' = notTaken, ended' = ended, told' = told, warmUntil' = warmUntil, warmEpoch' = warmEpoch, toldWarm' = toldWarm, unlockFor' = unlockFor,
     }
   }
 
@@ -350,7 +358,7 @@ module bridge {
     part' = part, phone' = phone, pairing' = pairing, address' = address, candidate' = candidate, requests' = requests,
     closed' = closed, waiters' = waiters, vault' = vault, unlock' = unlock, refusedAt' = refusedAt, secrets' = secrets,
     shown' = shown, used' = used, user' = user, named' = named, asked' = asked, askedUntil' = askedUntil, open' = open,
-    verdict' = verdict, notTaken' = notTaken, ended' = ended, told' = told, unlockFor' = unlockFor,
+    verdict' = verdict, notTaken' = notTaken, ended' = ended, told' = told, warmUntil' = warmUntil, warmEpoch' = warmEpoch, toldWarm' = toldWarm, unlockFor' = unlockFor,
   }
 
   action pairingStep = any {
@@ -404,10 +412,54 @@ module bridge {
     tick,
   }
 
+  // WarmOffer: keygate arms (with a new epoch and deadline) or disarms warm phone unlock.
+  action sayWarm(armed) = {
+    val until = if (armed and phone != "none") now + VAULT_TIME else 0
+    all {
+      armed implies warmEpoch < 2,
+      warmUntil' = until,
+      warmEpoch' = if (until > 0) warmEpoch + 1 else 0,
+      toldWarm' = until,
+      last' = NOTHING,
+      part' = part, now' = now, phone' = phone, pairing' = pairing, address' = address, candidate' = candidate,
+      requests' = requests, closed' = closed, waiters' = waiters, vault' = vault, unlock' = unlock, refusedAt' = refusedAt,
+      secrets' = secrets, shown' = shown, used' = used, user' = user, named' = named, asked' = asked, askedUntil' = askedUntil,
+      open' = open, verdict' = verdict, notTaken' = notTaken, ended' = ended, told' = told, unlockFor' = unlockFor,
+    }
+  }
+
+  // Phone sends a warm unlock/refresh reply or a lock_now command. Forwarded only for the paired phone, and never mutates
+  // the bridge's reported vault or warm state on its own.
+  action phoneWarmAction(who, isUnlock) = all {
+    phone == who,
+    isUnlock implies offeredWarm != 0,
+    last' = { ...NOTHING, kind: "forwarded", who: who, outcome: if (isUnlock) "warmUnlock" else "lockNow" },
+    part' = part, now' = now, phone' = phone, pairing' = pairing, address' = address, candidate' = candidate,
+    requests' = requests, closed' = closed, waiters' = waiters, vault' = vault, warmUntil' = warmUntil, warmEpoch' = warmEpoch,
+    unlock' = unlock, refusedAt' = refusedAt, secrets' = secrets, shown' = shown, used' = used, user' = user, named' = named,
+    asked' = asked, askedUntil' = askedUntil, open' = open, verdict' = verdict, notTaken' = notTaken, ended' = ended,
+    told' = told, toldWarm' = toldWarm, unlockFor' = unlockFor,
+  }
+
+  action warmStep = any {
+    nondet armed = Set(true, false).oneOf()
+    sayWarm(armed),
+    nondet isOpen = Set(true, false).oneOf()
+    sayVault(isOpen),
+    nondet who = PHONES.oneOf()
+    nondet isUnlock = Set(true, false).oneOf()
+    phoneWarmAction(who, isUnlock),
+    nondet who = PHONES.oneOf()
+    namePhone(who),
+    removePhone,
+    tick,
+  }
+
   action step =
     if (part == "pairing") pairingStep
     else if (part == "requests") requestStep
-    else vaultStep
+    else if (part == "vault") vaultStep
+    else warmStep
 
   // --- the rules of BRIDGE_SPEC.md ---
 
@@ -419,7 +471,7 @@ module bridge {
   val endRefuses = candidate.state == "waiting" implies pairing.secret != 0
   val pairedOnly = and {
     last.kind == "forwarded" implies last.who == phone,
-    phone == "none" implies (requests == Set() and unlock == 0 and offered == Set()),
+    phone == "none" implies (requests == Set() and unlock == 0 and offered == Set() and offeredWarm == 0 and warmUntil == 0),
   }
   val outcomeTrue = and {
     last.outcome == "signed" implies verdict.get(last.id) == "signed",
@@ -429,12 +481,15 @@ module bridge {
   val noResurrection = requests.forall(r => not(ended.contains(r.id)))
   val bounded = closed.length() <= HISTORY and requests.size() <= ROOM
   val endIsTold = (last.kind == "closed" and CONNS.forall(c => waiters.get(c).id != last.id)) implies last.push == "quiet"
-  val noStaleOffered = offered.forall(r => now < askedUntil.get(r.id))
+  val noStaleOffered = and {
+    offered.forall(r => now < askedUntil.get(r.id)),
+    offeredWarm != 0 implies now < toldWarm,
+  }
   val unlockHonest = and {
     unlock != 0 implies unlockFor == phone,
     unlock > now implies vault <= now,
   }
-  val vaultAsTold = vault == told
+  val vaultAsTold = vault == told and warmUntil == toldWarm
   val refusalThrottled = last.kind == "refusalPush" implies (last.before == -1 or now - last.before >= REFUSAL_GAP)
 
   val safety = and {
@@ -458,4 +513,6 @@ module bridge {
   val neverSecondRefusalPush = not(last.kind == "refusalPush" and last.before >= 0)
   val neverThrottled = last.kind != "throttled"
   val neverUnlockedInTime = last.kind != "unlockedOpen"
+  val neverWarmUnlocked = last.outcome != "warmUnlock"
+  val neverWarmLocked = last.outcome != "lockNow"
 }

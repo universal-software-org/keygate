@@ -175,6 +175,7 @@ impl PhoneLink for Fake {
     fn vault(&self, until: Option<Duration>, missing: usize) {
         self.0.lock().unwrap().link_vault = Some((until, missing));
     }
+    fn warm_offer(&self, _: Option<keygate_wire::ipc::WarmOffer>) {}
     fn start_pairing(&self, secret: [u8; 32], until: Duration) {
         self.0.lock().unwrap().secrets.push((secret, until));
     }
@@ -370,7 +371,7 @@ pub fn point(n: u8) -> [u8; 65] {
 }
 
 pub fn paired_phone() -> PairedPhone {
-    PairedPhone { pairing: [3; 16], approval: point(5), connection: point(6), name: "Pixel".into() }
+    PairedPhone { pairing: [3; 16], approval: point(5), connection: point(6), name: "Pixel".into(), unlock: None }
 }
 
 /// An empty folder of this test run.

@@ -137,6 +137,7 @@ fn understand(line: &str, rows: &Asked) -> Option<FromPhone> {
             approval: unhex(approval)?,
             connection: unhex(connection)?,
             name: (*name).into(),
+            unlock: None,
         }),
         ["approve", n, seconds, signature] => {
             let seconds: u64 = seconds.parse().ok()?;
@@ -152,6 +153,7 @@ impl PhoneLink for FakePhone {
     fn paired(&self, phone: Option<&PairedPhone>) {
         self.write(&format!("paired {}", phone.map_or("none", |p| &p.name)));
     }
+    fn warm_offer(&self, _: Option<keygate_wire::ipc::WarmOffer>) {}
     fn ask(&self, ask: PhoneAsk) -> bool {
         let number = {
             let mut asked = self.asked.lock().unwrap_or_else(|e| e.into_inner());
