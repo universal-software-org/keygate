@@ -219,10 +219,31 @@ pub fn history_line(past: &Past) -> HistoryLine {
     HistoryLine { title, about: format!("{session} \u{b7} key {}", past.key), outcome }
 }
 
+/// Format a 24-hour `HH:MM` clock time as 12-hour `H:MM AM/PM`.
+pub fn format_time_12h(hhmm: &str) -> String {
+    let Some((h, m)) = hhmm.split_once(':') else {
+        return hhmm.into();
+    };
+    let (Ok(hour), Ok(min)) = (h.parse::<u8>(), m.parse::<u8>()) else {
+        return hhmm.into();
+    };
+    if hour > 23 || min > 59 {
+        return hhmm.into();
+    }
+    let (hour12, suffix) = match hour {
+        0 => (12, "AM"),
+        1..=11 => (hour, "AM"),
+        12 => (12, "PM"),
+        _ => (hour - 12, "PM"),
+    };
+    format!("{hour12}:{min:02} {suffix}")
+}
+
 /// The time of day, and the day too if it is not today. Both arguments are `YYYY-MM-DD HH:MM` of this PC.
 pub fn history_when(then: &str, now: &str) -> String {
     match (then.split_once(' '), now.split_once(' ')) {
-        (Some((day, time)), Some((today, _))) if day == today => time.into(),
+        (Some((day, time)), Some((today, _))) if day == today => format_time_12h(time),
+        (Some((day, time)), _) => format!("{day} {}", format_time_12h(time)),
         _ => then.into(),
     }
 }

@@ -175,8 +175,19 @@ fn a_line_of_history() {
 
 #[test]
 fn the_time_of_a_line_of_history() {
-    assert_eq!(history_when("2027-01-15 09:12", "2027-01-15 18:00"), "09:12");
-    assert_eq!(history_when("2027-01-14 09:12", "2027-01-15 18:00"), "2027-01-14 09:12");
+    assert_eq!(history_when("2027-01-15 09:12", "2027-01-15 18:00"), "9:12 AM");
+    assert_eq!(history_when("2027-01-15 14:44", "2027-01-15 18:00"), "2:44 PM");
+    assert_eq!(history_when("2027-01-14 09:12", "2027-01-15 18:00"), "2027-01-14 9:12 AM");
+}
+
+#[test]
+fn twelve_hour_time_formats_am_pm() {
+    assert_eq!(format_time_12h("00:05"), "12:05 AM");
+    assert_eq!(format_time_12h("09:12"), "9:12 AM");
+    assert_eq!(format_time_12h("12:00"), "12:00 PM");
+    assert_eq!(format_time_12h("14:44"), "2:44 PM");
+    assert_eq!(format_time_12h("23:59"), "11:59 PM");
+    assert_eq!(format_time_12h("bad"), "bad");
 }
 
 fn server(name: &str) -> ServerView {

@@ -30,10 +30,10 @@ pub(super) fn local(unix: u64) -> String {
     format!("{:04}-{:02}-{:02} {:02}:{:02}", here.wYear, here.wMonth, here.wDay, here.wHour, here.wMinute)
 }
 
-/// The time of day of this PC, `HH:MM`, at a moment of the broker's clock.
+/// The time of day of this PC, `H:MM AM/PM`, at a moment of the broker's clock.
 pub(super) fn time_of_day(at: std::time::Duration) -> String {
     let wall = SystemClock.wall() + at.saturating_sub(SystemClock.now()).as_secs();
-    local(wall).split(' ').nth(1).unwrap_or_default().to_owned()
+    text::format_time_12h(local(wall).split(' ').nth(1).unwrap_or_default())
 }
 
 /// The red box of a server that is unknown or not this key's.
