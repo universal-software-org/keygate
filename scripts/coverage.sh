@@ -5,9 +5,14 @@
 set -euo pipefail
 cd "$(dirname "$0")/.."
 
-# Build in the public halves of the test update keys, so the update tests also check the built-in-key path.
-export KEYGATE_UPDATE_PUBKEY_STABLE=ea4a6c63e29c520abef5507b132ec5f9954776aebebe7b92421eea691446d22c
-export KEYGATE_UPDATE_PUBKEY_NIGHTLY=fd1724385aa0c75b64fb78cd602fa1d991fdebf76b13c58ed702eac835e9f618
+# Build in the public halves of the test update keys (seeds 7 and 9), so the update tests also check the built-in-key path.
+_mldsa87_pub() {
+    openssl genpkey -algorithm ML-DSA-87 -pkeyopt "hexseed:$1" 2>/dev/null \
+        | openssl pkey -pubout -outform DER 2>/dev/null \
+        | tail -c 2592 | od -An -tx1 | tr -d ' \n'
+}
+export KEYGATE_UPDATE_PUBKEY_STABLE="$(_mldsa87_pub "$(printf '07%.0s' {1..32})")"
+export KEYGATE_UPDATE_PUBKEY_NIGHTLY="$(_mldsa87_pub "$(printf '09%.0s' {1..32})")"
 
 # Match [profile.dev] opt-level=0 so cargo test and e2e-linux.sh's cargo build emit
 # identical LLVM coverage hashes (avoiding mismatched-data warnings and dropped counters).
