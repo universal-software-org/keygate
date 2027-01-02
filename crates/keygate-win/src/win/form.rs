@@ -402,6 +402,7 @@ unsafe fn build() {
             Kind::Scan => ("Pair a phone".to_owned(), ""),
             Kind::Pair => ("Is this the code on your phone?".to_owned(), "The codes match"),
             Kind::Unpair => (format!("Remove \u{201c}{name}\u{201d}?"), "Remove"),
+            Kind::DisablePhoneUnlock => (format!("Disable phone unlock for \u{201c}{name}\u{201d}?"), "Disable"),
             Kind::Result => ("Key added".to_owned(), ""),
         };
         set_text(window, "Keygate");
@@ -507,6 +508,10 @@ unsafe fn build() {
             }
             Kind::Unpair => {
                 let body = "It can no longer approve anything, and what is allowed now ends. Your keys are not changed.";
+                text(body, Look::Plain);
+            }
+            Kind::DisablePhoneUnlock => {
+                let body = "Your phone will no longer be able to unlock Keygate. To turn this back on later, you will have to remove the phone and pair it again.";
                 text(body, Look::Plain);
             }
             Kind::Result => {
@@ -660,7 +665,7 @@ fn layout(centre: bool) {
                     text(&mut y, &mut placed, 0);
                 }
             }
-            Kind::Remove | Kind::Unpair => text(&mut y, &mut placed, 0),
+            Kind::Remove | Kind::Unpair | Kind::DisablePhoneUnlock => text(&mut y, &mut placed, 0),
             Kind::Restore => {}
             Kind::Scan => {
                 let step = sheet(|s| s.scan_step).unwrap_or(ScanStep::Choose);
@@ -717,7 +722,7 @@ fn layout(centre: bool) {
                     y += px(16, dpi);
                     text(&mut y, &mut placed, 6);
                     text(&mut y, &mut placed, 8);
-                    placed.push((delete, left, y, px(140, dpi), px(BOX, dpi)));
+                    placed.push((delete, left, y, px(180, dpi), px(BOX, dpi)));
                     y += px(BOX, dpi);
                 }
             }
@@ -891,17 +896,31 @@ fn focus_first() {
 fn refresh() {
     let Some(view) = view() else { return };
     let now = SystemClock.now();
-    let Some(((editable, path_on, path, backup, lock, time, note, deleted, copied), (shared, shareable, name))) = state(|s| {
-        let editable = s.forms.editable();
-        s.forms.sheet().map(|f| {
-            let path_on = f.kind == Kind::Import || f.backup;
-            let deleted = f.outcome.as_ref().is_some_and(|o| o.deleted);
-            let copied = f.outcome.as_ref().is_some_and(|o| view.copied.shows(o.key, now));
-            let shown = (editable, path_on, f.path.clone(), f.backup, f.end_on_lock, f.time, f.note.clone(), deleted, copied);
-            (shown, (f.shared && f.shareable(), f.shareable(), f.name.clone()))
+    let Some(((editable, path_on, path, backup, lock, time, note, confirm_delete, deleted, copied), (shared, shareable, name))) =
+        state(|s| {
+            let editable = s.forms.editable();
+            s.forms.sheet().map(|f| {
+                let path_on = f.kind == Kind::Import || f.backup;
+                let confirm_delete = f.outcome.as_ref().is_some_and(|o| o.confirm_delete);
+                let deleted = f.outcome.as_ref().is_some_and(|o| o.deleted);
+                let copied = f.outcome.as_ref().is_some_and(|o| view.copied.shows(o.key, now));
+                let shown = (
+                    editable,
+                    path_on,
+                    f.path.clone(),
+                    f.backup,
+                    f.end_on_lock,
+                    f.time,
+                    f.note.clone(),
+                    confirm_delete,
+                    deleted,
+                    copied,
+                );
+                (shown, (f.shared && f.shareable(), f.shareable(), f.name.clone()))
+            })
         })
-    })
-    .flatten() else {
+        .flatten()
+    else {
         return;
     };
     let find = |id| control(view.window, id);
@@ -943,15 +962,17 @@ fn refresh() {
         let copied = copied || view.copied.shows(NO_KEY, now);
         set_text(button, if copied { "Copied" } else { "Copy" });
     }
-    if let Some(button) = find(ID_DELETE)
-        && deleted
-    {
-        // SAFETY: our own control.
-        unsafe {
-            if GetFocus() == button {
-                let _ = SetFocus(Some(view.window));
+    if let Some(button) = find(ID_DELETE) {
+        if deleted {
+            // SAFETY: our own control.
+            unsafe {
+                if GetFocus() == button {
+                    let _ = SetFocus(Some(view.window));
+                }
+                let _ = ShowWindow(button, SW_HIDE);
             }
-            let _ = ShowWindow(button, SW_HIDE);
+        } else {
+            set_text(button, if confirm_delete { "Delete the file now?" } else { "Delete the file" });
         }
     }
     if let Some(message) = find(ID_MESSAGE) {
@@ -1269,7 +1290,8 @@ unsafe fn draw_item(item: &DRAWITEMSTRUCT) {
         focused: item.itemState.0 & ODS_FOCUS.0 != 0 && item.itemState.0 & ODS_NOFOCUSRECT.0 == 0,
     };
     // Removing is not the coloured button.
-    let primary = item.CtlID as usize == ID_ACTION && !matches!(view.built, Some(Kind::Remove | Kind::Unpair));
+    let primary =
+        item.CtlID as usize == ID_ACTION && !matches!(view.built, Some(Kind::Remove | Kind::Unpair | Kind::DisablePhoneUnlock));
     let look = if primary { ButtonLook::Primary } else { ButtonLook::Plain };
     let area = item.rcItem;
     // SAFETY: the context and window of the structure are valid while the message is handled.

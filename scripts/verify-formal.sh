@@ -73,7 +73,7 @@ removal-keeps-windows|managedKeys|violation|windows' = windows.filter(w => w.k !
 change-keeps-rows|managedKeys|violation|rows' = rows.filter(w => w.r.k != k)==>rows' = rows
 change-keeps-queue|managedKeys|violation|queue' = queue.filter(r => r.k != k)==>queue' = queue
 managing-signs|managedKeys|violation|last' = { ...NOSIG, managed: k }==>last' = { ...NOSIG, managed: k, how: "approved", k: k, signed: rows.filter(w => w.r.k == k) }
-change-keeps-vault-key|managedKeys|violation|vault' = { ...vault, keys: vault.keys.exclude(Set(k)) }==>vault' = vault
+remove-keeps-vault-key|managedKeys|violation|val nextVaultKeys = if (removing) vault.keys.exclude(Set(k)) else vault.keys.union(Set(k))==>val nextVaultKeys = vault.keys.union(Set(k))
 phone-forged-approval|signedAsShown|violation|      valid,\n==>
 phone-row-stays|signedAsShown|violation|rows' = rows.exclude(Set(w)),\n      windows'==>rows' = rows,\n      windows'
 vault-alone-signs|signedAsShown|violation|unlockWait: false, said: -1 }) } else NOSIG==>unlockWait: false, said: -1 }) } else if (usable(r.k, now)) { ...NOSIG, how: "phone", signed: Set({ r: r, until: now, shown: now, pc: false, phone: true, unlockWait: false, said: -1 }) } else NOSIG
@@ -91,7 +91,8 @@ vault-end-keeps-click|vaultBacked|violation|val waiting = if (stays) picked.filt
 lock-now-keeps-click|vaultBacked|violation|    picked' = Set(),\n    chosen' = Set(),\n    last' = NOSIG,\n    now' = now, locked' = locked, endOnLock' = endOnLock, known' = known, removed' = removed, usedProofs' = usedProofs, queue' = queue,\n    pickedTime' = 0==>    picked' = picked,\n    chosen' = chosen,\n    last' = NOSIG,\n    now' = now, locked' = locked, endOnLock' = endOnLock, known' = known, removed' = removed, usedProofs' = usedProofs, queue' = queue,\n    pickedTime' = 0
 click-while-vault-locked|vaultBacked|violation|    isOpen,\n    ws != Set()==>    ws != Set()
 phone-while-vault-locked|vaultBacked|violation|else still.filter(w => w.pc or (warmStays and warmUsable(w.r.k, now + 1))).map(w =>\n        { ...w, phone: false, unlockWait: not(w.pc) and warmStays and warmUsable(w.r.k, now + 1) })==>else still;;      usable(w.r.k, now),\n==>
-vault-offers-changed-key|vaultBacked|violation|vault' = { ...vault, keys: vault.keys.exclude(Set(k)) }==>vault' = vault
+vault-offers-removed-key|warmBounded|violation|nondet allowWarm = Set(false)==>nondet allowWarm = Set(true);;val nextWarmKeys = if (removing) warm.keys.exclude(Set(k)) else warm.keys.union(Set(k))==>val nextWarmKeys = warm.keys.union(Set(k))
+manage-extends-vault|vaultBounded|violation|vault' = { ...vault, keys: nextVaultKeys }==>vault' = { ...vault, until: now + 2, keys: nextVaultKeys }
 vault-open-too-long|vaultBounded|violation|until: now + time, keys==>until: now + time + 1, keys
 vault-longer-than-picked|vaultBounded|violation|until: now + time, keys==>until: now + 2, keys
 use-extends-vault|vaultBounded|violation|proofUses' = proofUses, vault' = vault, warm' = warm, real' = real,\n    }\n  }==>proofUses' = proofUses, vault' = { ...vault, until: now + 2 }, warm' = warm, real' = real,\n    }\n  }
@@ -103,7 +104,7 @@ unseen-row-after-lock|rowsVisible|violation|rows' = rows.filter(w => w.phone or 
 unseen-row-after-vault-end|rowsVisible|violation|else still.filter(w => w.pc or (warmStays and warmUsable(w.r.k, now + 1))).map(w =>==>else still.map(w =>
 unseen-new-row|rowsVisible|violation|if (covered(r) or (locked and not(usable(r.k, now)) and not(canWaitUnlock))) rows==>if (covered(r)) rows
 warm-extends-deadline|warmBounded|violation|nondet allowWarm = Set(false)==>nondet allowWarm = Set(true);;warm' = { ...warm, epoch: warm.epoch + 1 }==>warm' = { ...warm, until: now + WARM_TIME, epoch: warm.epoch + 1 }
-phone-unlock-offers-stale-key|warmBounded|violation|nondet allowWarm = Set(false)==>nondet allowWarm = Set(true);;vault' = { ...vault, until: newUntil, keys: warm.keys }==>vault' = { ...vault, until: newUntil, keys: known }
+phone-unlock-offers-stale-key|warmBounded|violation|nondet allowWarm = Set(false)==>nondet allowWarm = Set(true);;vault' = { ...vault, until: newUntil, keys: warm.keys }==>vault' = { ...vault, until: newUntil, keys: KEYS }
 phone-unlock-ignores-epoch|vaultBounded|violation|nondet allowWarm = Set(false)==>nondet allowWarm = Set(true);;val valid = real.phoneUnlockEpoch == ep and real.phoneUnlockTime == time==>val valid = true;;ep == warm.epoch,==>
 phone-unlock-altered-time|vaultBounded|violation|nondet allowWarm = Set(false)==>nondet allowWarm = Set(true);;val newUntil = minInt(now + time, warm.until)==>val newUntil = now + 2
 phone-unlock-signs-row|signedAsShown|violation|nondet allowWarm = Set(false)==>nondet allowWarm = Set(true);;rows' = rows.map(w => { ...w, phone: warm.keys.contains(w.r.k), unlockWait: false }),\n      last' = { ...NOSIG, how: "phoneUnlock" }==>rows' = rows.map(w => { ...w, phone: warm.keys.contains(w.r.k), unlockWait: false }),\n      last' = { ...NOSIG, how: "phone", signed: rows }

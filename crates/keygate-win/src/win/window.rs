@@ -29,7 +29,7 @@ use super::controls::{self, button, child, destroy, enable, find, now, place, re
 use super::draw::{self, Look, Press, ROUND, Sides, Theme, dpi_of, fonts, px};
 use super::form;
 use super::keys;
-use super::paint::{self, local, time_of_day};
+use super::paint::{self, local};
 use super::sys::SystemClock;
 use super::times;
 use super::ui::{state, tell};
@@ -415,11 +415,11 @@ fn card() -> Card {
         problem: None,
         phone: None,
     });
-    let until = vault.unlocked_until.map(time_of_day);
+    let left = vault.unlocked_until.map(|until| text::time_left(until, now()));
     Card {
-        title: text::vault_title(until.as_deref()),
-        sub: text::vault_sub(&vault, until.as_deref()),
-        locked: until.is_none(),
+        title: text::vault_title(left.as_deref()),
+        sub: text::vault_sub(&vault, left.as_deref()),
+        locked: left.is_none(),
         paired: vault.phone.is_some(),
     }
 }
@@ -1215,7 +1215,11 @@ fn vault_command(id: usize) {
     match id {
         ID_LOCK_NOW if may_lock => tell(Msg::LockVault),
         ID_HARD_LOCK if may_lock => tell(Msg::HardLockVault),
-        ID_DISABLE_PHONE_UNLOCK if may_start() => tell(Msg::Manage { ticket: 0, job: Job::DisablePhoneUnlock }),
+        ID_DISABLE_PHONE_UNLOCK if may_start() => {
+            if let Some(phone) = vault.phone {
+                form::open(Open::DisablePhoneUnlock { name: phone.name });
+            }
+        }
         ID_UNLOCK if may_start() => unlock(vault.time),
         ID_TIMES if may_start() => {
             let button = view().and_then(|v| find(v.window, ID_TIMES));

@@ -886,14 +886,20 @@ impl Checker {
                     self.shown.retain(|s| facts[&s.id].k != k);
                     self.queue.retain(|id| facts[id].k != k);
                     self.grants.retain(|g| g.k != k);
+                    let removing = policy.is_none();
                     if let Some(vault) = &mut self.vault {
-                        vault.keys.remove(&k);
+                        if removing {
+                            vault.keys.remove(&k);
+                        } else {
+                            vault.keys.insert(k);
+                        }
                     }
                     match policy {
                         Some(_) => self.removed.remove(&k),
                         None => self.removed.insert(k),
                     };
                 }
+                let removing = policy.is_none();
                 let actions = self.m.handle(self.now, Event::SetKey { key: key_id(k), policy });
                 assert!(
                     actions.iter().all(|a| !matches!(a, Action::Sign { .. })),
@@ -908,7 +914,11 @@ impl Checker {
                     assert!(!self.held.contains(&k), "rule 10 (managedKeys): a changed key is still in memory");
                     let open = self.m.windows().iter().any(|w| w.key == key_id(k));
                     assert!(!open, "rule 10 (managedKeys): a window outlives the change");
-                    assert!(!self.vault_held.contains(&k), "rule 10 (managedKeys): the vault keeps a changed key");
+                    if removing {
+                        assert!(!self.vault_held.contains(&k), "rule 10 (managedKeys): the vault keeps a removed key");
+                    } else {
+                        self.vault_held.insert(k);
+                    }
                 }
             }
             Op::Pair => {

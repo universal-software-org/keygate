@@ -242,7 +242,7 @@ class LookTest {
         val w = World()
         w.pc.next = snapshot(unlocked = 60).copy(missing = 1)
         w.model.resumed()
-        assertEquals("Unlocked until time(${w.time.ms + 60_000}). 1 key is not in it.", w.home.vault)
+        assertEquals("Unlocked \u00b7 1 min left. 1 key is not in it.", w.home.vault)
         w.pass(60_000)
         assertEquals("The unlock time is over.", w.home.vault)
         w.pc.next = snapshot().copy(missing = 2)

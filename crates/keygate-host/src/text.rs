@@ -304,11 +304,11 @@ pub fn unlock_label(view: &VaultView) -> String {
     format!("{what} for {}", vault_time(view.time))
 }
 
-/// The first line of the vault's card. `until`: when the unlocked vault locks, on this PC's clock.
-pub fn vault_title(until: Option<&str>) -> String {
-    match until {
+/// The first line of the vault's card. `left`: how long the unlocked vault remains open (e.g. `"4 h"`).
+pub fn vault_title(left: Option<&str>) -> String {
+    match left {
         None => "Keygate is locked".into(),
-        Some(until) => format!("Unlocked until {until}"),
+        Some(left) => format!("Unlocked \u{00b7} {left} left"),
     }
 }
 
@@ -381,24 +381,24 @@ pub fn scan_words(view: &ScanView) -> (String, Option<String>) {
                 )
             } else if view.hints.contains(&NetHint::PublicLan) {
                 (
-                    "Your Wi-Fi or Ethernet network is set to Public in Windows. Switch your home network to Private in Windows Settings, connect a private VPN, or enter a forwarded/VPN address below.".into(),
+                    "Your Wi-Fi or Ethernet network is set to Public in Windows. Switch your home network to Private in Windows Settings, connect a private VPN, or click Change connection to enter a custom address.".into(),
                     None,
                 )
             } else if view.hints.contains(&NetHint::DomainLan) {
                 (
-                    "This PC is on a Domain (work) network, which Keygate blocks by default. Connect a private VPN or enter a forwarded/VPN address below.".into(),
+                    "This PC is on a Domain (work) network, which Keygate blocks by default. Connect a private VPN or click Change connection to enter a custom address.".into(),
                     None,
                 )
             } else if view.hints.contains(&NetHint::TailscaleConflict) {
                 (
                     format!(
-                        "Tailscale serve on port {port} is forwarding elsewhere or terminating TLS. Remove that serve rule, use a Private LAN, or enter a forwarded/VPN address below."
+                        "Tailscale serve on port {port} is forwarding elsewhere or terminating TLS. Remove that serve rule, use a Private LAN, or click Change connection to enter a custom address."
                     ),
                     None,
                 )
             } else {
                 (
-                    "No Private local network or VPN found. Connect to a Private Wi-Fi/Ethernet network, start a VPN, or enter a forwarded/VPN address below.".into(),
+                    "No Private local network or VPN found. Connect to a Private Wi-Fi/Ethernet network, start a VPN, or click Change connection to enter a custom address.".into(),
                     None,
                 )
             }
@@ -409,8 +409,8 @@ pub fn scan_words(view: &ScanView) -> (String, Option<String>) {
                 _ => None,
             });
             let msg = match line {
-                Some(n) => format!("endpoints.txt has an invalid entry on line {n}. Fix it or click Use automatic below."),
-                None => "endpoints.txt could not be read or has no valid endpoints. Fix it or click Use automatic below.".into(),
+                Some(n) => format!("endpoints.txt has an invalid entry on line {n}. Click Change connection to enter a valid custom address or switch to Automatic."),
+                None => "endpoints.txt could not be read or has no valid endpoints. Click Change connection to enter a valid custom address or switch to Automatic.".into(),
             };
             (msg, None)
         }

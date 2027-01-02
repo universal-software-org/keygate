@@ -322,7 +322,7 @@ module app {
       paired' = paired,
       screen' = screen,
       guardSince' = if (shouldClose) now else guardSince,
-      storedList' = storedList,
+      storedList' = if (stale) storedList else newList,
       snapList' = if (stale) snapList else newList,
       snapReq' = if (stale) snapReq else nextReq,
       open' = if (shouldClose) {
@@ -1154,12 +1154,6 @@ module app {
     nondet o = OUTCOMES.oneOf()
     answerDone(pendingAnswerEpoch, pendingAnswerReqId, o),
     back,
-    showList,
-    markListSeen,
-    takeList,
-    nondet pc = pendingConfirms.oneOf()
-    nondet y = Set(true, false).oneOf()
-    confirmListDone(pc, y),
     askRemove,
     remove,
     rePair,
@@ -1169,7 +1163,7 @@ module app {
 
   // Rule 1: Every security-sensitive tap requires WAIT since the last screen/button change (ghostPrevChangedAt).
   val tapGuardBlocksEarly =
-    (last.kind.in(Set("approve", "deny", "other_times", "take_list", "remove")) and last.accepted)
+    (last.kind.in(Set("approve", "deny", "other_times", "remove")) and last.accepted)
       implies (now >= ghostPrevChangedAt + WAIT)
 
   // Rule 2: Starting biometric signing requires valid, offered (Once only for unknown server), unexpired, unclosed, idle,
@@ -1243,25 +1237,18 @@ module app {
     (last.kind.in(Set("back", "approve", "deny", "other_times")) and ghostPrevOpen.active and ghostPrevOpen.busy)
       implies not(last.accepted)
 
-  // Rule 6: storedList changes ONLY on confirm_list_done (with yes == true, to the scrolled, tapped, matching-attempt,
-  // still-current list) or on remove (to 0).
-  val listTakeExactAndSeen =
+  // Rule 6: storedList changes ONLY on a fresh, current-epoch fetch_done while paired (to fetchedList != 0) or on remove (to 0).
+  val listAdoptOnlyFreshFetch =
     (storedList != ghostPrevStored implies (
       (last.kind == "remove" and storedList == 0)
       or (
-        last.kind == "confirm_list_done"
-        and last.accepted
-        and last.confirmYes
+        last.kind == "fetch_done"
         and last.cbEpoch == ghostPrevEpoch
-        and last.confirmedAttempt == ghostPrevTappedConfirmAttempt
-        and last.confirmedAttempt != 0
-        and storedList == ghostPrevTappedList
-        and storedList == ghostPrevSnapList
+        and ghostPrevPaired
+        and storedList == last.fetchedList
+        and storedList == snapList
         and storedList != 0
       )
-    ))
-    and ((last.kind == "take_list" and last.accepted) implies (
-      ghostSeenList == shownList and shownList == snapList and shownList != 0
     ))
 
   // Rule 7: Unpairing bumps epoch and clears pairing/lists; non-remove keeps epoch; stale-epoch callbacks change nothing.
@@ -1272,7 +1259,7 @@ module app {
       epoch == ghostPrevEpoch
     ))
     and (not(paired) implies (storedList == 0 and snapList == 0 and not(open.active)))
-    and ((last.kind.in(Set("fetch_done", "fetch_failed", "finger_done", "confirm_list_done", "answer_done"))
+    and ((last.kind.in(Set("fetch_done", "fetch_failed", "finger_done", "answer_done"))
          and (last.cbEpoch != ghostPrevEpoch or not(ghostPrevPaired))) implies (
       not(last.accepted)
       and not(last.sentApproval)
@@ -1311,7 +1298,7 @@ module app {
     noLateOrStaleSend,
     goneOrChangedClosesAndAbandons,
     noSecondAnswerWhileBusy,
-    listTakeExactAndSeen,
+    listAdoptOnlyFreshFetch,
     epochDropsStaleCallbacks,
     lockScreenRedactsDetails,
     onlyPcOutcomeSaysSigned,
@@ -1321,7 +1308,7 @@ module app {
 
   val neverSigned = not(open.active and open.ending == "signed")
   val neverAbandonedFinger = not(last.abandonedFinger)
-  val neverAdoptedList = not(last.kind == "confirm_list_done" and last.accepted)
+  val neverAdoptedList = not(last.kind == "fetch_done" and last.cbEpoch == ghostPrevEpoch and ghostPrevPaired and storedList != ghostPrevStored and storedList != 0)
   val neverDroppedStaleEpoch = not(last.kind == "fetch_done" and last.cbEpoch != ghostPrevEpoch)
   val neverBlockedEarlyTap = not(last.kind == "approve" and not(last.accepted) and now < ghostPrevChangedAt + WAIT)
   val neverBlockedInvalidApprove = not(last.kind == "approve" and not(last.accepted) and not(ghostPrevOpen.req.valid))

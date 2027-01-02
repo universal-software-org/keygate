@@ -41,6 +41,10 @@ pub enum Open {
     Unpair {
         name: String,
     },
+    /// Disabling warm phone unlock on the paired phone.
+    DisablePhoneUnlock {
+        name: String,
+    },
 }
 
 /// The page the form shows.
@@ -54,6 +58,7 @@ pub enum Kind {
     Scan,
     Pair,
     Unpair,
+    DisablePhoneUnlock,
     Result,
 }
 
@@ -82,6 +87,7 @@ pub struct Outcome {
     pub public_line: String,
     /// The copy outside keygate: the backup, or the file it was imported from.
     pub file: Option<PathBuf>,
+    pub confirm_delete: bool,
     pub deleted: bool,
     pub imported_from_clipboard: bool,
 }
@@ -228,7 +234,9 @@ impl Forms {
             Open::Pair { .. } => s.over() || s.kind == Kind::Scan,
             _ => false,
         };
-        if self.sheet.as_ref().is_some_and(|s| !makes_room(s)) || self.locked && !matches!(open, Open::Unpair { .. }) {
+        if self.sheet.as_ref().is_some_and(|s| !makes_room(s))
+            || self.locked && !matches!(open, Open::Unpair { .. } | Open::DisablePhoneUnlock { .. })
+        {
             return false;
         }
         let mut sheet = Sheet {
@@ -279,6 +287,10 @@ impl Forms {
             }
             Open::Unpair { name } => {
                 sheet.kind = Kind::Unpair;
+                sheet.name = name;
+            }
+            Open::DisablePhoneUnlock { name } => {
+                sheet.kind = Kind::DisablePhoneUnlock;
                 sheet.name = name;
             }
             Open::Import => {
@@ -442,11 +454,16 @@ impl Forms {
         Some(Msg::Manage { ticket, job })
     }
 
-    /// "Delete the file" on the result page.
+    /// "Delete the file" on the result page. First click arms confirmation and restarts the tap-delay guard.
     pub fn delete_file(&mut self, now: Duration) -> Option<Msg> {
         let ticket = self.tickets + 1;
         let sheet = self.edit().filter(|s| now >= s.appeared + DEAF)?;
-        let outcome = sheet.outcome.as_ref().filter(|o| !o.deleted)?;
+        let outcome = sheet.outcome.as_mut().filter(|o| !o.deleted && o.file.is_some())?;
+        if !outcome.confirm_delete {
+            outcome.confirm_delete = true;
+            sheet.appeared = now;
+            return None;
+        }
         let (key, file) = (outcome.key, outcome.file.clone()?);
         sheet.job = Some(ticket);
         sheet.note = Note::None;
@@ -573,10 +590,16 @@ impl Forms {
                 sheet.note = Note::Waiting;
                 return true;
             }
-            News::Failed(why) | News::Warning(why) => sheet.note = Note::Error(why),
+            News::Failed(why) | News::Warning(why) => {
+                sheet.note = Note::Error(why);
+                if let Some(outcome) = &mut sheet.outcome {
+                    outcome.confirm_delete = false;
+                }
+            }
             News::Done { did: Did::FileDeleted, .. } => {
                 sheet.note = Note::Deleted;
                 if let Some(outcome) = &mut sheet.outcome {
+                    outcome.confirm_delete = false;
                     outcome.deleted = true;
                 }
             }
@@ -584,7 +607,8 @@ impl Forms {
                 let line = view.keys.iter().find(|k| k.key == key).map(|k| k.public_line.clone()).unwrap_or_default();
                 let imported_from_clipboard = sheet.sent_pasted;
                 (sheet.pasted, sheet.pasted_fingerprint, sheet.encrypted) = (None, None, false);
-                sheet.outcome = Some(Outcome { did, key, public_line: line, file, deleted: false, imported_from_clipboard });
+                sheet.outcome =
+                    Some(Outcome { did, key, public_line: line, file, confirm_delete: false, deleted: false, imported_from_clipboard });
                 (sheet.kind, sheet.note, sheet.appeared) = (Kind::Result, Note::None, now);
             }
             News::Done { .. } | News::Ok => {
@@ -601,7 +625,7 @@ impl Forms {
 impl Sheet {
     /// The pages that a locked vault leaves open.
     fn stays_locked(&self) -> bool {
-        matches!(self.kind, Kind::Unpair | Kind::Result)
+        matches!(self.kind, Kind::Unpair | Kind::DisablePhoneUnlock | Kind::Result)
     }
 
     /// What the form was opened for.
@@ -694,6 +718,7 @@ impl Sheet {
             (Kind::Restore, Open::Restore(file)) => Job::Restore { file: file.clone() },
             (Kind::Pair, Open::Pair { offer, .. }) => Job::Pair { offer: *offer },
             (Kind::Unpair, Open::Unpair { .. }) => Job::Unpair,
+            (Kind::DisablePhoneUnlock, Open::DisablePhoneUnlock { .. }) => Job::DisablePhoneUnlock,
             _ => return Ok(None),
         }))
     }

@@ -588,11 +588,14 @@ fn a_cancelled_touch_for_a_key_leaves_it_out_of_the_vault() {
 
 #[test]
 fn a_cancelled_touch_for_a_changed_key_does_not_keep_the_old_copy() {
-    let (mut rig, dir) = unlocked("stale-skip");
-    let form = Form { name: "renamed".into(), time: WindowTime::Hour, end_on_lock: false, shared: false, servers: vec![] };
-    rig.manage(Job::Edit { key: public(0), form });
-    rig.answer(None);
-    rig.send(Msg::LockVault);
+    let (dir, mut records) = folder("stale-skip");
+    files::save_vault(&dir, &vault_of(&dir, &[0, 1])).unwrap();
+    // Simulate key 0 changed on disk outside the vault (e.g. CLI while locked): its file_hash no longer matches vault.bin.
+    let mut other = record(0);
+    other.settings.comment = "renamed-externally".into();
+    files::save(&dir, &other).unwrap();
+    records[0] = other;
+    let mut rig = Rig::in_folder(Fake::default(), dir.clone(), records);
     rig.press_unlock();
     rig.answer(Some(Err(HelloError::Cancelled)));
     rig.answer(None);
@@ -1010,42 +1013,36 @@ fn a_key_changed_after_the_unlock_does_not_sign_for_the_phone() {
 }
 
 #[test]
-fn managing_a_key_takes_it_out_of_the_vault_until_the_next_touch() {
+fn managing_a_key_syncs_vault_immediately_with_zero_extra_touches() {
     let (mut rig, dir) = unlocked("manage");
     let form = Form { name: "renamed".into(), time: WindowTime::Hour, end_on_lock: false, shared: false, servers: vec![] };
     rig.manage(Job::Edit { key: public(0), form });
     rig.answer(None);
-    assert_eq!(rig.broker.vault_keys(), 1);
-    assert_eq!(rig.world(|w| w.vault.clone().unwrap().phone.unwrap().missing), 1);
-    // The PC can use it at once, the phone not.
-    let answer = rig.sign_login(1, 0, 0, 1, None);
-    assert_eq!(rig.world(|w| (w.shown.len(), w.asks.len())), (1, 0));
-    rig.click(Choice::Once);
-    rig.answer(None);
-    assert!(signed(&got(&answer), &login(0, 0, 1)));
+    // Immediately ready in memory and persisted to vault.bin with 0 extra Hello touches.
+    assert_eq!(rig.broker.vault_keys(), 2);
+    assert_eq!(rig.world(|w| w.vault.clone().unwrap().phone.unwrap().missing), 0);
+    assert!(read(&dir).unwrap().0.entries.iter().any(|e| e.file_hash == hash_of(&dir, 0)));
+
+    // Both PC and phone can use the edited key immediately, even while screen is locked.
     rig.lock();
-    let answer = rig.sign_login(2, 0, 0, 2, None);
-    assert_eq!(got(&answer), failure());
-    assert_eq!(rig.results().last(), Some(&"refused: key not in the vault"));
-    assert_eq!(rig.world(|w| w.missing.clone()), [(public(0), false)]);
-    assert!(matches!(rig.world(|w| w.notices.last().cloned()), Some(Notice::NotInVault(name)) if name == "renamed"));
+    let answer = rig.sign_login(1, 0, 0, 1, None);
+    assert_eq!(rig.world(|w| w.asks.len()), 1);
+    approve(&mut rig, None);
+    assert!(signed(&got(&answer), &login(0, 0, 1)));
     rig.world(|w| w.locked = false);
     rig.send(Msg::Unlock);
 
-    // Refresh: the changed key's touch, then the vault's.
+    // Subsequent lock + unlock takes just 1 Hello touch (vault only) because vault.bin already has the new hash.
+    rig.send(Msg::LockVault);
     let before = asked(&rig);
     rig.press_unlock();
     rig.answer(None);
-    rig.answer(None);
-    assert_eq!((asked(&rig) - before, rig.broker.vault_keys()), (2, 2));
-    assert!(read(&dir).unwrap().0.entries.iter().any(|e| e.file_hash == hash_of(&dir, 0)));
+    assert_eq!((asked(&rig) - before, rig.broker.vault_keys()), (1, 2));
 
-    // A removed key leaves the vault file at the next write.
+    // A removed key leaves memory and vault.bin immediately.
     rig.manage(Job::Remove { key: public(1) });
     rig.answer(None);
     assert_eq!(rig.broker.vault_keys(), 1);
-    rig.press_unlock();
-    rig.answer(None);
     assert_eq!(read(&dir).unwrap().1, [public(0)]);
 }
 
@@ -1647,7 +1644,7 @@ fn the_link_is_given_the_keys_and_the_vaults_state() {
     rig.manage(Job::Edit { key: public(0), form });
     rig.answer(None);
     assert!(rig.world(|w| w.link_keys.iter().any(|k| k.name == "renamed")));
-    assert_eq!(rig.world(|w| w.link_vault.map(|v| v.1)), Some(1));
+    assert_eq!(rig.world(|w| w.link_vault.map(|v| v.1)), Some(0));
     rig.send(Msg::LockVault);
     assert_eq!(rig.world(|w| w.link_vault), Some((None, 0)));
 }

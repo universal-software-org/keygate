@@ -90,15 +90,14 @@ pub struct State {
     pub warm: Option<phone::WarmOffer>,
 }
 
-/// `known`: the list the app keeps, empty before it has one.
-pub fn state(payload: &[u8], known: &str, phone: &Phone, clock: Clock) -> Result<State, Refusal> {
+/// `known`: kept for JNI signature compatibility; requests are validated directly against the PC's fresh `keys` list.
+pub fn state(payload: &[u8], _known: &str, phone: &Phone, clock: Clock) -> Result<State, Refusal> {
     let Ok(ServerMessage::State { vault, requests, keys, refused, unlock_seconds, endpoints, warm }) = decode(payload) else {
         return Err(net::UNREADABLE);
     };
-    let kept = list::parse(known)?;
-    let requests = requests.iter().map(|r| one(r, &kept, phone, clock)).collect();
+    let requests = requests.iter().map(|r| one(r, &keys, phone, clock)).collect();
     let name = |public: &[u8]| {
-        let key = kept.iter().chain(&keys).find(|k| k.public == public);
+        let key = keys.iter().find(|k| k.public == public);
         key.map_or_else(|| "a key".into(), |k| clean(&k.name, MAX_NAME))
     };
     let valid_endpoints = endpoints
@@ -120,7 +119,7 @@ pub fn state(payload: &[u8], known: &str, phone: &Phone, clock: Clock) -> Result
         missing: vault.missing,
         requests,
         refused: refused.map(|r| Refused { key: name(&r.key), locked: r.locked, seconds_ago: r.seconds_ago }),
-        changes: list::changes(&kept, &keys),
+        changes: vec![],
         list: list::text(&keys),
         endpoints: valid_endpoints,
         warm: valid_warm,

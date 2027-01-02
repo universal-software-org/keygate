@@ -20,9 +20,9 @@ sealed interface Screen {
         val notifications: String,
         val problem: String?,
         val danger: Boolean,
-        val listChanged: Boolean,
         val busy: Boolean,
         val keysGone: Boolean,
+        val removed: Boolean = false,
         val warmSeconds: Int? = null,
         val vaultOpen: Boolean = false,
         val vaultBusy: Boolean = false,
@@ -43,13 +43,6 @@ sealed interface Screen {
         val covers: String?,
         val buttons: List<Act>,
         val ended: String?,
-    ) : Screen
-    data class Keys(
-        val list: String,
-        val lines: List<String>,
-        val first: Boolean,
-        val message: String?,
-        val seen: Boolean = false,
     ) : Screen
     data class Remove(val message: String?) : Screen
     data object About : Screen
@@ -75,10 +68,10 @@ class Model(
         private set
     var canGoBack: Boolean = false
         private set
+    val isPaired: Boolean get() = store.pairing != null
 
     private val handle: Long
     private var activeFinger: Finger? = null
-    private var lastSnapshotList: String = ""
 
     init {
         val paired = store.pairing
@@ -117,7 +110,6 @@ class Model(
             }
             "heard_snapshot" -> {
                 val snap = effect.optJSONObject("snapshot")?.let(Snapshot::fromModelJson)
-                lastSnapshotList = snap?.list.orEmpty()
                 heard(snap)
             }
             "abandon_finger" -> {
@@ -161,17 +153,15 @@ class Model(
                 val askedMs = effect.getLong("askedMs")
                 async({ pc.fetch(paired) }) { result ->
                     result.onSuccess { snap ->
-                        lastSnapshotList = snap.list
                         val untilText = snap.unlockedSeconds?.let { clock.timeOfDay(askedMs + it * 1000L) }
-                        val knownLines = describeSafe(paired.list)
-                        val snapLines = if (paired.list.isEmpty()) describeSafe(snap.list) else emptyList()
+                        val snapLines = describeSafe(snap.list)
                         dispatch(
                             JSONObject().put("type", "fetch_done")
                                 .put("epoch", epoch)
                                 .put("askedMs", askedMs)
                                 .put("snapshot", snap.toJson())
                                 .put("untilText", untilText ?: JSONObject.NULL)
-                                .put("knownLines", JSONArray(knownLines))
+                                .put("knownLines", JSONArray(snapLines))
                                 .put("snapshotLines", JSONArray(snapLines))
                                 .put("notifications", push.status()),
                         )
@@ -231,23 +221,6 @@ class Model(
                 val reqId = unb64(effect.getString("requestId"))
                 async({ pc.deny(paired, reqId) }) { result ->
                     dispatchAnswer(epoch, attempt, result)
-                }
-            }
-            "confirm_list" -> {
-                val epoch = effect.getLong("epoch")
-                val attempt = effect.getLong("attempt")
-                val list = effect.getString("list")
-                val title = effect.getString("title")
-                val finger = activeFinger ?: return
-                finger.confirm(title) { yes ->
-                    dispatch(
-                        JSONObject().put("type", "confirm_list_done")
-                            .put("epoch", epoch)
-                            .put("attempt", attempt)
-                            .put("list", list)
-                            .put("yes", yes)
-                            .put("notifications", push.status()),
-                    )
                 }
             }
             "decrypt_warm" -> {
@@ -390,19 +363,6 @@ class Model(
 
     fun deny() = dispatch(JSONObject().put("type", "deny"))
     fun back() = dispatch(JSONObject().put("type", "back").put("notifications", push.status()))
-
-    fun showList() {
-        val snapLines = if (store.pairing?.list.isNullOrEmpty()) describeSafe(lastSnapshotList) else emptyList()
-        dispatch(JSONObject().put("type", "show_list").put("snapshotLines", JSONArray(snapLines)))
-    }
-
-    fun listSeen() = dispatch(JSONObject().put("type", "list_seen"))
-
-    fun takeList(finger: Finger) {
-        activeFinger = finger
-        dispatch(JSONObject().put("type", "take_list").put("notifications", push.status()))
-    }
-
     fun askRemove() = dispatch(JSONObject().put("type", "ask_remove"))
     fun openAbout() = dispatch(JSONObject().put("type", "open_about"))
     fun remove() = dispatch(JSONObject().put("type", "remove"))
@@ -443,9 +403,9 @@ class Model(
             notifications = json.getString("notifications"),
             problem = json.stringOrNull("problem"),
             danger = json.getBoolean("danger"),
-            listChanged = json.getBoolean("listChanged"),
             busy = json.getBoolean("busy"),
             keysGone = json.getBoolean("keysGone"),
+            removed = json.optBoolean("removed", false),
             warmSeconds = json.intOrNull("warmSeconds"),
             vaultOpen = json.optBoolean("vaultOpen", false),
             vaultBusy = json.optBoolean("vaultBusy", false),
@@ -466,13 +426,6 @@ class Model(
             covers = json.stringOrNull("covers"),
             buttons = json.getJSONArray("buttons").objects().map(::parseAct),
             ended = json.stringOrNull("ended"),
-        )
-        "keys" -> Screen.Keys(
-            list = json.getString("list"),
-            lines = json.getJSONArray("lines").strings(),
-            first = json.getBoolean("first"),
-            message = json.stringOrNull("message"),
-            seen = json.getBoolean("seen"),
         )
         "remove" -> Screen.Remove(json.stringOrNull("message"))
         "about" -> Screen.About
@@ -495,7 +448,7 @@ class Model(
         const val CODE_REFUSED = "The PC did not take this code. It may be old: press \"Pair a phone\" again."
         const val KEYS_GONE =
             "This phone's approval key is gone or no longer works (a fingerprint was added or removed). " +
-                "Unpair, then pair again."
+                "Remove this phone in Keygate on the PC, then unpair here and pair again."
 
         internal fun mergeEndpoints(fresh: List<Endpoint>, old: List<Endpoint>): List<Endpoint> {
             val out = Core.mergeEndpoints(

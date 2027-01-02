@@ -235,7 +235,7 @@ fn the_vault_card() {
         card(&vault(), None),
         ("Keygate is locked".into(), "Nothing is signed until you unlock it, and then you are still asked.".into())
     );
-    assert_eq!(card(&vault(), Some("03:10")), ("Unlocked until 03:10".into(), "Requests come to this PC".into()));
+    assert_eq!(card(&vault(), Some("3 h 10 min")), ("Unlocked \u{00b7} 3 h 10 min left".into(), "Requests come to this PC".into()));
     let failed = VaultView { problem: Some("Windows Hello was cancelled.".into()), ..vault() };
     assert_eq!(card(&failed, None).1, "Windows Hello was cancelled.");
     let paired = VaultView { phone: Some(phone()), ..vault() };
@@ -308,11 +308,14 @@ fn the_qr_page_says_what_is_missing_and_gives_the_one_command_to_run() {
 
     let public_lan = ScanView { hints: vec![NetHint::PublicLan], ..public_vpn.clone() };
     let (text, run) = scan_words(&public_lan);
-    assert!(text.contains("Public") && text.contains("Private") && run.is_none(), "{text}");
+    assert!(
+        text.contains("Public") && text.contains("Private") && text.contains("Change connection") && !text.contains("below") && run.is_none(),
+        "{text}"
+    );
 
     let domain_lan = ScanView { hints: vec![NetHint::DomainLan], ..public_vpn.clone() };
     let (text, run) = scan_words(&domain_lan);
-    assert!(text.contains("Domain") && run.is_none(), "{text}");
+    assert!(text.contains("Domain") && text.contains("Change connection") && !text.contains("below") && run.is_none(), "{text}");
 
     let bad_manual = ScanView {
         qr: None,
@@ -322,7 +325,7 @@ fn the_qr_page_says_what_is_missing_and_gives_the_one_command_to_run() {
         manual_error: None,
     };
     let (text, run) = scan_words(&bad_manual);
-    assert!(text.contains("line 4") && run.is_none(), "{text}");
+    assert!(text.contains("line 4") && text.contains("Change connection") && !text.contains("below") && run.is_none(), "{text}");
 
     let taken = ScanView { reach: Some(Reach::PortTaken), ..ScanView::starting() };
     let (text, run) = scan_words(&taken);

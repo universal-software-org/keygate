@@ -304,17 +304,35 @@ fn the_file_is_deleted_from_the_result() {
     f.news(ticket, done(Did::Created, 1, Some(r"C:\b.key")), &view(), ms(1000));
     assert!(f.submit(ms(9000)).is_none(), "the result has no action");
     assert!(f.delete_file(ms(1499)).is_none(), "deaf when the page appears");
-    let Some(Msg::DeleteFile { ticket: second, key, file }) = f.delete_file(ms(1500)) else { panic!() };
+    // First click arms inline confirmation and restarts the 500 ms tap-delay guard.
+    assert!(f.delete_file(ms(1500)).is_none());
+    assert!(sheet(&f).outcome.as_ref().unwrap().confirm_delete);
+    assert!(f.delete_file(ms(1999)).is_none(), "deaf after arming confirm");
+    let Some(Msg::DeleteFile { ticket: second, key, file }) = f.delete_file(ms(2000)) else { panic!() };
     assert_eq!((second, key, file), (ticket + 1, [1; 32], PathBuf::from(r"C:\b.key")));
-    assert!(f.delete_file(ms(1600)).is_none());
-    f.news(second, News::Failed("Could not.".into()), &view(), ms(1600));
+    assert!(f.delete_file(ms(2600)).is_none());
+    f.news(second, News::Failed("Could not.".into()), &view(), ms(2600));
     assert_eq!(sheet(&f).note, Note::Error("Could not.".into()));
-    let Some(Msg::DeleteFile { ticket: third, .. }) = f.delete_file(ms(1700)) else { panic!() };
-    f.news(third, done(Did::FileDeleted, 1, None), &view(), ms(1700));
+    assert!(!sheet(&f).outcome.as_ref().unwrap().confirm_delete);
+    assert!(f.delete_file(ms(3100)).is_none());
+    assert!(sheet(&f).outcome.as_ref().unwrap().confirm_delete);
+    let Some(Msg::DeleteFile { ticket: third, .. }) = f.delete_file(ms(3600)) else { panic!() };
+    f.news(third, done(Did::FileDeleted, 1, None), &view(), ms(3600));
     assert!(sheet(&f).outcome.as_ref().unwrap().deleted);
     assert_eq!(sheet(&f).note, Note::Deleted);
     assert!(f.delete_file(ms(9000)).is_none());
     assert_eq!(f.cancel(), Cancel::Closed);
+}
+
+#[test]
+fn disable_phone_unlock_form_confirms_and_submits_job() {
+    let mut f = Forms::default();
+    f.lock(true);
+    assert!(f.open(Open::DisablePhoneUnlock { name: "Pixel".into() }, &view(), HOME, ms(0)));
+    assert_eq!(sheet(&f).kind, Kind::DisablePhoneUnlock);
+    assert!(f.submit(ms(499)).is_none());
+    let (_, got) = job(f.submit(DEAF));
+    assert_eq!(got, Job::DisablePhoneUnlock);
 }
 
 #[test]

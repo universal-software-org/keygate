@@ -6,7 +6,10 @@ use serde::{Deserialize, Serialize};
 
 pub const UNLOCK_TITLE: &str = "Unlock Keygate on the PC";
 pub const UNLOCK_DETAIL: &str = "A request waits there. It cannot be allowed until Keygate is unlocked with Windows Hello.";
+pub const UNLOCK_DETAIL_WARM: &str =
+    "A request waits there. Unlock Keygate here with your fingerprint or on the PC with Windows Hello.";
 pub const VAULT_LOCKED: &str = "Locked. Nothing can be allowed until you unlock Keygate on the PC.";
+pub const VAULT_LOCKED_WARM: &str = "Locked. Unlock Keygate here with your fingerprint or on the PC.";
 pub const UNLOCK_OVER: &str = "The unlock time is over.";
 pub const NOT_KNOWN: &str = "The PC has not answered yet.";
 pub const NOT_WAITING: &str = "This phone can’t answer it any more: it was answered elsewhere, ran out, or Keygate was locked.";
@@ -57,6 +60,16 @@ pub fn duration(seconds: u32) -> String {
         if seconds == 3600 { format!("{h} hour") } else { format!("{h} hours") }
     } else {
         format!("{} min", seconds / 60)
+    }
+}
+
+/// How long an unlocked vault still lasts, rounded up to whole minutes.
+pub fn time_left(seconds: u32) -> String {
+    let minutes = seconds.div_ceil(60);
+    match (minutes / 60, minutes % 60) {
+        (0, m) => format!("{m} min"),
+        (h, 0) => format!("{h} h"),
+        (h, m) => format!("{h} h {m} min"),
     }
 }
 

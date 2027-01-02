@@ -307,6 +307,8 @@ pub struct Broker<H, D, C> {
     challenge: [u8; 32],
     /// The private keys of the unlocked vault, which a paired phone approves with. Each is zeroized when dropped.
     vault_keys: BTreeMap<KeyId, VaultKey>,
+    /// Cached 32-byte AES-256-GCM wrapping key from the last PC Hello unlock/refresh (zeroized on lock/quit/warm-refresh).
+    vault_aes_key: Option<zeroize::Zeroizing<[u8; 32]>>,
     /// RAM-only warm split-secret blob (`None`: disarmed).
     warm_blob: Option<crate::vault::WarmBlob>,
     offer: Option<Offer>,
@@ -400,6 +402,7 @@ impl<H: Hello, D: Desktop, C: Clock> Broker<H, D, C> {
             phone,
             challenge,
             vault_keys: BTreeMap::new(),
+            vault_aes_key: None,
             warm_blob: None,
             offer: None,
             offers: 0,

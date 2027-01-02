@@ -30,8 +30,6 @@ interface Actions {
     fun approve(choice: Int)
     fun deny()
     fun back()
-    fun showList()
-    fun takeList()
     fun askRemove()
     fun remove()
     fun allowNotifications()
@@ -41,16 +39,23 @@ interface Actions {
 
 /** Each screen puts its text into `body`, which scrolls, and its buttons into `foot`, which stays at the bottom. */
 object Screens {
-    fun welcome(body: Column, foot: Column, screen: Screen.Welcome, act: Actions) {
-        body.mark()
-        body.title("Approve SSH logins on your phone", 16)
+    fun welcome(
+        body: Column,
+        foot: Column,
+        screen: Screen.Welcome,
+        allowWarmChecked: Boolean,
+        onAllowWarmChanged: (Boolean) -> Unit,
+        act: Actions,
+    ) {
+        body.title("Approve SSH logins on your phone", 0)
         body.dim("See who wants to log in where, and decide with your fingerprint.", sp = 15f)
         val allowWarm = CheckBox(body.context).apply {
             text = "Allow unlocking PC vault from this phone"
-            isChecked = false
+            isChecked = allowWarmChecked
             setTextColor(body.context.getColor(R.color.ink))
+            setOnCheckedChangeListener { _, checked -> onAllowWarmChanged(checked) }
         }
-        body.addView(allowWarm)
+        body.place(allowWarm, top = 14)
         screen.message?.let { message -> body.box(R.color.soft) { status(message, 0) } }
         foot.button("Pair with your PC", Tone.MAIN) { act.pair(allowWarm.isChecked) }
     }
@@ -93,42 +98,22 @@ object Screens {
             }
         }
         body.title(screen.headline, if (screen.problem == null) 0 else 16)
-        if (screen.unlock) body.dim(Texts.UNLOCK_DETAIL, sp = 15f)
-        if (screen.listChanged) {
-            body.box(R.color.soft) {
-                status("The PC's list of keys and servers changed. The old list is used until you take the new one.", 0)
-                button("Show what changed") { act.showList() }
-            }
+        if (screen.unlock) {
+            body.dim(if (screen.warmSeconds != null) Texts.UNLOCK_DETAIL_WARM else Texts.UNLOCK_DETAIL, sp = 15f)
+        } else {
+            body.dim(vaultStatus(screen.vault, screen.vaultOpen), top = 4, sp = 14f)
         }
-        screen.cards.forEachIndexed { index, card ->
-            body.tile(!screen.keysGone, { act.open(screen.requests[index]) }) {
-                text(card.title, 0, 15f, weight = 600).maxLines = 3
-                ticking += dim(cardDetail(screen, index), 2)
+        if (!screen.keysGone && !screen.removed) {
+            screen.cards.forEachIndexed { index, card ->
+                body.tile(true, { act.open(screen.requests[index]) }) {
+                    text(card.title, 0, 15f, weight = 600).maxLines = 3
+                    ticking += dim(cardDetail(screen, index), 2)
+                }
             }
         }
         screen.refusal?.let {
             body.heading("Last refusal")
             body.dim(it, 4)
-        }
-        body.heading("Your PC")
-        body.dim(screen.vault, 4)
-        body.dim(screen.notifications, 4)
-        if (!screen.keysGone && (screen.warmSeconds != null || screen.vaultOpen)) {
-            val actions = buildList {
-                if (screen.warmSeconds != null) {
-                    val label = if (screen.vaultOpen) "Refresh vault" else "Unlock vault"
-                    val tone = if (!screen.vaultOpen && screen.unlock) Tone.MAIN else Tone.PLAIN
-                    add(pill(foot.context, if (screen.vaultBusy) "Working…" else label, tone, false, !screen.vaultBusy) {
-                        pickVaultHours(foot.context, label, act::warmUnlock)
-                    })
-                }
-                if (screen.vaultOpen) {
-                    add(pill(foot.context, "Lock now", Tone.PLAIN, false, !screen.vaultBusy) {
-                        confirmLockNow(foot.context, act::lockVault)
-                    })
-                }
-            }
-            if (actions.isNotEmpty()) foot.beside(actions)
         }
         if (askNotifications) {
             body.box(R.color.soft) {
@@ -136,14 +121,31 @@ object Screens {
                 button("Allow notifications") { act.allowNotifications() }
             }
         }
-        foot.beside(
-            listOf(
-                pill(foot.context, if (screen.busy) "Asking…" else "Refresh", Tone.PLAIN, false, !screen.busy) {
-                    act.refresh()
-                },
-                pill(foot.context, "Unpair", Tone.PLAIN, false, true) { act.askRemove() },
-            ),
-        )
+        if (screen.keysGone || screen.removed) {
+            foot.button("Unpair & pair again", Tone.MAIN) { act.askRemove() }
+        } else {
+            if (screen.warmSeconds != null || screen.vaultOpen) {
+                val actions = buildList {
+                    if (screen.warmSeconds != null) {
+                        val label = if (screen.vaultOpen) "Extend unlock" else "Unlock vault"
+                        val tone = if (!screen.vaultOpen && screen.unlock) Tone.MAIN else Tone.PLAIN
+                        add(pill(foot.context, if (screen.vaultBusy) "Working…" else label, tone, false, !screen.vaultBusy) {
+                            pickVaultHours(foot.context, label, act::warmUnlock)
+                        })
+                    }
+                    if (screen.vaultOpen) {
+                        add(pill(foot.context, "Lock now", Tone.PLAIN, false, !screen.vaultBusy) {
+                            if (screen.warmSeconds != null) act.lockVault()
+                            else confirmLockNow(foot.context, act::lockVault)
+                        })
+                    }
+                }
+                if (actions.isNotEmpty()) foot.beside(actions)
+            }
+            foot.button(if (screen.busy) "Asking…" else "Check again", Tone.PLAIN, enabled = !screen.busy) {
+                act.refresh()
+            }
+        }
     }
 
     fun cardDetail(screen: Screen.Home, index: Int): String =
@@ -220,26 +222,6 @@ object Screens {
 
     fun countdownText(screen: Screen.Approval): String = screen.secondsLeft?.let { "$it s left" }.orEmpty()
 
-    /** Returns the button that takes the list. */
-    fun keys(body: Column, foot: Column, screen: Screen.Keys, act: Actions): Button {
-        body.title(if (screen.first) "Keys and servers" else "The list changed")
-        body.dim(
-            if (screen.first) {
-                "Your PC sent this list of your keys and the servers they are for. The app names servers from this list only."
-            } else {
-                "Take the new list only if you changed keys or servers on the PC."
-            },
-            sp = 15f,
-        )
-        screen.lines.forEach { line ->
-            body.box(R.color.card, top = 8, radius = 10, border = R.color.line) { text(Texts.oneLine(line), 0, 13f) }
-        }
-        screen.message?.let { foot.status(it, 0) }
-        val take = foot.button("These are right", Tone.MAIN, finger = true, enabled = screen.seen) { act.takeList() }
-        foot.button("Not now") { act.back() }
-        return take
-    }
-
     fun remove(body: Column, foot: Column, screen: Screen.Remove, act: Actions) {
         body.title("Unpair this phone?")
         body.dim("The phone's keys and what it stored are deleted. To pair again, scan a new code.", sp = 15f)
@@ -248,9 +230,30 @@ object Screens {
         foot.button("Stay paired") { act.back() }
     }
 
-    fun about(body: Column, foot: Column, version: String, act: Actions) {
-        body.title("About Keygate")
-        body.dim("Version $version · MIT License · Universal Software", sp = 15f)
+    private fun vaultStatus(text: String, unlocked: Boolean): CharSequence {
+        if (!unlocked) return text
+        return SpannableStringBuilder("● ").apply {
+            setSpan(ForegroundColorSpan(0xFF16A34A.toInt()), 0, 1, Spanned.SPAN_EXCLUSIVE_EXCLUSIVE)
+            append(text)
+        }
+    }
+
+    fun about(
+        body: Column,
+        foot: Column,
+        version: String,
+        paired: Boolean,
+        notifications: String,
+        act: Actions,
+    ) {
+        body.title(if (paired) "Settings" else "About Keygate")
+        if (paired) {
+            body.heading("This phone")
+            body.dim(notifications, 4)
+            body.button("Unpair this phone", Tone.PLAIN, top = 12) { act.askRemove() }
+            body.heading("About Keygate")
+        }
+        body.dim("Version $version · MIT License · Universal Software", top = if (paired) 4 else 8, sp = 15f)
         body.text(
             "Open-source companion app for approving SSH logins on your own computer over your private network.",
             top = 12,

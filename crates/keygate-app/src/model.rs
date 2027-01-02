@@ -16,8 +16,7 @@ const ASK_EVERY_MS: u64 = 1_000;
 
 pub const NO_CAMERA: &str = "Keygate needs the camera to scan the code. Allow it in Android settings.";
 pub const CODE_REFUSED: &str = "The PC did not take this code. It may be old: press \"Pair a phone\" again.";
-pub const KEYS_GONE: &str =
-    "This phone's approval key is gone or no longer works (a fingerprint was added or removed). Unpair, then pair again.";
+pub const KEYS_GONE: &str = "This phone's approval key is gone or no longer works (a fingerprint was added or removed). Remove this phone in Keygate on the PC, then unpair here and pair again.";
 
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(tag = "type", rename_all = "snake_case")]
@@ -43,11 +42,11 @@ pub enum Screen {
         notifications: String,
         problem: Option<String>,
         danger: bool,
-        #[serde(rename = "listChanged")]
-        list_changed: bool,
         busy: bool,
         #[serde(rename = "keysGone")]
         keys_gone: bool,
+        #[serde(default)]
+        removed: bool,
         #[serde(rename = "warmSeconds", default)]
         warm_seconds: Option<u32>,
         #[serde(rename = "vaultOpen", default)]
@@ -73,13 +72,6 @@ pub enum Screen {
         covers: Option<String>,
         buttons: Vec<Act>,
         ended: Option<String>,
-    },
-    Keys {
-        list: String,
-        lines: Vec<String>,
-        first: bool,
-        message: Option<String>,
-        seen: bool,
     },
     Remove {
         message: Option<String>,
@@ -138,12 +130,6 @@ pub enum Effect {
         pairing: Pairing,
         #[serde(rename = "requestId")]
         request_id: String,
-    },
-    ConfirmList {
-        epoch: u64,
-        attempt: u64,
-        list: String,
-        title: String,
     },
     DecryptWarm {
         epoch: u64,
@@ -259,21 +245,6 @@ pub enum Event {
     Back {
         notifications: String,
     },
-    ShowList {
-        #[serde(rename = "snapshotLines", default)]
-        snapshot_lines: Vec<String>,
-    },
-    ListSeen,
-    TakeList {
-        notifications: String,
-    },
-    ConfirmListDone {
-        epoch: u64,
-        attempt: u64,
-        list: String,
-        yes: bool,
-        notifications: String,
-    },
     AskRemove,
     OpenAbout,
     Remove,
@@ -341,23 +312,12 @@ struct Open {
     choice: Option<u32>,
 }
 
-struct ListPrompt {
-    list: String,
-    lines: Vec<String>,
-    first: bool,
-    message: Option<String>,
-    seen: bool,
-    confirm_pending: bool,
-    confirm_attempt: u64,
-}
-
 pub struct AppModel {
     screen: Screen,
     guard: TapGuard,
     pairing: Option<Pairing>,
     pairing0: Option<Pairing0>,
     open: Option<Open>,
-    list_prompt: Option<ListPrompt>,
     snapshot: Option<Snapshot>,
     known_lines: Vec<String>,
     fetched: u64,
@@ -368,10 +328,10 @@ pub struct AppModel {
     fetching: bool,
     again: bool,
     gone: bool,
+    removed: bool,
     tapped: bool,
     epoch: u64,
     next_attempt: u64,
-    next_confirm_attempt: u64,
     allow_warm_pair: bool,
     vault_busy: bool,
     vault_attempt: u64,
@@ -385,7 +345,6 @@ impl AppModel {
             pairing: pairing.clone(),
             pairing0: None,
             open: None,
-            list_prompt: None,
             snapshot: None,
             known_lines: Vec::new(),
             fetched: 0,
@@ -396,10 +355,10 @@ impl AppModel {
             fetching: false,
             again: false,
             gone: false,
+            removed: false,
             tapped: false,
             epoch: 1,
             next_attempt: 1,
-            next_confirm_attempt: 1,
             allow_warm_pair: false,
             vault_busy: false,
             vault_attempt: 0,
@@ -444,6 +403,9 @@ impl AppModel {
             }
             Event::Refresh { notifications } => {
                 self.notifications = notifications;
+                if self.pairing.is_some() {
+                    effects.push(Effect::RegisterPush);
+                }
                 self.refresh(now_ms, &mut effects);
             }
             Event::FetchDone { epoch, asked_ms, snapshot, until_text, known_lines, snapshot_lines, notifications } => {
@@ -475,16 +437,6 @@ impl AppModel {
             Event::Back { notifications } => {
                 self.notifications = notifications;
                 self.back(now_ms, &mut effects);
-            }
-            Event::ShowList { snapshot_lines } => self.show_list(snapshot_lines, now_ms),
-            Event::ListSeen => self.list_seen(now_ms),
-            Event::TakeList { notifications } => {
-                self.notifications = notifications;
-                self.take_list(now_ms, &mut effects);
-            }
-            Event::ConfirmListDone { epoch, attempt, list, yes, notifications } => {
-                self.notifications = notifications;
-                self.confirm_list_done(epoch, attempt, list, yes, now_ms, &mut effects);
             }
             Event::AskRemove => self.ask_remove(now_ms),
             Event::OpenAbout => self.open_about(now_ms),
@@ -644,17 +596,29 @@ impl AppModel {
 
     fn render_home(&mut self, now_ms: u64) {
         self.open = None;
-        self.list_prompt = None;
-        let Some(paired) = &self.pairing else {
+        if self.pairing.is_none() {
             self.screen = Screen::Welcome { message: None };
             return;
-        };
+        }
         let vault = match &self.snapshot {
             None => texts::NOT_KNOWN.into(),
             Some(now) => match now.unlocked_seconds {
-                None => texts::VAULT_LOCKED.into(),
-                Some(secs) if now_ms >= self.fetched.saturating_add(u64::from(secs) * 1000) => texts::UNLOCK_OVER.into(),
-                Some(_) => self.vault_open(now.missing),
+                None => {
+                    if now.warm.is_some() {
+                        texts::VAULT_LOCKED_WARM.into()
+                    } else {
+                        texts::VAULT_LOCKED.into()
+                    }
+                }
+                Some(secs) => {
+                    let deadline = self.fetched.saturating_add(u64::from(secs) * 1000);
+                    if now_ms >= deadline {
+                        texts::UNLOCK_OVER.into()
+                    } else {
+                        let rem_secs = (deadline - now_ms).div_ceil(1000) as u32;
+                        self.vault_open(rem_secs, now.missing)
+                    }
+                }
             },
         };
         let waiting: Vec<Request> = self
@@ -684,7 +648,6 @@ impl AppModel {
         let cards = waiting.iter().zip(&elsewhere).map(|(r, &e)| look::card(r, e)).collect();
         let left = waiting.iter().map(|r| self.left(r, now_ms)).collect();
         let refusal = self.snapshot.as_ref().and_then(|s| s.refused.as_ref()).map(texts::refusal);
-        let list_changed = self.snapshot.as_ref().is_some_and(|s| !s.changes.is_empty() || paired.list.is_empty());
         self.screen = Screen::Home {
             headline,
             vault,
@@ -696,9 +659,9 @@ impl AppModel {
             notifications: self.notifications.clone(),
             problem: if self.gone { Some(KEYS_GONE.into()) } else { self.problem.clone() },
             danger: self.gone || self.danger,
-            list_changed,
             busy: self.fetching,
             keys_gone: self.gone,
+            removed: self.removed,
             warm_seconds: self.snapshot.as_ref().and_then(|s| s.warm.as_ref()).map(|w| w.seconds_left),
             vault_open: self.snapshot.as_ref().and_then(|s| s.unlocked_seconds).is_some(),
             vault_busy: self.vault_busy,
@@ -712,7 +675,6 @@ impl AppModel {
             || self.pairing.is_none()
             || self.vault_busy
             || self.open.is_some()
-            || self.list_prompt.as_ref().is_some_and(|p| p.confirm_pending)
             || !matches!(hours, 1 | 4 | 8 | 20)
         {
             return;
@@ -729,7 +691,7 @@ impl AppModel {
         self.vault_busy = true;
         self.vault_attempt = attempt;
         let label = if hours == 1 { "1 hour".into() } else { format!("{hours} hours") };
-        let title = if is_refresh { format!("Refresh vault for {label}") } else { format!("Unlock vault for {label}") };
+        let title = if is_refresh { format!("Extend unlock for {label}") } else { format!("Unlock vault for {label}") };
         let detail = "Keygate on your PC".into();
         effects.push(Effect::DecryptWarm {
             epoch: self.epoch,
@@ -807,6 +769,7 @@ impl AppModel {
         if let Some(t) = trouble {
             self.problem = Some(texts::trouble(t).into());
             self.danger = matches!(t, Trouble::WrongCertificate | Trouble::Removed);
+            self.removed = t == Trouble::Removed;
             if matches!(self.screen, Screen::Home { .. }) {
                 self.render_home(now_ms);
             }
@@ -822,14 +785,13 @@ impl AppModel {
         }
     }
 
-    fn vault_open(&self, missing: u32) -> String {
+    fn vault_open(&self, rem_secs: u32, missing: u32) -> String {
         let lacking = match missing {
             0 => String::new(),
-            1 => " 1 key is not in it.".into(),
-            n => format!(" {n} keys are not in it."),
+            1 => ". 1 key is not in it.".into(),
+            n => format!(". {n} keys are not in it."),
         };
-        let until = self.until_text.as_deref().unwrap_or("");
-        format!("Unlocked until {until}.{lacking}")
+        format!("Unlocked \u{00b7} {} left{lacking}", texts::time_left(rem_secs))
     }
 
     fn elsewhere(&self, requests: &[Request]) -> Vec<bool> {
@@ -891,23 +853,34 @@ impl AppModel {
         self.until_text = until_text;
         self.problem = None;
         self.danger = false;
-        if !known_lines.is_empty() {
+        self.removed = false;
+        if !snapshot_lines.is_empty() || snapshot.list == "[]" {
+            self.known_lines = snapshot_lines;
+        } else if !known_lines.is_empty() {
             self.known_lines = known_lines;
         }
-        if !snapshot.endpoints.is_empty()
-            && let Some(current) = self.pairing.as_mut()
-        {
-            let merged = merge_endpoints(&snapshot.endpoints, &current.endpoints);
-            if merged != current.endpoints {
-                current.address = merged[0].host.clone();
-                current.port = merged[0].port;
-                current.endpoints = merged;
+        if let Some(current) = self.pairing.as_mut() {
+            let mut changed = false;
+            if !snapshot.list.is_empty() && current.list != snapshot.list {
+                current.list = snapshot.list.clone();
+                changed = true;
+            }
+            if !snapshot.endpoints.is_empty() {
+                let merged = merge_endpoints(&snapshot.endpoints, &current.endpoints);
+                if merged != current.endpoints {
+                    current.address = merged[0].host.clone();
+                    current.port = merged[0].port;
+                    current.endpoints = merged;
+                    changed = true;
+                }
+            }
+            if changed {
                 effects.push(Effect::SavePairing { pairing: Some(current.clone()) });
             }
         }
         self.snapshot = Some(snapshot.clone());
         effects.push(Effect::HeardSnapshot { snapshot: Some(snapshot) });
-        self.arrived(true, snapshot_lines, now_ms, effects);
+        self.arrived(true, now_ms, effects);
         if self.again {
             self.again = false;
             self.refresh(now_ms, effects);
@@ -932,15 +905,16 @@ impl AppModel {
             error.unwrap_or_else(|| "That did not work.".into())
         });
         self.danger = trouble == Some(Trouble::WrongCertificate);
+        self.removed = trouble == Some(Trouble::Removed);
         self.snapshot = None;
-        self.arrived(false, Vec::new(), now_ms, effects);
+        self.arrived(false, now_ms, effects);
         if self.again {
             self.again = false;
             self.refresh(now_ms, effects);
         }
     }
 
-    fn arrived(&mut self, has_snap: bool, snapshot_lines: Vec<String>, now_ms: u64, effects: &mut Vec<Effect>) {
+    fn arrived(&mut self, has_snap: bool, now_ms: u64, effects: &mut Vec<Effect>) {
         let wanted = self.tapped;
         self.tapped = false;
         if wanted && has_snap && (self.open.as_ref().is_some_and(|o| o.closed) || matches!(self.screen, Screen::About)) {
@@ -956,9 +930,7 @@ impl AppModel {
             if !has_snap {
                 return;
             }
-            if self.pairing.as_ref().is_some_and(|p| p.list.is_empty()) {
-                self.show_list(snapshot_lines, now_ms);
-            } else if wanted
+            if wanted
                 && let Some(first_id) = self
                     .snapshot
                     .as_ref()
@@ -1251,7 +1223,7 @@ impl AppModel {
                 self.refresh(now_ms, effects);
             }
             Screen::Scan { .. } | Screen::Compare { .. } => self.cancel_pairing(effects),
-            Screen::Keys { .. } | Screen::Remove { .. } => {
+            Screen::Remove { .. } => {
                 self.guard.changed(now_ms);
                 self.render_home(now_ms);
             }
@@ -1267,113 +1239,10 @@ impl AppModel {
         }
     }
 
-    // --- Key/Server List Confirmation ---
-
-    fn show_list(&mut self, snapshot_lines: Vec<String>, now_ms: u64) {
-        let Some(snap) = &self.snapshot else { return };
-        let Some(paired) = &self.pairing else { return };
-        if !matches!(self.screen, Screen::Home { .. }) {
-            return;
-        }
-        let first = paired.list.is_empty();
-        let lines = if first { snapshot_lines } else { snap.changes.clone() };
-        self.list_prompt = Some(ListPrompt {
-            list: snap.list.clone(),
-            lines: lines.clone(),
-            first,
-            message: None,
-            seen: false,
-            confirm_pending: false,
-            confirm_attempt: 0,
-        });
-        self.guard.changed(now_ms);
-        self.screen = Screen::Keys { list: snap.list.clone(), lines, first, message: None, seen: false };
-    }
-
-    fn list_seen(&mut self, now_ms: u64) {
-        let Some(prompt) = self.list_prompt.as_mut() else { return };
-        if prompt.seen {
-            return;
-        }
-        prompt.seen = true;
-        self.guard.changed(now_ms);
-        self.screen = Screen::Keys {
-            list: prompt.list.clone(),
-            lines: prompt.lines.clone(),
-            first: prompt.first,
-            message: prompt.message.clone(),
-            seen: true,
-        };
-    }
-
-    fn take_list(&mut self, now_ms: u64, effects: &mut Vec<Effect>) {
-        let Some(prompt) = self.list_prompt.as_mut() else { return };
-        if !prompt.seen || prompt.confirm_pending || !self.guard.counts(now_ms) {
-            return;
-        }
-        let list = prompt.list.clone();
-        if self.snapshot.as_ref().map(|s| s.list.as_str()) != Some(list.as_str()) {
-            self.guard.changed(now_ms);
-            self.render_home(now_ms);
-            return;
-        }
-        let attempt = self.next_confirm_attempt;
-        self.next_confirm_attempt += 1;
-        prompt.confirm_pending = true;
-        prompt.confirm_attempt = attempt;
-        effects.push(Effect::ConfirmList { epoch: self.epoch, attempt, list, title: "Use this list of keys and servers".into() });
-    }
-
-    fn confirm_list_done(
-        &mut self,
-        cb_epoch: u64,
-        attempt: u64,
-        list: String,
-        yes: bool,
-        now_ms: u64,
-        effects: &mut Vec<Effect>,
-    ) {
-        if cb_epoch != self.epoch {
-            return;
-        }
-        let Some(paired) = self.pairing.clone() else { return };
-        let Some(prompt) = self.list_prompt.as_mut() else { return };
-        if !prompt.confirm_pending || prompt.confirm_attempt != attempt || prompt.list != list {
-            return;
-        }
-        prompt.confirm_pending = false;
-        prompt.confirm_attempt = 0;
-        if !yes {
-            prompt.message = Some("Not taken.".into());
-            self.guard.changed(now_ms);
-            self.screen = Screen::Keys {
-                list: prompt.list.clone(),
-                lines: prompt.lines.clone(),
-                first: prompt.first,
-                message: prompt.message.clone(),
-                seen: prompt.seen,
-            };
-            return;
-        }
-        if self.snapshot.as_ref().map(|s| s.list.as_str()) != Some(list.as_str()) {
-            self.guard.changed(now_ms);
-            self.render_home(now_ms);
-            return;
-        }
-        let updated = Pairing { list, ..paired };
-        self.pairing = Some(updated.clone());
-        self.snapshot = None;
-        self.known_lines.clear();
-        self.guard.changed(now_ms);
-        effects.push(Effect::SavePairing { pairing: Some(updated) });
-        self.render_home(now_ms);
-        self.refresh(now_ms, effects);
-    }
-
     // --- Unpair & About ---
 
     fn ask_remove(&mut self, now_ms: u64) {
-        if !matches!(self.screen, Screen::Home { .. }) {
+        if self.pairing.is_none() || !matches!(self.screen, Screen::Home { .. } | Screen::About) {
             return;
         }
         self.guard.changed(now_ms);
@@ -1399,13 +1268,14 @@ impl AppModel {
         self.known_lines.clear();
         self.problem = None;
         self.danger = false;
+        self.removed = false;
         self.fetching = false;
         self.again = false;
         self.open = None;
-        self.list_prompt = None;
         self.vault_busy = false;
         self.vault_attempt = 0;
         self.gone = false;
+        self.removed = false;
         self.guard.changed(now_ms);
         effects.push(Effect::ForgetPush);
         effects.push(Effect::HeardSnapshot { snapshot: None });
@@ -1615,13 +1485,13 @@ mod tests {
             panic!("expected Approval");
         }
 
-        // 3. Stale epoch confirmListDone is dropped
+        // 3. Fresh fetch auto-adopts updated list; stale-epoch fetch does not
         let mut m2 = AppModel::new(Some(paired()), true, "Notifications: on.".into(), 1000);
-        m2.dispatch(
+        let stale_fetch = m2.dispatch(
             Event::FetchDone {
-                epoch: 1,
+                epoch: 99,
                 asked_ms: 1000,
-                snapshot: snap(vec![], "LIST2", vec!["New: k"]),
+                snapshot: snap(vec![], "LIST2", vec![]),
                 until_text: None,
                 known_lines: vec![],
                 snapshot_lines: vec![],
@@ -1629,25 +1499,22 @@ mod tests {
             },
             1000,
         );
-        m2.dispatch(Event::ShowList { snapshot_lines: vec![] }, 1000);
-        m2.dispatch(Event::ListSeen, 1000);
-        let take = m2.dispatch(Event::TakeList { notifications: "Notifications: on.".into() }, 1600);
-        let catt = match &take.effects[0] {
-            Effect::ConfirmList { attempt, .. } => *attempt,
-            other => panic!("unexpected: {other:?}"),
-        };
-        let stale_confirm = m2.dispatch(
-            Event::ConfirmListDone {
-                epoch: 99,
-                attempt: catt,
-                list: "LIST2".into(),
-                yes: true,
+        assert!(stale_fetch.effects.is_empty());
+
+        let fresh_fetch = m2.dispatch(
+            Event::FetchDone {
+                epoch: 1,
+                asked_ms: 1100,
+                snapshot: snap(vec![], "LIST2", vec![]),
+                until_text: None,
+                known_lines: vec![],
+                snapshot_lines: vec!["Key k → server x (SHA256:abc)".into()],
                 notifications: "Notifications: on.".into(),
             },
-            1700,
+            1100,
         );
-        assert!(stale_confirm.effects.is_empty());
-        assert!(matches!(stale_confirm.screen, Screen::Keys { .. }));
+        assert!(fresh_fetch.effects.iter().any(|e| matches!(e, Effect::SavePairing { pairing: Some(p) } if p.list == "LIST2")));
+        assert!(matches!(fresh_fetch.screen, Screen::Home { .. }));
 
         // 4. Cancelling pairing bumps epoch and drops late pairDone & pairStatusDone
         let mut m3 = AppModel::new(None, true, "Notifications: on.".into(), 1000);
@@ -1715,5 +1582,122 @@ mod tests {
         assert_eq!(merged.len(), 4);
         assert!(merged.contains(&ep("pc.tailnet.ts.net", 7390)));
         assert!(!merged.contains(&ep("192.168.1.20", 7390)));
+    }
+
+    #[test]
+    fn manual_refresh_retries_push_registration_only_on_user_refresh() {
+        let mut m = AppModel::new(Some(paired()), true, "Notifications: on.".into(), 1000);
+        let step = m.dispatch(Event::Refresh { notifications: "Notifications: on.".into() }, 1000);
+        assert!(step.effects.contains(&Effect::RegisterPush));
+        assert!(step.effects.iter().any(|e| matches!(e, Effect::Fetch { .. })));
+
+        // Internal refresh after AnswerDone does NOT emit RegisterPush.
+        let mut m2 = reading_model(req("AQ==", 7, Some("github.com"), None));
+        let deny = m2.dispatch(Event::Deny, 2000);
+        let attempt = match &deny.effects[0] {
+            Effect::SendDeny { attempt, .. } => *attempt,
+            other => panic!("unexpected: {other:?}"),
+        };
+        let done = m2.dispatch(
+            Event::AnswerDone {
+                epoch: 1,
+                attempt,
+                outcome: Some(Outcome::Refused),
+                trouble: None,
+                error: None,
+                notifications: "Notifications: on.".into(),
+            },
+            2100,
+        );
+        assert!(!done.effects.contains(&Effect::RegisterPush));
+    }
+
+    #[test]
+    fn home_surfaces_removed_only_for_removed_trouble_and_warm_locked_copy() {
+        let mut m = AppModel::new(Some(paired()), true, "Notifications: on.".into(), 1000);
+        let wrong_cert = m.dispatch(
+            Event::FetchFailed {
+                epoch: 1,
+                trouble: Some(Trouble::WrongCertificate),
+                error: None,
+                notifications: "Notifications: on.".into(),
+            },
+            1000,
+        );
+        assert!(matches!(wrong_cert.screen, Screen::Home { removed: false, danger: true, .. }));
+
+        let removed = m.dispatch(
+            Event::FetchFailed {
+                epoch: 1,
+                trouble: Some(Trouble::Removed),
+                error: None,
+                notifications: "Notifications: on.".into(),
+            },
+            1100,
+        );
+        assert!(matches!(removed.screen, Screen::Home { removed: true, .. }));
+
+        // FetchDone with warm offer clears removed and uses warm-aware locked copy.
+        let mut warm_snap = snap(vec![], "LIST", vec![]);
+        warm_snap.unlocked_seconds = None;
+        warm_snap.warm = Some(crate::data::WarmOffer {
+            epoch: 1,
+            seconds_left: 3600,
+            ciphertext: "AA==".into(),
+            host_p384_pub: "AA==".into(),
+            host_mlkem_ek: "AA==".into(),
+            nonce: "AA==".into(),
+        });
+        let step = m.dispatch(
+            Event::FetchDone {
+                epoch: 1,
+                asked_ms: 1200,
+                snapshot: warm_snap,
+                until_text: None,
+                known_lines: vec![],
+                snapshot_lines: vec![],
+                notifications: "Notifications: on.".into(),
+            },
+            1200,
+        );
+        match step.screen {
+            Screen::Home { removed, vault, .. } => {
+                assert!(!removed);
+                assert_eq!(vault, texts::VAULT_LOCKED_WARM);
+            }
+            other => panic!("unexpected: {other:?}"),
+        }
+        assert!(KEYS_GONE.contains("PC"));
+    }
+
+    #[test]
+    fn extend_unlock_prompt_title_used_when_vault_open() {
+        let mut m = AppModel::new(Some(paired()), true, "Notifications: on.".into(), 1000);
+        let mut open_snap = snap(vec![], "LIST", vec![]);
+        open_snap.warm = Some(crate::data::WarmOffer {
+            epoch: 1,
+            seconds_left: 3600,
+            ciphertext: "AA==".into(),
+            host_p384_pub: "AA==".into(),
+            host_mlkem_ek: "AA==".into(),
+            nonce: "AA==".into(),
+        });
+        m.dispatch(
+            Event::FetchDone {
+                epoch: 1,
+                asked_ms: 1000,
+                snapshot: open_snap,
+                until_text: Some("12:00".into()),
+                known_lines: vec![],
+                snapshot_lines: vec![],
+                notifications: "Notifications: on.".into(),
+            },
+            1000,
+        );
+        let step = m.dispatch(Event::WarmUnlock { hours: 4 }, 1600);
+        assert!(matches!(
+            step.effects.as_slice(),
+            [Effect::DecryptWarm { title, .. }] if title == "Extend unlock for 4 hours"
+        ));
     }
 }

@@ -124,7 +124,7 @@ fn a_changed_key_follows_its_new_settings() {
     let mut t = T::new();
     t.window(0);
     let policy = KeyPolicy { pinned: vec![host_id(1)], time: WindowTime::Hours20, end_on_lock: false, shared: false };
-    assert_eq!(t.on(set(0, Some(policy))), [Action::WipeKey(key_id(0)), Action::DropKey(key_id(0))]);
+    assert_eq!(t.on(set(0, Some(policy))), [Action::DropKey(key_id(0))]);
     t.row(0);
     let row = t.m.rows().next().unwrap();
     assert_eq!((row.pinned, row.offer_window), (false, None));
@@ -813,16 +813,17 @@ fn removing_the_phone_takes_its_rows_and_every_window_and_leaves_the_vault() {
 }
 
 #[test]
-fn managing_a_key_takes_it_out_of_the_vault() {
+fn editing_a_key_keeps_it_in_the_vault_and_removing_wipes_it() {
     let mut t = T::with_phone();
     let id = t.ask(0);
     let a = t.on(set(0, policies().remove(&key_id(0))));
-    assert_eq!(a, [&closed(id)[..], &[Action::WipeKey(key_id(0))]].concat());
-    assert!(!t.m.vault().unwrap().keys.contains(&key_id(0)));
+    assert_eq!(a, closed(id));
+    assert!(t.m.vault().unwrap().keys.contains(&key_id(0)));
     let p = t.proof();
     let (id, _) = t.arrive(0, Some(p));
-    assert!(matches!(&t.on(Event::ServeNext)[..], [Action::ShowRow(r)] if r.id == id && !r.phone));
-    assert_eq!(t.on(set(0, None)), closed(id), "nothing left to wipe");
+    assert!(matches!(&t.on(Event::ServeNext)[..], [Action::ShowRow(r), Action::AskPhone(r2)] if r.id == id && r.phone && r2.id == id));
+    assert_eq!(t.on(set(0, None)), [&closed(id)[..], &[Action::WipeKey(key_id(0))]].concat());
+    assert!(!t.m.vault().unwrap().keys.contains(&key_id(0)));
 }
 
 #[test]

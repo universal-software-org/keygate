@@ -190,13 +190,13 @@ fn a_server_of_another_key_is_unknown_for_this_one() {
 }
 
 #[test]
-fn a_server_the_bridge_names_but_the_apps_list_does_not_is_unknown() {
+fn a_newly_added_key_or_server_in_state_is_adopted_immediately() {
     let mut told = keys();
     told[0].servers[0].key = blob(&host(5));
     let payload = common::state_with(vec![request(0, 5)], told);
-    let state = check::state(&payload, &known(), &phone(), CLOCK).unwrap();
-    assert_eq!(state.requests[0].view.as_ref().unwrap().1.server, None);
-    assert!(!state.changes.is_empty());
+    let state = check::state(&payload, "", &phone(), CLOCK).unwrap();
+    assert_eq!(state.requests[0].view.as_ref().unwrap().1.server.as_deref(), Some("server0"));
+    assert!(state.changes.is_empty());
 }
 
 #[test]

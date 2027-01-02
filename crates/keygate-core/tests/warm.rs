@@ -133,19 +133,32 @@ fn locked_screen_and_vault_holds_row_while_warm_armed_and_requires_second_touch(
 }
 
 #[test]
-fn managed_key_stays_stale_across_soft_lock_and_phone_unlock() {
+fn edited_key_stays_in_warm_with_rotated_epoch_and_removed_key_is_dropped() {
     let (mut m, t0) = setup(false);
     let offered: BTreeSet<_> = [key_id(0)].into();
     m.handle(t0, Event::VaultUnlocked { keys: offered, time: VaultTime::Hour });
+    let ep0 = m.warm().unwrap().epoch;
 
     let updated = KeyPolicy { pinned: pinned(0), time: WindowTime::Hours4, end_on_lock: false, shared: false };
     m.handle(t0 + secs(5), Event::SetKey { key: key_id(0), policy: Some(updated) });
-    assert!(!m.warm().unwrap().keys.contains(&key_id(0)));
+    assert!(m.warm().unwrap().keys.contains(&key_id(0)));
+    assert_ne!(m.warm().unwrap().epoch, ep0, "warm epoch must rotate on edit");
 
-    // Soft lock, then phone unlock -> stale key must NOT reappear in vault.keys.
+    // Soft lock, then phone unlock -> edited key remains available in vault.keys.
     m.handle(t0 + secs(10), Event::LockVault);
-    let ep = m.warm().unwrap().epoch;
-    m.handle(t0 + secs(15), Event::PhoneVaultUnlocked { epoch: ep, time: VaultTime::Hour });
+    let ep1 = m.warm().unwrap().epoch;
+    m.handle(t0 + secs(15), Event::PhoneVaultUnlocked { epoch: ep1, time: VaultTime::Hour });
+    assert!(m.vault().unwrap().keys.contains(&key_id(0)));
+
+    // Removing a key drops it from both vault and warm and rotates epoch; it must NOT reappear after soft lock + phone unlock.
+    let ep2 = m.warm().unwrap().epoch;
+    m.handle(t0 + secs(20), Event::SetKey { key: key_id(0), policy: None });
+    assert!(!m.vault().unwrap().keys.contains(&key_id(0)));
+    assert!(!m.warm().unwrap().keys.contains(&key_id(0)));
+    assert_ne!(m.warm().unwrap().epoch, ep2, "warm epoch must rotate on remove");
+    m.handle(t0 + secs(25), Event::LockVault);
+    let ep3 = m.warm().unwrap().epoch;
+    m.handle(t0 + secs(30), Event::PhoneVaultUnlocked { epoch: ep3, time: VaultTime::Hour });
     assert!(!m.vault().unwrap().keys.contains(&key_id(0)));
 }
 

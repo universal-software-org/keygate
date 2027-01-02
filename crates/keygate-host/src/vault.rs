@@ -89,10 +89,15 @@ pub fn file_hash(bytes: &[u8]) -> [u8; 32] {
     Sha256::digest(bytes).into()
 }
 
-fn cipher(challenge: &[u8; 32], signature: &[u8]) -> Result<Aes256Gcm, VaultError> {
+/// Derives the 32-byte AES-256-GCM wrapping key for a vault from its challenge and Hello signature.
+pub fn derive_key(challenge: &[u8; 32], signature: &[u8]) -> Result<Zeroizing<[u8; 32]>, VaultError> {
     let mut key = Zeroizing::new([0u8; 32]);
     Hkdf::<Sha384>::new(Some(challenge), signature).expand(KEY_DOMAIN, key.as_mut()).map_err(|_| VaultError::Decrypt)?;
-    Aes256Gcm::new_from_slice(key.as_ref()).map_err(|_| VaultError::Decrypt)
+    Ok(key)
+}
+
+fn cipher_from_key(key: &[u8; 32]) -> Result<Aes256Gcm, VaultError> {
+    Aes256Gcm::new_from_slice(key).map_err(|_| VaultError::Decrypt)
 }
 
 fn put(out: &mut Vec<u8>, s: &[u8]) {
@@ -134,6 +139,17 @@ impl Vault {
         keys: &[(Entry, Zeroizing<[u8; SEED]>)],
         signature: &[u8],
     ) -> Result<Vault, VaultError> {
+        let key = derive_key(&challenge, signature)?;
+        Self::seal_with_key(phone, challenge, keys, &key)
+    }
+
+    /// Seals a vault using a pre-derived 32-byte AES-256-GCM key and a fresh random nonce.
+    pub fn seal_with_key(
+        phone: Option<PairedPhone>,
+        challenge: [u8; 32],
+        keys: &[(Entry, Zeroizing<[u8; SEED]>)],
+        key: &[u8; 32],
+    ) -> Result<Vault, VaultError> {
         let mut nonce = [0; 12];
         getrandom::fill(&mut nonce).map_err(|_| VaultError::Random)?;
         let entries = keys.iter().map(|k| k.0).collect();
@@ -142,7 +158,7 @@ impl Vault {
         let mut plain = Zeroizing::new(Vec::with_capacity(keys.len() * SEED));
         keys.iter().for_each(|k| plain.extend_from_slice(k.1.as_ref()));
         let aad = vault.header();
-        vault.sealed = cipher(&challenge, signature)?
+        vault.sealed = cipher_from_key(key)?
             .encrypt(Nonce::from_slice(&nonce), Payload { msg: &plain, aad: &aad })
             .map_err(|_| VaultError::Decrypt)?;
         if aad.len() + vault.sealed.len() > MAX_VAULT {
@@ -158,8 +174,14 @@ impl Vault {
 
     /// The seeds in the order of [`Vault::entries`], if nothing was changed and `signature` is the one it was sealed with.
     pub fn open(&self, signature: &[u8]) -> Result<Vec<Zeroizing<[u8; SEED]>>, VaultError> {
+        let key = derive_key(&self.challenge, signature)?;
+        self.open_with_key(&key)
+    }
+
+    /// Opens a vault using a pre-derived 32-byte AES-256-GCM key.
+    pub fn open_with_key(&self, key: &[u8; 32]) -> Result<Vec<Zeroizing<[u8; SEED]>>, VaultError> {
         let aad = self.header();
-        let plain = cipher(&self.challenge, signature)?
+        let plain = cipher_from_key(key)?
             .decrypt(Nonce::from_slice(&self.nonce), Payload { msg: &self.sealed, aad: &aad })
             .map_err(|_| VaultError::Decrypt)?;
         let plain = Zeroizing::new(plain);

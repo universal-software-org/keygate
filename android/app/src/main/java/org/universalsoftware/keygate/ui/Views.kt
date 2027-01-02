@@ -303,8 +303,8 @@ class Page(
     }
 }
 
-/** The bar: the icon and the name, and at the right the time left of a request or an About button. */
-fun bar(context: Context, left: String?, onAbout: (() -> Unit)? = null): Pair<View, TextView> {
+/** The bar: the icon and the name, and at the right the time left of a request or an About/Settings button. */
+fun bar(context: Context, left: String?, onAbout: (() -> Unit)? = null, aboutLabel: String = "About"): Pair<View, TextView> {
     val row = LinearLayout(context)
     row.gravity = Gravity.CENTER_VERTICAL
     row.setPadding(0, 0, 0, row.dp(20))
@@ -323,7 +323,7 @@ fun bar(context: Context, left: String?, onAbout: (() -> Unit)? = null): Pair<Vi
     val time = small(left.orEmpty())
     if (onAbout != null && left == null) {
         val about = TextView(context).apply {
-            text = "About"
+            text = aboutLabel
             setTextColor(context.getColor(R.color.dim))
             setTextSize(TypedValue.COMPLEX_UNIT_SP, 13f)
             setPadding(row.dp(12), row.dp(8), row.dp(4), row.dp(8))
@@ -331,7 +331,7 @@ fun bar(context: Context, left: String?, onAbout: (() -> Unit)? = null): Pair<Vi
             gravity = Gravity.CENTER_VERTICAL
             isClickable = true
             isFocusable = true
-            contentDescription = "About Keygate"
+            contentDescription = if (aboutLabel == "Settings") "Settings and About Keygate" else "About Keygate"
             setOnClickListener { onAbout() }
         }
         row.addView(about)

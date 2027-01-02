@@ -542,7 +542,7 @@ impl<H: Hello, D: Desktop, C: Clock> Broker<H, D, C> {
 
     /// Changes the disk first; the machine follows only if that worked. `now` is when the vault was last found unlocked.
     fn carry_out(&mut self, step: Step, signature: &[u8], now: Duration) -> Result<Finished, String> {
-        let (did, record, file) = match step {
+        let (did, record, file, seed) = match step {
             Step::Add { did, seed, challenge, settings, backup, source } => {
                 self.not_there_yet(&public_of(&seed))?;
                 if let Some(path) = &backup {
@@ -552,23 +552,23 @@ impl<H: Hello, D: Desktop, C: Clock> Broker<H, D, C> {
                     // Just made here, and worth nothing without the key.
                     backup.as_ref().map(std::fs::remove_file);
                 })?;
-                (did, record, backup.or(source))
+                (did, record, backup.or(source), Some(seed))
             }
             Step::Edit { record, settings } => {
                 let seed = record.unlock(signature).map_err(|_| NOT_OPENED)?;
                 // The same challenge gives the same file key; the nonce is new.
-                (Did::Changed, files::seal(&self.dir, &seed, settings, record.challenge, signature)?, None)
+                (Did::Changed, files::seal(&self.dir, &seed, settings, record.challenge, signature)?, None, Some(seed))
             }
             Step::Remove { record } => {
                 // Also one that no longer opens: nothing else could take it off the list.
                 files::set_aside(&self.dir, &record.public, self.clock.wall())
                     .map_err(|e| format!("Could not remove the key: {e}"))?;
-                (Did::Removed, record, None)
+                (Did::Removed, record, None, None)
             }
             Step::Restore { record, file } => {
-                record.unlock(signature).map_err(|_| NOT_OPENED)?;
+                let seed = record.unlock(signature).map_err(|_| NOT_OPENED)?;
                 files::put_back(&self.dir, &file, &record.public).map_err(|e| format!("Could not restore the key: {e}"))?;
-                (Did::Restored, record, None)
+                (Did::Restored, record, None, Some(seed))
             }
             Step::Vault(_) | Step::Pair { .. } | Step::Unpair { .. } | Step::DisablePhoneUnlock { .. } => {
                 return Err("That is not a job about a key.".into());
@@ -580,9 +580,10 @@ impl<H: Hello, D: Desktop, C: Clock> Broker<H, D, C> {
         self.why = did.text();
         self.event_at(now, Event::SetKey { key: id.clone(), policy: there.then(|| policy(&record)) });
         match there {
-            true => self.records.insert(id, record),
+            true => self.records.insert(id.clone(), record.clone()),
             false => self.records.remove(&id),
         };
+        self.sync_managed_vault(&id, &record, seed);
         Ok((did, key, file))
     }
 

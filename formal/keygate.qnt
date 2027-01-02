@@ -231,24 +231,29 @@ module keygate {
   }
 
   // With the vault unlocked, the user changes ("change"), removes ("remove") or puts back ("restore") key k and passes Hello for that. It is not a click
-  // on rows: everything that waits for this key, also on the phone, is refused, its windows end, and the vault no longer offers it to the
-  // phone (including across warm phone unlocks). Not while a click waits for Hello.
+  // on rows: everything that waits for this key, also on the phone, is refused, and its windows end.
+  // Removing drops k from the vault and warm unlock (and marks it stale); changing or restoring immediately re-admits k into the unlocked vault
+  // (and warm unlock if armed, rotating warm.epoch) without extending vault.until or warm.until. Not while a click waits for Hello.
   action manage(k, what) = {
-    val after = if (what == "remove") known.exclude(Set(k)) else known.union(Set(k))
+    val removing = what == "remove"
+    val after = if (removing) known.exclude(Set(k)) else known.union(Set(k))
+    val nextVaultKeys = if (removing) vault.keys.exclude(Set(k)) else vault.keys.union(Set(k))
+    val nextWarmKeys = if (removing) warm.keys.exclude(Set(k)) else warm.keys.union(Set(k))
     all {
       picked == Set(),
       not(locked),
       isOpen,
+      warm.until > 0 implies warm.epoch < MAX_WARM_EPOCH,
       (what == "restore") == not(known.contains(k)),
       known' = after,
-      removed' = if (what == "remove") removed.union(Set(k)) else removed.exclude(Set(k)),
+      removed' = if (removing) removed.union(Set(k)) else removed.exclude(Set(k)),
       rows' = rows.filter(w => w.r.k != k),
       queue' = queue.filter(r => r.k != k),
       windows' = windows.filter(w => w.k != k),
       grants' = grants.filter(g => g.k != k),
-      vault' = { ...vault, keys: vault.keys.exclude(Set(k)) },
-      warm' = { ...warm, keys: warm.keys.exclude(Set(k)) },
-      real' = { ...real, stale: if (real.helloTouch >= 0) real.stale.union(Set(k)) else Set() },
+      vault' = { ...vault, keys: nextVaultKeys },
+      warm' = if (warm.until > 0) { ...warm, keys: nextWarmKeys, epoch: warm.epoch + 1 } else warm,
+      real' = { ...real, stale: if (removing) (if (real.helloTouch >= 0) real.stale.union(Set(k)) else Set()) else real.stale.exclude(Set(k)) },
       last' = { ...NOSIG, managed: k },
       picked' = picked, pickedTime' = pickedTime, chosen' = chosen, choseTime' = choseTime,
       now' = now, locked' = locked, endOnLock' = endOnLock, usedProofs' = usedProofs, arrived' = arrived, proofUses' = proofUses,
@@ -575,17 +580,18 @@ module keygate {
   val batchOnceOnly = last.opened implies (last.choseTime != 0 and last.signed.size() == 1)
   // 9. A row is never signed after its time ran out, however late Hello finishes.
   val nothingLate = last.signed.forall(w => now < w.shown + ROW_TIME)
-  // 10. A removed key never signs. Changing, removing or putting back a key signs nothing, refuses what waits for that key and
-  //     ends its windows.
+  // 10. A removed key never signs and is dropped from the vault and warm unlock. Changing, removing or putting back a key signs nothing,
+  //     refuses what waits for that key and ends its windows.
   val managedKeys = and {
     last.signed.forall(w => not(removed.contains(w.r.k))),
     windows.forall(w => not(removed.contains(w.k))),
+    vault.keys.forall(k => not(removed.contains(k))),
     last.managed != "none" implies and {
       last.signed == Set(),
       not(rows.exists(w => w.r.k == last.managed)),
       not(queue.exists(r => r.k == last.managed)),
       not(windows.exists(w => w.k == last.managed)),
-      not(vault.keys.contains(last.managed)),
+      removed.contains(last.managed) implies (not(vault.keys.contains(last.managed)) and not(warm.keys.contains(last.managed))),
     },
   }
   // 11. Nothing at all is signed unless the user unlocked the vault with Hello and the time picked then is not over: no approval on the

@@ -38,8 +38,7 @@ challenge (`VAULT.md`). The key files and approval at the PC stay as they are. I
 
 - It locks when the time is up, on "Lock now" and when keygate quits, not when the screen locks. Locking ends every window.
 - "Refresh" is one more touch, which starts the time picked anew and ends no window.
-- A key that was added, changed or restored is offered to the phone only after the next Unlock or Refresh; the PC can use
-  it at once.
+- A key that was added, changed or restored while the vault is unlocked is synced into the unlocked vault (and warm unlock, if armed) immediately with no extra Hello touch; removing a key drops it immediately. Keys added via CLI while locked are pulled in at the next Unlock.
 
 ## The phone
 
@@ -48,7 +47,7 @@ challenge (`VAULT.md`). The key files and approval at the PC stay as they are. I
 - **What an approval signs:** format version, pairing, a random number keygate made for this request, the hash of the exact login data,
   the key, the server, the session's public key, and the choice (Once or which time). It works for one request, once.
 - **What the phone checks itself:** that the data is an SSH login with one of the known keys, not forwarded, and that the server proved its host key
-  (`session-bind`). The server's name comes from the phone's own list, confirmed when pairing. A server not on that list is shown as unknown, Once only.
+  (`session-bind`). The server's name comes from the paired PC's current list fetched over pinned TLS. A server not on that list is shown as unknown, Once only.
 - **What it can't check:** the session's name and the command. They are labelled "reported by the PC", as in keygate's window today.
 - A new fingerprint enrolled on the phone makes the approval key unusable, so the phone has to be paired again.
 

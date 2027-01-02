@@ -37,7 +37,7 @@ adb install android/out/keygate.apk
 ```
 
 In keygate on the PC press "Pair a phone", then "Pair with your PC" in the app, and compare the two codes before
-confirming on the PC. The app then shows keygate's list of keys and servers; a fingerprint takes it.
+confirming on the PC. The app then adopts keygate's list of keys and servers automatically and opens the home screen.
 
 ## What the app checks
 
@@ -54,10 +54,7 @@ fingerprint signs, so they cannot differ.
   that.
 - A request that ends while it is on screen closes at once, also while the fingerprint is asked for: the prompt goes, and
   nothing is sent.
-- A changed list of keys and servers is shown as a difference and takes a fingerprint; until then the old one is used.
-  Its button counts only once the end of the list has been on the screen.
-  The button takes exactly the list whose lines are on screen: if the PC sends another one meanwhile, nothing is taken and
-  it has to be opened again.
+- The app adopts the paired PC's current key and server list automatically on every successful current-epoch state fetch (and clears it on unpair).
 - The PC's certificate must be exactly the one of the QR code (TLS 1.3 only).
 
 A button counts only once the screen has been unchanged, in front and uncovered for 500 ms.

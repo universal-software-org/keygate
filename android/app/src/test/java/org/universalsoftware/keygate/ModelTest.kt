@@ -26,10 +26,10 @@ class ModelTest {
         val paired = w.store.pairing!!
         assertArrayEquals(byteArrayOf(5), paired.id)
         assertArrayEquals(byteArrayOf(4, 1), paired.approval)
-        assertEquals("", paired.list)
+        assertEquals("LIST", paired.list)
         assertEquals(1, w.push.registered)
-        // The list is asked for first, and confirmed with the finger.
-        assertEquals(listOf("line of LIST"), (w.screen as Screen.Keys).lines)
+        // Auto-adopts the PC's key/server list and lands directly on Home.
+        assertTrue(w.screen is Screen.Home)
     }
 
     @Test
@@ -115,10 +115,9 @@ class ModelTest {
         val w = World()
         w.io.auto = false
         w.model.resumed()
-        val asked = w.time.ms
         w.time.ms += 5_000
         w.io.go()
-        assertEquals("Unlocked until time(${asked + 7_200_000}).", w.home.vault)
+        assertEquals("Unlocked \u00b7 2 h left", w.home.vault)
     }
 
     @Test
@@ -138,14 +137,13 @@ class ModelTest {
         val w = World()
         w.pc.next = snapshot(request(), refused = Refusal("github", true, 30))
         w.model.resumed()
-        assertEquals("Unlocked until time(${w.time.ms + 7_200_000}).", w.home.vault)
+        assertEquals("Unlocked \u00b7 2 h left", w.home.vault)
         assertEquals(1, w.home.requests.size)
         assertEquals(
             "Refused just now: a request for github, because Keygate and the screen were locked.",
             w.home.refusal,
         )
         assertEquals("Notifications: on.", w.home.notifications)
-        assertFalse(w.home.listChanged)
     }
 
     @Test
@@ -208,100 +206,21 @@ class ModelTest {
     }
 
     @Test
-    fun aChangedListIsNotTakenByItself() {
+    fun aChangedListIsAdoptedAutomaticallyOnFreshFetch() {
         val w = changed()
-        assertTrue(w.home.listChanged)
-        w.model.refresh()
-        assertEquals("LIST", w.store.pairing!!.list)
-        assertEquals("LIST", w.pc.lastKnown)
-    }
-
-    @Test
-    fun aChangedListIsShownAndTakenOnlyWithTheFinger() {
-        val w = changed()
-        w.model.showList()
-        w.model.listSeen()
-        assertEquals(listOf("New: server x (SHA256:y)"), (w.screen as Screen.Keys).lines)
-        w.pass(600)
-        w.model.takeList(w.finger)
-        assertEquals("LIST", w.store.pairing!!.list)
-        w.finger.answer(false)
-        assertEquals("LIST", w.store.pairing!!.list)
-        assertEquals("Not taken.", (w.screen as Screen.Keys).message)
-        w.pass(600)
-        w.model.takeList(w.finger)
-        w.finger.answer(true)
+        assertTrue(w.screen is Screen.Home)
         assertEquals("NEW", w.store.pairing!!.list)
+        w.model.refresh()
         assertEquals("NEW", w.pc.lastKnown)
     }
 
     @Test
-    fun aListThatChangedAgainWhileBeingReadIsNotTaken() {
-        val w = changed()
-        w.model.showList()
-        w.model.listSeen()
-        w.pass(600)
-        w.model.takeList(w.finger)
-        w.pc.next = snapshot(list = "NEWER", changes = listOf("New: other"))
-        w.model.refresh()
-        w.finger.answer(true)
-        assertEquals("LIST", w.store.pairing!!.list)
-    }
-
-    @Test
-    fun aListThatChangedBeforeTheButtonWasPressedIsNotTaken() {
-        val w = changed()
-        w.model.showList()
-        w.model.listSeen()
-        w.pc.next = snapshot(list = "NEWER", changes = listOf("New: other"))
-        w.model.refresh()
-        assertEquals("still what was read", listOf("New: server x (SHA256:y)"), (w.screen as Screen.Keys).lines)
-        w.pass(600)
-        w.model.takeList(w.finger)
-        assertFalse("no finger is asked for", w.finger.asksToConfirm)
-        assertEquals("LIST", w.store.pairing!!.list)
-        assertTrue(w.home.listChanged)
-    }
-
-    @Test
-    fun aTapOnAListThatHasJustAppearedDoesNotCount() {
-        val w = changed()
-        w.pass(600)
-        w.model.showList()
-        w.model.listSeen()
-        w.model.takeList(w.finger)
-        assertFalse(w.finger.asksToConfirm)
-    }
-
-    @Test
-    fun aListIsNotTakenBeforeItsEndWasOnTheScreen() {
-        val w = changed()
-        w.model.showList()
-        w.pass(600)
-        w.model.takeList(w.finger)
-        assertFalse("no finger is asked for", w.finger.asksToConfirm)
-        assertFalse((w.screen as Screen.Keys).seen)
-        w.model.listSeen()
-        assertTrue((w.screen as Screen.Keys).seen)
-        w.model.takeList(w.finger)
-        assertFalse("the button has only just begun to count", w.finger.asksToConfirm)
-        w.pass(600)
-        w.model.takeList(w.finger)
-        assertTrue(w.finger.asksToConfirm)
-    }
-
-    @Test
-    fun aFingerForAListAfterThePairingWasRemovedTakesNothing() {
-        val w = changed()
-        w.model.showList()
-        w.model.listSeen()
-        w.pass(600)
-        w.model.takeList(w.finger)
-        w.model.back()
+    fun aLateFetchAfterUnpairingDoesNotAdoptOrRestorePairing() {
+        val w = World()
+        w.pc.next = snapshot(list = "NEW")
         w.model.askRemove()
         w.pass(600)
         w.model.remove()
-        w.finger.answer(true)
         assertNull(w.store.pairing)
         assertTrue(w.screen is Screen.Welcome)
     }

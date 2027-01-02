@@ -889,16 +889,28 @@ impl Machine {
         actions.extend(self.queue.iter().filter(|p| mine(p)).map(|p| Action::Refuse(p.id)));
         self.queue.retain(|p| !mine(p));
         self.windows.retain(|w| w.key != key);
-        if self.vault.as_mut().is_some_and(|v| v.keys.remove(&key)) {
-            actions.push(Action::WipeKey(key.clone()));
-        }
-        if let Some(warm) = &mut self.warm {
-            warm.keys.remove(&key);
-        }
         match policy {
-            Some(policy) => self.keys.insert(key, policy),
-            None => self.keys.remove(&key),
-        };
+            Some(policy) => {
+                if let Some(vault) = &mut self.vault {
+                    vault.keys.insert(key.clone());
+                }
+                if let Some(warm) = &mut self.warm {
+                    warm.keys.insert(key.clone());
+                    warm.epoch = warm.epoch.wrapping_add(1);
+                }
+                self.keys.insert(key, policy);
+            }
+            None => {
+                if self.vault.as_mut().is_some_and(|v| v.keys.remove(&key)) {
+                    actions.push(Action::WipeKey(key.clone()));
+                }
+                if let Some(warm) = &mut self.warm {
+                    warm.keys.remove(&key);
+                    warm.epoch = warm.epoch.wrapping_add(1);
+                }
+                self.keys.remove(&key);
+            }
+        }
     }
 
     fn click(&mut self, ids: &[RequestId], window: Option<WindowTime>) {

@@ -39,7 +39,6 @@ class MainActivity : Activity(), Actions {
     /** The views that show a time left, changed alone when only a second has passed. */
     private val ticking = mutableListOf<TextView>()
     private var page: Page? = null
-    private var take: Button? = null
     private var back: OnBackInvokedCallback? = null
 
     private val tick = object : Runnable {
@@ -121,9 +120,10 @@ class MainActivity : Activity(), Actions {
             this,
             (screen as? Screen.Approval)?.let(Screens::countdownText),
             if (showAbout) ::openAbout else null,
+            if (screen is Screen.Home) "Settings" else "About",
         )
         when (screen) {
-            is Screen.Welcome -> Screens.welcome(body, foot, screen, this)
+            is Screen.Welcome -> Screens.welcome(body, foot, screen, allowWarm, { allowWarm = it }, this)
             is Screen.Scan -> {
                 Screens.scan(body, foot, screen, this)
                 preview(body)
@@ -134,11 +134,17 @@ class MainActivity : Activity(), Actions {
                 ticking += time
                 Screens.approval(body, foot, screen, this)
             }
-            is Screen.Keys -> take = Screens.keys(body, foot, screen, this)
             is Screen.Remove -> Screens.remove(body, foot, screen, this)
-            is Screen.About -> Screens.about(body, foot, BuildConfig.VERSION_NAME, this)
+            is Screen.About -> Screens.about(
+                body,
+                foot,
+                BuildConfig.VERSION_NAME,
+                paired = model.isPaired,
+                notifications = app.push.status(),
+                act = this,
+            )
         }
-        val next = Page(this, bar, body, foot, model::shown, model::listSeen)
+        val next = Page(this, bar, body, foot, model::shown, {})
         next.setOnApplyWindowInsetsListener { view, insets ->
             val bars = insets.getInsets(WindowInsets.Type.systemBars() or WindowInsets.Type.displayCutout())
             view.setPadding(bars.left, bars.top, bars.right, bars.bottom)
@@ -156,7 +162,6 @@ class MainActivity : Activity(), Actions {
         is Screen.Approval -> before is Screen.Approval && before.request.id.contentEquals(now.request.id) &&
             before.ended == now.ended
         is Screen.Home -> before is Screen.Home
-        is Screen.Keys -> before is Screen.Keys && before.list == now.list
         else -> false
     }
 
@@ -172,10 +177,6 @@ class MainActivity : Activity(), Actions {
                 // The requests carry the seconds of the last answer, so a new answer draws the screen again.
                 if (before.copy(left = screen.left) != screen) return false
                 ticking.forEachIndexed { index, view -> view.text = Screens.cardDetail(screen, index) }
-            }
-            screen is Screen.Keys && before is Screen.Keys -> {
-                if (before.copy(seen = screen.seen) != screen) return false
-                take?.usable(screen.seen)
             }
             else -> return false
         }
@@ -213,10 +214,10 @@ class MainActivity : Activity(), Actions {
 
     private fun notificationsAllowed() = getSystemService(NotificationManager::class.java).areNotificationsEnabled()
 
-    private var pendingAllowWarm: Boolean = false
+    private var allowWarm: Boolean = false
 
     override fun pair(allowWarm: Boolean) {
-        pendingAllowWarm = allowWarm
+        this.allowWarm = allowWarm
         val needed = buildList {
             if (checkSelfPermission(Manifest.permission.CAMERA) != PackageManager.PERMISSION_GRANTED) {
                 add(Manifest.permission.CAMERA)
@@ -247,7 +248,7 @@ class MainActivity : Activity(), Actions {
         val cameraGranted = checkSelfPermission(Manifest.permission.CAMERA) == PackageManager.PERMISSION_GRANTED
         val granted = grantResults.firstOrNull() == PackageManager.PERMISSION_GRANTED
         when {
-            requestCode == CAMERA && cameraGranted -> model.startScan(pendingAllowWarm)
+            requestCode == CAMERA && cameraGranted -> model.startScan(allowWarm)
             requestCode == CAMERA -> model.cameraDenied()
             requestCode == NOTIFY -> {
                 shown = null
@@ -266,8 +267,6 @@ class MainActivity : Activity(), Actions {
     override fun approve(choice: Int) = model.approve(choice, finger)
     override fun deny() = model.deny()
     override fun back() = model.back()
-    override fun showList() = model.showList()
-    override fun takeList() = model.takeList(finger)
     override fun askRemove() = model.askRemove()
     override fun remove() = model.remove()
     override fun openAbout() = model.openAbout()

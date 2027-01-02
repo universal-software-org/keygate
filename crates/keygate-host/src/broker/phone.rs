@@ -684,6 +684,7 @@ impl<H: Hello, D: Desktop, C: Clock> Broker<H, D, C> {
             .into_iter()
             .map(|(e, seed)| (key_id(&e.public), VaultKey { signer: SigningKey::from_bytes(&seed), file_hash: e.file_hash }));
         self.vault_keys = kept.filter(|(id, _)| offered.contains(id)).collect();
+        self.vault_aes_key = vault::derive_key(&job.challenge, signature).ok();
         self.arm_warm_from_vault_keys();
         self.challenge = job.challenge;
         self.problem = None;
@@ -731,6 +732,7 @@ impl<H: Hello, D: Desktop, C: Clock> Broker<H, D, C> {
     /// Tells the machine and takes the phone out of the vault file. `Ok(Some)`: removed, but the user has to hear this.
     pub(super) fn unpair(&mut self, signature: &[u8]) -> Result<Option<String>, String> {
         let phone = self.phone.clone().ok_or(NO_PHONE)?;
+        self.vault_aes_key = None;
         self.why = "phone removed";
         self.quietly(Event::Unpair);
         if self.machine.phone().is_some() {
@@ -851,6 +853,8 @@ impl<H: Hello, D: Desktop, C: Clock> Broker<H, D, C> {
         self.event(Event::PhoneVaultUnlocked { epoch, time });
         let offered = self.machine.vault().map(|v| v.keys.clone()).unwrap_or_default();
         self.vault_keys = verified.into_iter().filter(|(id, _)| offered.contains(id)).collect();
+        // Drop any cached PC vault key so a phone warm refresh never extends its lifetime.
+        self.vault_aes_key = None;
         self.arm_warm_from_vault_keys();
         self.problem = None;
         self.log_vault("vault unlocked from phone");
@@ -862,12 +866,52 @@ impl<H: Hello, D: Desktop, C: Clock> Broker<H, D, C> {
             self.arm_warm_from_vault_keys();
         }
         self.vault_keys.clear();
+        self.vault_aes_key = None;
         if self.why == TIMED_OUT {
             self.why = "refused: vault locked";
         }
         self.log_vault("vault locked");
         if !self.quiet {
             self.desktop.notify(Notice::VaultClosed);
+        }
+    }
+
+    /// Updates in-memory `vault_keys`, re-arms `warm_blob` (if armed), and persists `vault.bin` using the cached
+    /// vault AES key after a PC Hello Add/Import/Edit/Restore/Remove while the vault is unlocked.
+    pub(super) fn sync_managed_vault(&mut self, id: &KeyId, record: &Record, seed: Option<Zeroizing<[u8; 32]>>) {
+        match seed {
+            Some(seed) => {
+                if self.machine.vault().is_some_and(|v| v.keys.contains(id))
+                    && let Some(file_hash) = self.present(record)
+                {
+                    self.vault_keys.insert(id.clone(), VaultKey { signer: SigningKey::from_bytes(&seed), file_hash });
+                }
+            }
+            None => {
+                self.vault_keys.remove(id);
+            }
+        }
+        if self.machine.warm().is_some() {
+            self.arm_warm_from_vault_keys();
+        }
+        let Some(aes_key) = self.vault_aes_key.clone() else {
+            return;
+        };
+        let Ok(Some(old)) = files::load_vault(&self.dir) else {
+            return;
+        };
+        if old.phone != self.phone || old.challenge != self.challenge || old.open_with_key(&aes_key).is_err() {
+            return;
+        }
+        let keys: Vec<(Entry, Zeroizing<[u8; 32]>)> = self
+            .vault_keys
+            .values()
+            .map(|vk| (Entry { public: vk.signer.verifying_key().to_bytes(), file_hash: vk.file_hash }, Zeroizing::new(vk.signer.to_bytes())))
+            .collect();
+        if let Ok(vault) = Vault::seal_with_key(self.phone.clone(), self.challenge, &keys, &aes_key)
+            && let Err(e) = files::save_vault(&self.dir, &vault)
+        {
+            eprintln!("keygate: could not update vault after key change: {e}");
         }
     }
 
