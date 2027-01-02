@@ -30,10 +30,17 @@ fn damaged(good: Vec<u8>) -> impl Strategy<Value = Vec<u8>> {
 fn read(payload: &[u8]) {
     let _ = net::reply(payload);
     if let Ok(state) = check::state(payload, &known(), &phone(), CLOCK) {
+        let adopted: Vec<keygate_wire::phone::Key> = serde_json::from_str(&state.list).unwrap_or_default();
         for shown in state.requests {
             let Ok((handle, view)) = shown.view else { continue };
-            // Whatever is shown came from the checks: a named server is one of the app's list.
-            assert!(view.server.iter().all(|s| s == "server0" || s == "server1"));
+            // Whatever is shown came from the checks: a named server is one of the verified key list's servers.
+            assert!(view.server.iter().all(|s| {
+                if state.changes.is_empty() {
+                    s == "server0" || s == "server1"
+                } else {
+                    adopted.iter().any(|k| k.servers.iter().any(|srv| srv.name == *s))
+                }
+            }));
             let _ = check::signed_bytes(handle, view.choices[0], NOW);
         }
     }
