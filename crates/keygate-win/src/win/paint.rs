@@ -62,8 +62,8 @@ unsafe fn warning(
         let bottom = lay(false);
         if paint {
             let area = RECT { left, top, right, bottom };
-            let edge = theme.contrast.then_some((theme.ink, px(1, dpi)));
-            draw::rounded(dc, area, px(5, dpi), theme.warn_bg, edge, theme.bg, draw::ROUND);
+            let border = if theme.contrast { theme.ink } else { theme.warn };
+            draw::rounded(dc, area, px(10, dpi), theme.warn_bg, Some((border, px(1, dpi).max(1))), theme.bg, draw::ROUND);
             lay(true);
         }
         bottom
@@ -79,7 +79,63 @@ fn named(server: &str) -> (&str, &str) {
     }
 }
 
-/// The sentence of a request: who wants to log in to SERVER with the key KEY.
+/// A structured metadata card (`Session`, `Key`) with aligned `dim` labels and `ink` values.
+///
+/// # Safety
+/// `dc` must be a valid device context.
+#[allow(clippy::too_many_arguments)]
+unsafe fn metadata_card(
+    dc: HDC,
+    rows: &[(&str, &str)],
+    theme: &Theme,
+    fonts: &Fonts,
+    dpi: i32,
+    left: i32,
+    top: i32,
+    right: i32,
+    paint: bool,
+) -> i32 {
+    let (pad_x, pad_y) = (px(12, dpi), px(8, dpi));
+    let row_gap = px(6, dpi);
+    let label_col = px(62, dpi);
+    let hair = px(1, dpi).max(1);
+    // SAFETY: the caller's context.
+    unsafe {
+        let lay = |paint: bool| {
+            let mut y = top + pad_y;
+            for (i, &(label, value)) in rows.iter().enumerate() {
+                if i > 0 {
+                    y += row_gap;
+                    if paint {
+                        let sep = RECT { left: left + pad_x, top: y, right: right - pad_x, bottom: y + hair };
+                        draw::fill(dc, sep, theme.line);
+                    }
+                    y += hair + row_gap;
+                }
+                let val_left = left + pad_x + label_col;
+                let line_h = draw::size(dc, &fonts.small_bold, label).1;
+                let val_bottom = draw::wrapped(dc, &fonts.bold, theme.ink, value, val_left, y, right - pad_x, paint);
+                let label_bottom = y + line_h;
+                if paint {
+                    let label_area = RECT { left: left + pad_x, top: y, right: val_left - px(6, dpi), bottom: label_bottom };
+                    draw::words(dc, &fonts.small_bold, theme.dim, label, label_area, DT_LEFT | DT_VCENTER | DT_SINGLELINE);
+                }
+                y = val_bottom.max(label_bottom);
+            }
+            y + pad_y
+        };
+        let bottom = lay(false);
+        if paint {
+            let area = RECT { left, top, right, bottom };
+            let border = if theme.contrast { theme.ink } else { theme.line };
+            draw::rounded(dc, area, px(10, dpi), theme.card, Some((border, hair)), theme.bg, draw::ROUND);
+            lay(true);
+        }
+        bottom
+    }
+}
+
+/// The sentence of a request: optional warning box, server hero target, and structured `Session` / `Key` metadata card.
 ///
 /// # Safety
 /// `dc` must be a valid device context.
@@ -91,16 +147,13 @@ pub(super) unsafe fn request(dc: HDC, r: &Request, theme: &Theme, fonts: &Fonts,
         if let Some(words) = r.warning {
             y = warning(dc, words, theme, fonts, dpi, 0, y, width, paint) + px(12, dpi);
         }
-        let who = (&fonts.sentence_bold, theme.ink, r.who.as_str());
-        y = draw::run(dc, who, (&fonts.sentence, theme.dim, text::WANTS), 0, y, width, paint) + px(3, dpi);
         let (name, print) = named(&r.server);
         y = draw::wrapped(dc, &fonts.server, theme.ink, name, 0, y, width, paint);
         if !print.is_empty() {
-            y = draw::wrapped(dc, &fonts.mono, theme.dim, print, 0, y, width, paint);
+            y = draw::wrapped(dc, &fonts.mono, theme.dim, print, 0, y + px(2, dpi), width, paint);
         }
-        y += px(5, dpi);
-        let key = (&fonts.sentence_bold, theme.ink, r.key.as_str());
-        draw::run(dc, (&fonts.sentence, theme.dim, text::WITH_KEY), key, 0, y, width, paint)
+        y += px(10, dpi);
+        metadata_card(dc, &[("Session", r.who.as_str()), ("Key", r.key.as_str())], theme, fonts, dpi, 0, y, width, paint)
     }
 }
 
@@ -119,19 +172,19 @@ pub(super) unsafe fn command(
     top: i32,
     paint: bool,
 ) -> i32 {
-    let (x, y) = (px(10, dpi), px(8, dpi));
+    let (x, y) = (px(12, dpi), px(9, dpi));
     // SAFETY: the caller's context.
     unsafe {
         let lay = |paint| {
             let label = text::COMMAND_LABEL;
-            let under = draw::wrapped(dc, &fonts.small, theme.dim, label, x, top + y, width - x, paint) + px(2, dpi);
+            let under = draw::wrapped(dc, &fonts.small, theme.dim, label, x, top + y, width - x, paint) + px(3, dpi);
             draw::wrapped(dc, &fonts.mono, theme.ink, command, x, under, width - x, paint) + y
         };
         let bottom = lay(false);
         if paint {
             let area = RECT { left: 0, top, right: width, bottom };
-            let edge = theme.contrast.then_some((theme.ink, px(1, dpi)));
-            draw::rounded(dc, area, px(5, dpi), theme.soft, edge, theme.bg, draw::ROUND);
+            let border = if theme.contrast { theme.ink } else { theme.line };
+            draw::rounded(dc, area, px(8, dpi), theme.soft, Some((border, px(1, dpi).max(1))), theme.bg, draw::ROUND);
             lay(true);
         }
         bottom

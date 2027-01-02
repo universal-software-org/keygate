@@ -1,45 +1,22 @@
-import { Palette } from "std-widgets.slint";
+import { Theme } from "tokens.slint";
+export { Theme }
 
-// Exact RGB palettes from `crates/keygate-host/src/style.rs`.
-export global Theme {
-    in property <bool> dark: Palette.color-scheme == ColorScheme.dark;
-
-    out property <color> bg: dark ? #202225 : #f7f8f9;
-    out property <color> card: dark ? #2a2d31 : #ffffff;
-    out property <color> soft: dark ? #33373c : #eceef1;
-    out property <color> line: dark ? #3f444a : #dadde1;
-    out property <color> ink: dark ? #f1f2f4 : #191b1e;
-    out property <color> dim: dark ? #aeb4bc : #5a6068;
-    out property <color> accent: dark ? #8ab6ff : #1d5bc4;
-    out property <color> on-accent: dark ? #0b2149 : #ffffff;
-    out property <color> accent-soft: dark ? #26364f : #e3ecfb;
-    out property <color> warn: dark ? #ffb4a5 : #a3200f;
-    out property <color> warn-bg: dark ? #4a231c : #fdebe7;
-    out property <color> disabled: dark ? #6a7078 : #989fa8;
-
-    out property <color> primary-hover: dark ? #9ec3ff : #184ea8;
-    out property <color> primary-press: dark ? #7aa7f5 : #13408c;
-    out property <color> card-hover: dark ? #34383d : #f1f3f5;
-    out property <color> card-press: dark ? #3e4349 : #e4e7eb;
-    out property <color> warn-hover: dark ? #592b22 : #fbdad3;
-    out property <color> warn-press: dark ? #663127 : #f7c7bd;
-}
-
-// Original Keygate arch + keyhole mark (same geometry as `android/.../res/drawable/ic_mark.xml` and `keygate.ico`).
+// Universal Software rounded-square badge (same arch + keyhole geometry as `android/.../res/drawable/ic_mark.xml`).
 export component KeygateBadge inherits Rectangle {
     width: 18px;
     height: 18px;
-    background: transparent;
+    border-radius: 4px;
+    background: Theme.accent;
 
     Path {
         width: 100%;
         height: 100%;
         viewbox-x: 0;
         viewbox-y: 0;
-        viewbox-width: 32;
-        viewbox-height: 32;
-        fill: Theme.accent;
-        commands: "M4,29V14a12,12 0,0 1,24 0v15z";
+        viewbox-width: 64;
+        viewbox-height: 64;
+        fill: Theme.on-accent;
+        commands: "M16,52V29A16,16 0,0 1,48 29V52Z";
     }
 
     Path {
@@ -47,10 +24,65 @@ export component KeygateBadge inherits Rectangle {
         height: 100%;
         viewbox-x: 0;
         viewbox-y: 0;
-        viewbox-width: 32;
-        viewbox-height: 32;
-        fill: Theme.on-accent;
-        commands: "M16,10a4,4 0,0 0,-2 7.500L13,24h6l-1,-6.500A4,4 0,0 0,16 10z";
+        viewbox-width: 64;
+        viewbox-height: 64;
+        fill: Theme.accent;
+        commands: "M32,23.5A5.5,5.5 0,0 0,29.2 33.75L27.5,45H36.5L34.8,33.75A5.5,5.5 0,0 0,32 23.5Z";
+    }
+}
+
+export component StatusPill inherits Rectangle {
+    in property <string> label;
+    // Supported tones: "good", "warn", "accent", "neutral"
+    in property <string> tone: "neutral";
+    in property <bool> show-dot: true;
+
+    private property <color> fg: root.tone == "good"
+        ? Theme.good
+        : (root.tone == "warn"
+            ? Theme.warn
+            : (root.tone == "accent" ? Theme.accent : Theme.dim));
+
+    height: 22px;
+    border-radius: self.height / 2;
+    border-width: 1px;
+    border-color: root.tone == "good"
+        ? Theme.good
+        : (root.tone == "warn"
+            ? Theme.warn
+            : (root.tone == "accent" ? Theme.accent : Theme.line));
+    background: root.tone == "good"
+        ? Theme.good-bg
+        : (root.tone == "warn"
+            ? Theme.warn-bg
+            : (root.tone == "accent" ? Theme.accent-soft : Theme.soft));
+
+    accessible-role: AccessibleRole.text;
+    accessible-label: root.label;
+
+    HorizontalLayout {
+        padding-left: 8px;
+        padding-right: 8px;
+        spacing: 5px;
+        alignment: center;
+
+        if root.show-dot: VerticalLayout {
+            alignment: center;
+            Rectangle {
+                width: 6px;
+                height: 6px;
+                border-radius: 3px;
+                background: root.fg;
+            }
+        }
+
+        Text {
+            text: root.label;
+            color: root.fg;
+            font-size: 11px;
+            font-weight: 700;
+            vertical-alignment: center;
+        }
     }
 }
 
@@ -63,13 +95,13 @@ export component UiButton inherits Rectangle {
     callback clicked();
 
     height: 34px;
-    border-radius: 5px;
+    border-radius: 8px;
     border-width: 1px;
     border-color: disabled
         ? Theme.line
         : (primary
             ? (touch.pressed ? Theme.primary-press : (touch.has-hover ? Theme.primary-hover : Theme.accent))
-            : (danger ? Theme.warn : Theme.line));
+            : (danger ? Theme.warn : Theme.edge));
     background: disabled
         ? (primary ? Theme.soft : Theme.card)
         : (touch.pressed
@@ -93,7 +125,7 @@ export component UiButton inherits Rectangle {
             ? Theme.disabled
             : (root.primary ? Theme.on-accent : (root.danger ? Theme.warn : Theme.ink));
         font-size: 13px;
-        font-weight: root.primary ? 600 : 400;
+        font-weight: root.primary ? 600 : 500;
         horizontal-alignment: center;
         vertical-alignment: center;
         overflow: elide;
@@ -115,7 +147,7 @@ export component Banner inherits Rectangle {
     in property <color> border-col;
     in property <color> fg;
 
-    border-radius: 6px;
+    border-radius: 8px;
     background: root.bg;
     border-width: 1px;
     border-color: root.border-col;
@@ -126,8 +158,8 @@ export component Banner inherits Rectangle {
     HorizontalLayout {
         padding-left: 10px;
         padding-right: 10px;
-        padding-top: 7px;
-        padding-bottom: 7px;
+        padding-top: 8px;
+        padding-bottom: 8px;
 
         Text {
             text: root.text;

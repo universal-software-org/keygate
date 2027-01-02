@@ -4,7 +4,10 @@ use std::cell::RefCell;
 
 use keygate_win::style::{self, Palette, Rgb};
 use windows::Win32::Foundation::{COLORREF, HWND, RECT, SIZE};
-use windows::Win32::Graphics::Dwm::{DWMWA_USE_IMMERSIVE_DARK_MODE, DwmSetWindowAttribute};
+use windows::Win32::Graphics::Dwm::{
+    DWMWA_BORDER_COLOR, DWMWA_CAPTION_COLOR, DWMWA_COLOR_DEFAULT, DWMWA_TEXT_COLOR, DWMWA_USE_IMMERSIVE_DARK_MODE,
+    DwmSetWindowAttribute,
+};
 use windows::Win32::Graphics::Gdi::*;
 use windows::Win32::System::LibraryLoader::GetModuleHandleW;
 use windows::Win32::UI::Accessibility::{HCF_HIGHCONTRASTON, HIGHCONTRASTW};
@@ -38,14 +41,21 @@ pub struct Theme {
     pub card: Rgb,
     pub ink: Rgb,
     pub dim: Rgb,
+    pub disabled: Rgb,
     pub line: Rgb,
+    /// Control borders that must stay >= 3:1 against bg and card.
+    pub edge: Rgb,
     pub soft: Rgb,
+    pub press: Rgb,
+    pub good: Rgb,
+    pub good_bg: Rgb,
     pub warn: Rgb,
     pub warn_bg: Rgb,
+    pub warn_press: Rgb,
     pub accent: Rgb,
+    pub accent_press: Rgb,
     pub on_accent: Rgb,
     pub accent_soft: Rgb,
-    pub disabled: Rgb,
 }
 
 impl From<Palette> for Theme {
@@ -57,14 +67,20 @@ impl From<Palette> for Theme {
             card: p.card,
             ink: p.ink,
             dim: p.dim,
+            disabled: p.disabled,
             line: p.line,
+            edge: p.edge,
             soft: p.soft,
+            press: p.press,
+            good: p.good,
+            good_bg: p.good_bg,
             warn: p.warn,
             warn_bg: p.warn_bg,
+            warn_press: p.warn_press,
             accent: p.accent,
+            accent_press: p.accent_press,
             on_accent: p.on_accent,
             accent_soft: p.accent_soft,
-            disabled: style::mix(p.bg, p.dim, 0.6),
         }
     }
 }
@@ -101,21 +117,29 @@ fn high_contrast() -> bool {
 pub fn theme(dark: bool) -> Theme {
     if high_contrast() {
         let (window, text) = (system(COLOR_WINDOW), system(COLOR_WINDOWTEXT));
+        let face = system(COLOR_BTNFACE);
+        let highlight = system(COLOR_HIGHLIGHT);
         return Theme {
             dark: u32::from(window.0) + u32::from(window.1) + u32::from(window.2) < 384,
             contrast: true,
             bg: window,
-            card: system(COLOR_BTNFACE),
+            card: face,
             ink: text,
             dim: text,
+            disabled: system(COLOR_GRAYTEXT),
             line: text,
+            edge: text,
             soft: window,
+            press: face,
+            good: text,
+            good_bg: window,
             warn: text,
             warn_bg: window,
-            accent: system(COLOR_HIGHLIGHT),
+            warn_press: face,
+            accent: highlight,
+            accent_press: highlight,
             on_accent: system(COLOR_HIGHLIGHTTEXT),
             accent_soft: window,
-            disabled: system(COLOR_GRAYTEXT),
         };
     }
     let base = Theme::from(if dark { style::DARK } else { style::LIGHT });
@@ -125,10 +149,20 @@ pub fn theme(dark: bool) -> Theme {
 /// The title bar in the colours of the window.
 pub fn dark_title(window: HWND, dark: bool) {
     let value: windows::core::BOOL = dark.into();
-    // SAFETY: a value and its size, for a window of ours.
-    let _ = unsafe {
-        DwmSetWindowAttribute(window, DWMWA_USE_IMMERSIVE_DARK_MODE, (&raw const value).cast(), size_of_val(&value) as u32)
+    let t = theme(dark);
+    let (caption, text, border) = if t.contrast {
+        (DWMWA_COLOR_DEFAULT, DWMWA_COLOR_DEFAULT, DWMWA_COLOR_DEFAULT)
+    } else {
+        (colour(t.bg).0, colour(t.ink).0, colour(t.line).0)
     };
+    // SAFETY: valid DWM attributes and sizes for a window of ours.
+    unsafe {
+        let _ =
+            DwmSetWindowAttribute(window, DWMWA_USE_IMMERSIVE_DARK_MODE, (&raw const value).cast(), size_of_val(&value) as u32);
+        let _ = DwmSetWindowAttribute(window, DWMWA_CAPTION_COLOR, (&raw const caption).cast(), size_of_val(&caption) as u32);
+        let _ = DwmSetWindowAttribute(window, DWMWA_TEXT_COLOR, (&raw const text).cast(), size_of_val(&text) as u32);
+        let _ = DwmSetWindowAttribute(window, DWMWA_BORDER_COLOR, (&raw const border).cast(), size_of_val(&border) as u32);
+    }
 }
 
 /// A font that is deleted when dropped.
@@ -197,10 +231,9 @@ fn faces() -> (PCWSTR, PCWSTR, PCWSTR) {
 /// The fonts, by what they are used for.
 pub struct Fonts {
     pub small: Font,
+    pub small_bold: Font,
     pub body: Font,
     pub bold: Font,
-    pub sentence: Font,
-    pub sentence_bold: Font,
     /// A heading of a page or a form, and "3 requests".
     pub heading: Font,
     pub welcome: Font,
@@ -217,10 +250,9 @@ impl Fonts {
         let (normal, semi) = (FW_NORMAL.0, FW_SEMIBOLD.0);
         Fonts {
             small: create(text, 12, normal, dpi),
+            small_bold: create(text, 12, semi, dpi),
             body: create(text, 14, normal, dpi),
             bold: create(text, 14, semi, dpi),
-            sentence: create(text, 15, normal, dpi),
-            sentence_bold: create(text, 15, semi, dpi),
             heading: create(display, 19, semi, dpi),
             welcome: create(display, 22, semi, dpi),
             server: create(display, 25, semi, dpi),
@@ -339,38 +371,6 @@ pub unsafe fn clamped(
     }
 }
 
-/// Two pieces of one sentence, each in its own font: on one line if they fit, else one under the other.
-///
-/// # Safety
-/// `dc` must be a valid device context.
-#[allow(clippy::too_many_arguments)]
-pub unsafe fn run(
-    dc: HDC,
-    first: (&Font, Rgb, &str),
-    second: (&Font, Rgb, &str),
-    left: i32,
-    top: i32,
-    right: i32,
-    paint: bool,
-) -> i32 {
-    // SAFETY: the caller's context.
-    unsafe {
-        let (a, tall_a) = size(dc, first.0, &format!("{} ", first.2));
-        let (b, tall_b) = size(dc, second.0, second.2);
-        if a + b <= right - left {
-            let tall = tall_a.max(tall_b);
-            if paint {
-                let format = DT_SINGLELINE | DT_BOTTOM;
-                words(dc, first.0, first.1, first.2, RECT { left, top, right, bottom: top + tall }, format);
-                words(dc, second.0, second.1, second.2, RECT { left: left + a, top, right, bottom: top + tall }, format);
-            }
-            return top + tall;
-        }
-        let under = clamped(dc, first.0, first.1, first.2, left, top, right, 2, paint);
-        clamped(dc, second.0, second.1, second.2, left, under, right, 2, paint)
-    }
-}
-
 /// Which sides of a box are round.
 #[derive(Clone, Copy)]
 pub struct Sides {
@@ -422,6 +422,8 @@ pub enum Look {
     Plain,
     /// The coloured main button.
     Primary,
+    /// Danger / warning confirmation button (e.g. Deny on unknown server).
+    Danger,
     /// Looks like text until it has the keyboard: "Back to the list", the X.
     Quiet,
     /// An item of the main window's menu; the flag: this is the page shown.
@@ -449,19 +451,24 @@ pub unsafe fn button(
     state: &Press,
 ) {
     let fonts = fonts(dpi);
-    let (radius, hair) = (px(5, dpi), px(1, dpi).max(1));
+    let (radius, hair) = (px(8, dpi), px(1, dpi).max(1));
     let primary = look == Look::Primary;
     let (inside, text, edge) = match look {
         Look::Primary if state.disabled => (theme.soft, theme.disabled, Some(theme.line)),
+        Look::Primary if state.pressed => (theme.accent_press, theme.on_accent, Some(theme.accent_press)),
         Look::Primary => (theme.accent, theme.on_accent, Some(theme.accent)),
+        Look::Danger if state.disabled => (theme.soft, theme.disabled, Some(theme.line)),
+        Look::Danger if state.pressed => (theme.warn_press, theme.warn, Some(theme.warn)),
+        Look::Danger => (theme.warn_bg, theme.warn, Some(theme.warn)),
         Look::Plain if state.disabled => (theme.card, theme.disabled, Some(theme.line)),
-        Look::Plain => (theme.card, theme.ink, Some(theme.line)),
+        Look::Plain if state.pressed => (theme.press, theme.ink, Some(theme.edge)),
+        Look::Plain => (theme.card, theme.ink, Some(theme.edge)),
         Look::Quiet => (behind, if state.disabled { theme.disabled } else { theme.dim }, None),
         Look::Page(true) => (theme.soft, theme.ink, theme.contrast.then_some(theme.ink)),
         Look::Page(false) => (behind, theme.ink, None),
     };
-    let inside = match state.pressed && !state.disabled {
-        true => style::mix(inside, theme.ink, 0.18),
+    let inside = match state.pressed && !state.disabled && matches!(look, Look::Quiet | Look::Page(_)) {
+        true => style::mix(inside, theme.ink, 0.12),
         false => inside,
     };
     let font = match look {
@@ -495,10 +502,62 @@ pub unsafe fn button(
             _ => DT_CENTER | DT_VCENTER | DT_SINGLELINE | DT_END_ELLIPSIS,
         };
         let inner = match look {
-            Look::Page(_) => RECT { left: area.left + px(10, dpi), ..area },
+            Look::Page(_) => RECT { left: area.left + px(12, dpi), ..area },
             _ => area,
         };
         words(dc, font, text, label, inner, format);
+    }
+}
+
+/// Width and height of a [`StatusPill`] at `dpi`.
+///
+/// # Safety
+/// `dc` must be a valid device context.
+pub unsafe fn pill_size(dc: HDC, fonts: &Fonts, label: &str, dot: bool, dpi: i32) -> (i32, i32) {
+    // SAFETY: caller's context.
+    let (tw, th) = unsafe { size(dc, &fonts.small_bold, label) };
+    let pad_x = px(9, dpi);
+    let dot_space = if dot { px(6, dpi) + px(5, dpi) } else { 0 };
+    let height = (th + px(4, dpi)).max(px(20, dpi));
+    (pad_x * 2 + dot_space + tw, height)
+}
+
+/// A full-radius status pill (`radius = height / 2`) with an optional 6px status dot and bold label.
+///
+/// # Safety
+/// `dc` must be a valid device context.
+#[allow(clippy::too_many_arguments)]
+pub unsafe fn pill(
+    dc: HDC,
+    x: i32,
+    y: i32,
+    label: &str,
+    fg: Rgb,
+    bg: Rgb,
+    dot: Option<Rgb>,
+    theme: &Theme,
+    fonts: &Fonts,
+    dpi: i32,
+    behind: Rgb,
+) -> RECT {
+    // SAFETY: caller's context.
+    unsafe {
+        let (width, height) = pill_size(dc, fonts, label, dot.is_some(), dpi);
+        let area = RECT { left: x, top: y, right: x + width, bottom: y + height };
+        let radius = height / 2;
+        let edge = theme.contrast.then_some((theme.ink, px(1, dpi).max(1)));
+        rounded(dc, area, radius, bg, edge, behind, ROUND);
+        let mut tx = x + px(9, dpi);
+        if let Some(dot_color) = dot {
+            let side = px(6, dpi).max(4);
+            let dy = y + (height - side) / 2;
+            let dot_area = RECT { left: tx, top: dy, right: tx + side, bottom: dy + side };
+            rounded(dc, dot_area, side / 2, dot_color, None, bg, ROUND);
+            tx += side + px(5, dpi);
+        }
+        let text_area = RECT { left: tx, top: y, right: area.right - px(8, dpi), bottom: area.bottom };
+        words(dc, &fonts.small_bold, fg, label, text_area, DT_LEFT | DT_VCENTER | DT_SINGLELINE);
+        area
     }
 }
 

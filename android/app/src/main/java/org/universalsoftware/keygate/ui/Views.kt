@@ -22,6 +22,7 @@ import android.widget.ScrollView
 import android.widget.TextView
 import org.universalsoftware.keygate.R
 import org.universalsoftware.keygate.model.Tone
+import java.util.Locale
 
 fun View.dp(value: Int): Int = (value * resources.displayMetrics.density).toInt()
 
@@ -76,6 +77,62 @@ open class Column(context: Context) : LinearLayout(context) {
 
     fun heading(text: String) = text(text, 24, weight = 600).apply { isAccessibilityHeading = true }
 
+    /** Small uppercase section label in Precision Instrument style. */
+    fun kicker(text: String, top: Int = 0) = place(
+        label(text.uppercase(Locale.US), 11f, R.color.dim, 600).apply {
+            letterSpacing = 0.05f
+        },
+        top,
+    )
+
+    /** Status pill with optional leading dot, 999dp radius, tabular numerals. */
+    fun statusPill(
+        text: String,
+        fgColor: Int,
+        bgColor: Int,
+        dot: Boolean = true,
+        top: Int = 0,
+    ): View {
+        val pill = statusPillView(context, text, fgColor, bgColor, dot)
+        addView(pill, LayoutParams(LayoutParams.WRAP_CONTENT, LayoutParams.WRAP_CONTENT).apply { topMargin = dp(top) })
+        return pill
+    }
+
+    /** A Precision Instrument surface card: 10dp radius on card fill with a 1dp border. */
+    fun surfaceCard(top: Int = 12, border: Int = R.color.line, fill: Column.() -> Unit): Column {
+        val card = Column(context)
+        card.background = card.shape(R.color.card, 10, border)
+        card.setPadding(dp(14), dp(12), dp(14), dp(12))
+        card.fill()
+        return place(card, top)
+    }
+
+    /** Aligned two-column dl-style metadata row. */
+    fun metaRow(label: String, value: CharSequence, mono: Boolean = false, top: Int = 0): LinearLayout {
+        val row = LinearLayout(context).apply {
+            orientation = HORIZONTAL
+            gravity = Gravity.TOP
+        }
+        val keyView = TextView(context).apply {
+            this.text = label
+            setTextColor(color(R.color.dim))
+            setTextSize(TypedValue.COMPLEX_UNIT_SP, 12f)
+            typeface = Typeface.create(Typeface.DEFAULT, 500, false)
+            textDirection = TEXT_DIRECTION_LTR
+        }
+        val valueView = TextView(context).apply {
+            this.text = value
+            setTextColor(color(R.color.ink))
+            setTextSize(TypedValue.COMPLEX_UNIT_SP, if (mono) 12f else 13f)
+            typeface = if (mono) Typeface.MONOSPACE else Typeface.create(Typeface.DEFAULT, 500, false)
+            fontFeatureSettings = "tnum"
+            textDirection = TEXT_DIRECTION_LTR
+        }
+        row.addView(keyView, LayoutParams(dp(76), LayoutParams.WRAP_CONTENT).apply { rightMargin = dp(10) })
+        row.addView(valueView, LayoutParams(0, LayoutParams.WRAP_CONTENT, 1f))
+        return place(row, top)
+    }
+
     /** Text that TalkBack reads out when it appears. */
     fun status(text: CharSequence, top: Int = 8, ink: Int = R.color.ink) =
         text(text, top, ink = ink).apply { accessibilityLiveRegion = ACCESSIBILITY_LIVE_REGION_POLITE }
@@ -100,7 +157,7 @@ open class Column(context: Context) : LinearLayout(context) {
     /** A card that opens something. */
     fun tile(enabled: Boolean, click: () -> Unit, fill: Column.() -> Unit): Column {
         val tile = Tile(context)
-        tile.background = tile.touchable(R.color.card, 14, R.color.edge)
+        tile.background = tile.touchable(R.color.card, 10, R.color.edge)
         tile.setPadding(dp(15), dp(13), dp(15), dp(13))
         tile.minimumHeight = dp(52)
         tile.isEnabled = enabled
@@ -133,6 +190,41 @@ private class Tile(context: Context) : Column(context) {
     override fun getAccessibilityClassName(): CharSequence = Button::class.java.name
 }
 
+fun statusPillView(
+    context: Context,
+    text: String,
+    fgColor: Int,
+    bgColor: Int,
+    dot: Boolean = true,
+): LinearLayout = LinearLayout(context).apply {
+    orientation = LinearLayout.HORIZONTAL
+    gravity = Gravity.CENTER_VERTICAL
+    background = GradientDrawable().apply {
+        setColor(context.getColor(bgColor))
+        cornerRadius = dp(999).toFloat()
+    }
+    setPadding(dp(10), dp(3), dp(10), dp(3))
+    if (dot) {
+        val dotView = View(context).apply {
+            background = GradientDrawable().apply {
+                shape = GradientDrawable.OVAL
+                setColor(context.getColor(fgColor))
+            }
+            importantForAccessibility = View.IMPORTANT_FOR_ACCESSIBILITY_NO
+        }
+        addView(dotView, LinearLayout.LayoutParams(dp(6), dp(6)).apply { rightMargin = dp(6) })
+    }
+    val label = TextView(context).apply {
+        this.text = text
+        setTextColor(context.getColor(fgColor))
+        setTextSize(TypedValue.COMPLEX_UNIT_SP, 12f)
+        typeface = Typeface.create(Typeface.DEFAULT, 600, false)
+        fontFeatureSettings = "tnum"
+        textDirection = View.TEXT_DIRECTION_LTR
+    }
+    addView(label)
+}
+
 fun pill(
     context: Context,
     text: String,
@@ -141,11 +233,17 @@ fun pill(
     enabled: Boolean,
     click: () -> Unit,
 ) = Button(context).apply {
-    val ink = context.getColor(if (tone == Tone.MAIN) R.color.on else R.color.ink)
+    val ink = context.getColor(
+        when (tone) {
+            Tone.MAIN -> R.color.on
+            Tone.SECOND -> R.color.ac
+            Tone.PLAIN -> R.color.ink
+        },
+    )
     background = when (tone) {
-        Tone.MAIN -> touchable(R.color.ac, 28, null)
-        Tone.SECOND -> touchable(R.color.acs, 28, null)
-        Tone.PLAIN -> touchable(R.color.bg, 28, R.color.edge)
+        Tone.MAIN -> touchable(R.color.ac, 12, null)
+        Tone.SECOND -> touchable(R.color.acs, 12, null)
+        Tone.PLAIN -> touchable(R.color.bg, 12, R.color.edge)
     }
     stateListAnimator = null
     isAllCaps = false
@@ -303,31 +401,69 @@ class Page(
     }
 }
 
-/** The bar: the icon and the name, and at the right the time left of a request or an About/Settings button. */
-fun bar(context: Context, left: String?, onAbout: (() -> Unit)? = null, aboutLabel: String = "About"): Pair<View, TextView> {
-    val row = LinearLayout(context)
-    row.gravity = Gravity.CENTER_VERTICAL
-    row.setPadding(0, 0, 0, row.dp(20))
+/**
+ * Pinned brand header: rounded-square badge + Keygate + right-side pills or About/Settings action,
+ * separated from body content by a 1dp hairline divider.
+ */
+fun bar(
+    context: Context,
+    countdown: String?,
+    onAbout: (() -> Unit)? = null,
+    aboutLabel: String = "About",
+    hostBadge: Pair<String, Boolean>? = null,
+): Pair<View, TextView> {
+    val wrapper = LinearLayout(context).apply {
+        orientation = LinearLayout.VERTICAL
+        setPadding(0, 0, 0, dp(16))
+    }
+    val row = LinearLayout(context).apply {
+        orientation = LinearLayout.HORIZONTAL
+        gravity = Gravity.CENTER_VERTICAL
+        setPadding(0, 0, 0, dp(12))
+    }
     val mark = ImageView(context).apply {
         setImageResource(R.drawable.ic_mark)
         importantForAccessibility = View.IMPORTANT_FOR_ACCESSIBILITY_NO
     }
-    row.addView(mark, LinearLayout.LayoutParams(row.dp(20), row.dp(20)).apply { rightMargin = row.dp(8) })
-    fun small(text: String) = TextView(context).apply {
-        this.text = text
-        setTextColor(context.getColor(R.color.dim))
-        setTextSize(TypedValue.COMPLEX_UNIT_SP, 13f)
+    row.addView(mark, LinearLayout.LayoutParams(row.dp(24), row.dp(24)).apply { rightMargin = row.dp(9) })
+    val brand = TextView(context).apply {
+        text = "Keygate"
+        setTextColor(context.getColor(R.color.ink))
+        setTextSize(TypedValue.COMPLEX_UNIT_SP, 15f)
+        typeface = Typeface.create(Typeface.DEFAULT, 600, false)
         fontFeatureSettings = "tnum"
     }
-    row.addView(small("Keygate"), LinearLayout.LayoutParams(0, LinearLayout.LayoutParams.WRAP_CONTENT, 1f))
-    val time = small(left.orEmpty())
-    if (onAbout != null && left == null) {
+    row.addView(brand, LinearLayout.LayoutParams(0, LinearLayout.LayoutParams.WRAP_CONTENT, 1f))
+    val time = TextView(context).apply {
+        text = countdown.orEmpty()
+        setTextColor(context.getColor(R.color.dim))
+        setTextSize(TypedValue.COMPLEX_UNIT_SP, 12f)
+        typeface = Typeface.create(Typeface.DEFAULT, 600, false)
+        fontFeatureSettings = "tnum"
+        background = GradientDrawable().apply {
+            setColor(context.getColor(R.color.soft))
+            cornerRadius = row.dp(999).toFloat()
+        }
+        setPadding(row.dp(10), row.dp(3), row.dp(10), row.dp(3))
+        visibility = if (countdown.isNullOrEmpty()) View.GONE else View.VISIBLE
+    }
+    if (hostBadge != null) {
+        val (label, known) = hostBadge
+        val fg = if (known) R.color.good else R.color.warn
+        val bg = if (known) R.color.goodbg else R.color.warnbg
+        val pill = statusPillView(context, label, fg, bg, dot = true)
+        row.addView(pill, LinearLayout.LayoutParams(LinearLayout.LayoutParams.WRAP_CONTENT, LinearLayout.LayoutParams.WRAP_CONTENT).apply {
+            rightMargin = if (countdown.isNullOrEmpty()) 0 else row.dp(6)
+        })
+    }
+    if (onAbout != null && countdown == null && hostBadge == null) {
         val about = TextView(context).apply {
             text = aboutLabel
             setTextColor(context.getColor(R.color.dim))
             setTextSize(TypedValue.COMPLEX_UNIT_SP, 13f)
-            setPadding(row.dp(12), row.dp(8), row.dp(4), row.dp(8))
-            minHeight = row.dp(40)
+            typeface = Typeface.create(Typeface.DEFAULT, 500, false)
+            setPadding(row.dp(12), row.dp(10), row.dp(4), row.dp(10))
+            minHeight = row.dp(44)
             gravity = Gravity.CENTER_VERTICAL
             isClickable = true
             isFocusable = true
@@ -338,5 +474,10 @@ fun bar(context: Context, left: String?, onAbout: (() -> Unit)? = null, aboutLab
     } else {
         row.addView(time)
     }
-    return row to time
+    wrapper.addView(row, LinearLayout.LayoutParams(LinearLayout.LayoutParams.MATCH_PARENT, LinearLayout.LayoutParams.WRAP_CONTENT))
+    val divider = View(context).apply {
+        setBackgroundColor(context.getColor(R.color.line))
+    }
+    wrapper.addView(divider, LinearLayout.LayoutParams(LinearLayout.LayoutParams.MATCH_PARENT, wrapper.dp(1).coerceAtLeast(1)))
+    return wrapper to time
 }

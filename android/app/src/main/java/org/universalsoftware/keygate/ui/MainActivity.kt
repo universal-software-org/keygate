@@ -116,11 +116,17 @@ class MainActivity : Activity(), Actions {
         val body = Column(this)
         val foot = Column(this)
         val showAbout = screen is Screen.Welcome || screen is Screen.Home
+        val approval = screen as? Screen.Approval
+        val hostBadge = approval?.takeIf { it.ended == null }?.let {
+            val known = it.warning == null
+            (if (known) "Known host" else "Unknown host") to known
+        }
         val (bar, time) = bar(
             this,
-            (screen as? Screen.Approval)?.let(Screens::countdownText),
+            approval?.let(Screens::countdownText),
             if (showAbout) ::openAbout else null,
             if (screen is Screen.Home) "Settings" else "About",
+            hostBadge = hostBadge,
         )
         when (screen) {
             is Screen.Welcome -> Screens.welcome(body, foot, screen, allowWarm, { allowWarm = it }, this)
@@ -171,7 +177,11 @@ class MainActivity : Activity(), Actions {
         when {
             screen is Screen.Approval && before is Screen.Approval -> {
                 if (before.copy(secondsLeft = screen.secondsLeft) != screen) return false
-                ticking.firstOrNull()?.text = Screens.countdownText(screen)
+                val text = Screens.countdownText(screen)
+                ticking.firstOrNull()?.apply {
+                    this.text = text
+                    visibility = if (text.isEmpty()) android.view.View.GONE else android.view.View.VISIBLE
+                }
             }
             screen is Screen.Home && before is Screen.Home -> {
                 // The requests carry the seconds of the last answer, so a new answer draws the screen again.

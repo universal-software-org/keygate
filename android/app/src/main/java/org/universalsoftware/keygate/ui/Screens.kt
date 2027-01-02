@@ -3,12 +3,11 @@ package org.universalsoftware.keygate.ui
 import android.app.AlertDialog
 import android.content.Context
 import android.graphics.Typeface
-import android.text.SpannableStringBuilder
-import android.text.Spanned
-import android.text.style.ForegroundColorSpan
-import android.text.style.StyleSpan
+import android.util.TypedValue
+import android.view.Gravity
 import android.widget.Button
 import android.widget.CheckBox
+import android.widget.LinearLayout
 import android.widget.TextView
 import org.universalsoftware.keygate.R
 import org.universalsoftware.keygate.model.Act
@@ -47,17 +46,54 @@ object Screens {
         onAllowWarmChanged: (Boolean) -> Unit,
         act: Actions,
     ) {
-        body.title("Approve SSH logins on your phone", 0)
-        body.dim("See who wants to log in where, and decide with your fingerprint.", sp = 15f)
-        val allowWarm = CheckBox(body.context).apply {
-            text = "Allow unlocking PC vault from this phone"
-            isChecked = allowWarmChecked
-            setTextColor(body.context.getColor(R.color.ink))
-            setOnCheckedChangeListener { _, checked -> onAllowWarmChanged(checked) }
+        body.statusPill("Universal Software", R.color.ac, R.color.acs, dot = false, top = 0)
+        body.title("Approve SSH logins on your phone", 12)
+        body.dim("See who wants to log in where, and decide with your fingerprint.", top = 6, sp = 15f)
+        body.surfaceCard(top = 18) {
+            kicker("How it works", top = 0)
+            stepRow("01", "Scan QR", "Open Keygate on your PC and scan the pairing code.", top = 10)
+            stepRow("02", "Verify 6-digit code", "Confirm the matching code on both screens.", top = 10)
+            stepRow("03", "Private keys stay on PC", "Your phone only signs individual login approvals.", top = 10)
         }
-        body.place(allowWarm, top = 14)
-        screen.message?.let { message -> body.box(R.color.soft) { status(message, 0) } }
-        foot.button("Pair with your PC", Tone.MAIN) { act.pair(allowWarm.isChecked) }
+        body.surfaceCard(top = 12) {
+            kicker("Remote vault unlock", top = 0)
+            val allowWarm = CheckBox(context).apply {
+                text = "Allow unlocking PC vault from this phone"
+                isChecked = allowWarmChecked
+                setTextColor(context.getColor(R.color.ink))
+                setTextSize(TypedValue.COMPLEX_UNIT_SP, 14f)
+                minHeight = dp(44)
+                setOnCheckedChangeListener { _, checked -> onAllowWarmChanged(checked) }
+            }
+            place(allowWarm, top = 6)
+            dim("Optional. You can revoke this anytime by unpairing.", top = 2, sp = 12f)
+        }
+        screen.message?.let { message -> body.box(R.color.soft, radius = 10, border = R.color.line) { status(message, 0) } }
+        foot.button("Pair with your PC", Tone.MAIN) { act.pair(allowWarmChecked) }
+    }
+
+    private fun Column.stepRow(number: String, title: String, detail: String, top: Int) {
+        val row = LinearLayout(context).apply {
+            orientation = LinearLayout.HORIZONTAL
+            gravity = Gravity.TOP
+        }
+        val num = TextView(context).apply {
+            text = number
+            setTextColor(context.getColor(R.color.ac))
+            setTextSize(TypedValue.COMPLEX_UNIT_SP, 12f)
+            typeface = Typeface.MONOSPACE
+            fontFeatureSettings = "tnum"
+        }
+        val copy = Column(context).apply {
+            text(title, 0, 14f, R.color.ink, weight = 600)
+            dim(detail, 2, 13f)
+        }
+        row.addView(num, LinearLayout.LayoutParams(dp(26), LinearLayout.LayoutParams.WRAP_CONTENT).apply {
+            rightMargin = dp(8)
+            topMargin = dp(2)
+        })
+        row.addView(copy, LinearLayout.LayoutParams(0, LinearLayout.LayoutParams.WRAP_CONTENT, 1f))
+        place(row, top)
     }
 
     fun scan(body: Column, foot: Column, screen: Screen.Scan, act: Actions) {
@@ -93,15 +129,23 @@ object Screens {
     ) {
         screen.problem?.let { problem ->
             val danger = screen.danger
-            body.box(if (danger) R.color.warnbg else R.color.soft, top = 0) {
+            body.box(
+                fill = if (danger) R.color.warnbg else R.color.soft,
+                top = 0,
+                radius = 10,
+                border = if (danger) R.color.warn else R.color.line,
+            ) {
                 status(problem, 0, if (danger) R.color.warn else R.color.ink)
             }
         }
         body.title(screen.headline, if (screen.problem == null) 0 else 16)
         if (screen.unlock) {
-            body.dim(if (screen.warmSeconds != null) Texts.UNLOCK_DETAIL_WARM else Texts.UNLOCK_DETAIL, sp = 15f)
+            body.dim(if (screen.warmSeconds != null) Texts.UNLOCK_DETAIL_WARM else Texts.UNLOCK_DETAIL, top = 6, sp = 15f)
         } else {
-            body.dim(vaultStatus(screen.vault, screen.vaultOpen), top = 4, sp = 14f)
+            val fg = if (screen.vaultOpen) R.color.good else R.color.dim
+            val bg = if (screen.vaultOpen) R.color.goodbg else R.color.soft
+            body.statusPill(if (screen.vaultOpen) "Unlocked" else "Locked", fg, bg, dot = true, top = 8)
+            body.dim(screen.vault, top = 6, sp = 14f)
         }
         if (!screen.keysGone && !screen.removed) {
             screen.cards.forEachIndexed { index, card ->
@@ -166,39 +210,34 @@ object Screens {
 
     private fun request(body: Column, screen: Screen.Approval) {
         screen.warning?.let { warning ->
-            body.box(R.color.warnbg, top = 0) {
+            body.box(R.color.warnbg, top = 0, radius = 10, border = R.color.warn) {
                 text(warning.title, 0, ink = R.color.warn, weight = 600).isAccessibilityHeading = true
-                text(warning.text, 2)
+                text(warning.text, 4, sp = 13f)
             }
         }
         if (screen.request.invalid != null) return
-        val top = if (screen.warning == null) 0 else 12
-        body.dim(sentence(isolated(screen.who), " wants to log in to", body), top, 15f)
-        body.text(isolated(screen.server), 3, 29f, weight = 600).isAccessibilityHeading = true
-        body.dim(sentence("with the key ", isolated(screen.key), body), 6, 15f)
-        if (screen.request.server == null) {
-            screen.request.fingerprint?.let { body.dim("Server’s key: $it", 6, 12f).typeface = Typeface.MONOSPACE }
+        val top = if (screen.warning == null) 0 else 14
+        body.kicker("SSH login request", top)
+        body.text(isolated(screen.server), 4, 28f, weight = 600).apply {
+            isAccessibilityHeading = true
+            letterSpacing = -0.015f
         }
-        body.box(R.color.soft, top = 14) {
-            dim("Command, as the program reports it", 0, 12f)
-            text(screen.command, 2, 12f).typeface = Typeface.MONOSPACE
+        body.surfaceCard(top = 14) {
+            metaRow("Session", isolated(screen.who), top = 0)
+            metaRow("Key", isolated(screen.key), top = 8)
+            if (screen.request.server == null) {
+                screen.request.fingerprint?.let { metaRow("Host key", it, mono = true, top = 8) }
+            }
+        }
+        body.box(R.color.card, top = 12, radius = 8, border = R.color.line) {
+            kicker("Command, as the program reports it", 0)
+            text(screen.command, 4, 12f).typeface = Typeface.MONOSPACE
         }
         screen.covers?.let { body.dim(it, 12, 13f) }
     }
 
     /** Text of a program or the PC, which keeps its own direction and does not turn what is around it. */
     private fun isolated(text: String) = "\u2068$text\u2069"
-
-    /** The sentence of a request: the names stand out, the words between them do not. */
-    private fun sentence(first: String, second: String, column: Column): CharSequence {
-        val name = if (first.startsWith("\u2068")) first else second
-        val text = SpannableStringBuilder(first).append(second)
-        val start = text.indexOf(name)
-        for (span in listOf(StyleSpan(Typeface.BOLD), ForegroundColorSpan(column.context.getColor(R.color.ink)))) {
-            text.setSpan(span, start, start + name.length, Spanned.SPAN_EXCLUSIVE_EXCLUSIVE)
-        }
-        return text
-    }
 
     /** In their order: the coloured button and the one beside it each on a line, the plain ones two by two. */
     private fun buttons(foot: Column, buttons: List<Act>, act: Actions) {
@@ -228,14 +267,6 @@ object Screens {
         screen.message?.let { body.status(it) }
         foot.button("Unpair", Tone.MAIN) { act.remove() }
         foot.button("Stay paired") { act.back() }
-    }
-
-    private fun vaultStatus(text: String, unlocked: Boolean): CharSequence {
-        if (!unlocked) return text
-        return SpannableStringBuilder("● ").apply {
-            setSpan(ForegroundColorSpan(0xFF16A34A.toInt()), 0, 1, Spanned.SPAN_EXCLUSIVE_EXCLUSIVE)
-            append(text)
-        }
     }
 
     fun about(

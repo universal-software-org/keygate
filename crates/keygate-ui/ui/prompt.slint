@@ -1,5 +1,5 @@
 import { ScrollView } from "std-widgets.slint";
-import { Banner, KeygateBadge, Theme, UiButton } from "common.slint";
+import { Banner, KeygateBadge, StatusPill, Theme, UiButton } from "common.slint";
 
 export struct PromptRowItem {
     request-id: string,
@@ -15,6 +15,30 @@ export struct PromptRowItem {
     ticked: bool,
 }
 
+component MetaRow inherits HorizontalLayout {
+    in property <string> label;
+    in property <string> value;
+    in property <bool> accent-value: false;
+
+    spacing: 10px;
+    Text {
+        width: 58px;
+        text: root.label;
+        color: Theme.dim;
+        font-size: 12px;
+        vertical-alignment: center;
+    }
+    Text {
+        horizontal-stretch: 1;
+        text: root.value;
+        color: root.accent-value ? Theme.warn : Theme.ink;
+        font-size: 12px;
+        font-weight: 600;
+        overflow: elide;
+        vertical-alignment: center;
+    }
+}
+
 component RowCheckbox inherits Rectangle {
     in property <bool> checked: false;
     in property <bool> disabled: false;
@@ -27,7 +51,7 @@ component RowCheckbox inherits Rectangle {
     border-width: 1.5px;
     border-color: root.disabled
         ? Theme.line
-        : (root.checked ? Theme.accent : Theme.dim);
+        : (root.checked ? Theme.accent : Theme.edge);
     background: root.checked
         ? (root.disabled ? Theme.soft : Theme.accent)
         : Theme.card;
@@ -67,7 +91,7 @@ component CloseButton inherits Rectangle {
 
     width: 24px;
     height: 24px;
-    border-radius: 4px;
+    border-radius: 6px;
     background: touch.pressed
         ? Theme.card-press
         : (touch.has-hover ? Theme.soft : transparent);
@@ -121,7 +145,7 @@ export component ApprovalPrompt inherits Window {
     preferred-width: 364px;
     min-width: 364px;
     max-width: 364px;
-    preferred-height: root.row-count > 1 ? 420px : (root.locked ? (!root.single.known-server ? 404px : 390px) : 372px);
+    preferred-height: root.row-count > 1 ? 432px : (root.locked ? (!root.single.known-server ? 456px : 428px) : (!root.single.known-server ? 432px : 416px));
     min-height: 280px;
     background: Theme.bg;
     forward-focus: root-focus;
@@ -148,366 +172,430 @@ export component ApprovalPrompt inherits Window {
             return reject;
         }
 
-        // Outer 1px border frame matching `DWMWA_BORDER_COLOR` / `theme.line`.
+        // Outer 1px border frame: `Theme.warn` for unverified destination, `Theme.line` otherwise.
         Rectangle {
             width: 100%;
             height: 100%;
             border-width: 1px;
-            border-color: Theme.line;
+            border-color: (root.row-count <= 1 && !root.single.known-server) ? Theme.warn : Theme.line;
             background: Theme.bg;
 
             VerticalLayout {
-                padding-left: 16px;
-                padding-right: 16px;
-                padding-top: 10px;
-                padding-bottom: 16px;
-                spacing: 12px;
+                spacing: 0px;
 
-                // Custom header bar matching `docs/images/win-prompt.png`.
-                HorizontalLayout {
-                    height: 26px;
-                    alignment: space-between;
+                // Pinned brand header
+                Rectangle {
+                    height: 44px;
+                    background: Theme.card;
 
                     HorizontalLayout {
+                        padding-left: 14px;
+                        padding-right: 12px;
                         spacing: 8px;
-                        alignment: start;
+                        alignment: space-between;
 
-                        VerticalLayout {
-                            alignment: center;
-                            KeygateBadge {}
+                        HorizontalLayout {
+                            spacing: 7px;
+                            alignment: start;
+
+                            VerticalLayout {
+                                alignment: center;
+                                KeygateBadge {}
+                            }
+
+                            Text {
+                                text: "Keygate";
+                                color: Theme.ink;
+                                font-size: 13px;
+                                font-weight: 600;
+                                vertical-alignment: center;
+                            }
                         }
 
-                        Text {
-                            text: "Keygate";
-                            color: Theme.dim;
-                            font-size: 13px;
-                            vertical-alignment: center;
-                        }
-                    }
+                        HorizontalLayout {
+                            spacing: 6px;
+                            alignment: end;
 
-                    HorizontalLayout {
-                        spacing: 8px;
-                        alignment: end;
+                            if root.row-count <= 1: VerticalLayout {
+                                alignment: center;
+                                StatusPill {
+                                    label: root.single.known-server ? "Known host" : "Unknown host";
+                                    tone: root.single.known-server ? "good" : "warn";
+                                }
+                            }
 
-                        if root.row-count <= 1: Text {
-                            text: root.single.countdown-secs + " s left";
-                            color: Theme.dim;
-                            font-size: 12px;
-                            vertical-alignment: center;
-                        }
+                            if root.row-count <= 1: VerticalLayout {
+                                alignment: center;
+                                StatusPill {
+                                    label: root.single.countdown-secs + " s left";
+                                    tone: "neutral";
+                                    show-dot: false;
+                                }
+                            }
 
-                        CloseButton {
-                            disabled: root.deaf;
-                            clicked => {
-                                if (root.row-count > 1) {
-                                    root.deny-all();
-                                } else {
-                                    root.deny();
+                            VerticalLayout {
+                                alignment: center;
+                                CloseButton {
+                                    disabled: root.deaf;
+                                    clicked => {
+                                        if (root.row-count > 1) {
+                                            root.deny-all();
+                                        } else {
+                                            root.deny();
+                                        }
+                                    }
                                 }
                             }
                         }
                     }
                 }
 
-                // Single request view
-                if root.row-count <= 1: VerticalLayout {
+                Rectangle {
+                    height: 1px;
+                    background: Theme.line;
+                }
+
+                // Body
+                VerticalLayout {
                     vertical-stretch: 1;
+                    padding: 16px;
                     spacing: 12px;
 
-                    // Request sentence: "<session> wants to log in to" / "<server>" / "with the key <key>"
-                    VerticalLayout {
-                        spacing: 3px;
-
-                        HorizontalLayout {
-                            spacing: 5px;
-                            alignment: start;
-                            Text {
-                                text: root.single.session;
-                                color: Theme.ink;
-                                font-size: 14px;
-                                font-weight: 600;
-                                overflow: elide;
-                            }
-                            Text {
-                                text: "wants to log in to";
-                                color: Theme.dim;
-                                font-size: 14px;
-                            }
-                        }
-
-                        Text {
-                            text: root.single.server;
-                            color: Theme.ink;
-                            font-size: 22px;
-                            font-weight: 600;
-                            overflow: elide;
-                        }
-
-                        HorizontalLayout {
-                            spacing: 5px;
-                            alignment: start;
-                            Text {
-                                text: "with the key";
-                                color: Theme.dim;
-                                font-size: 14px;
-                            }
-                            Text {
-                                text: root.single.key;
-                                color: Theme.ink;
-                                font-size: 14px;
-                                font-weight: 600;
-                                overflow: elide;
-                            }
-                        }
-                    }
-
-                    if !root.single.known-server: Banner {
-                        text: "Warning: this server is not in your known_hosts file. It can only be allowed once.";
-                        bg: Theme.warn-bg;
-                        border-col: Theme.warn;
-                        fg: Theme.warn;
-                    }
-
-                    // Command box (`soft` background, rounded 6px)
-                    Rectangle {
+                    // Single request view
+                    if root.row-count <= 1: VerticalLayout {
                         vertical-stretch: 1;
-                        min-height: 78px;
-                        border-radius: 6px;
-                        background: Theme.soft;
+                        spacing: 12px;
 
+                        // Kicker + target server hostname
                         VerticalLayout {
-                            padding-left: 10px;
-                            padding-right: 10px;
-                            padding-top: 8px;
-                            padding-bottom: 8px;
-                            spacing: 4px;
+                            spacing: 3px;
 
                             Text {
-                                text: "Command, as the program reports it";
-                                color: Theme.dim;
-                                font-size: 12px;
+                                text: root.single.known-server ? "SSH LOGIN REQUEST" : "UNVERIFIED DESTINATION";
+                                color: root.single.known-server ? Theme.dim : Theme.warn;
+                                font-size: 11px;
+                                font-weight: 700;
+                                letter-spacing: 0.6px;
                             }
 
-                            ScrollView {
-                                vertical-stretch: 1;
-                                VerticalLayout {
-                                    Text {
-                                        text: root.single.command;
-                                        color: Theme.ink;
-                                        font-family: "monospace";
-                                        font-size: 12px;
-                                        wrap: word-wrap;
+                            Text {
+                                text: root.single.server;
+                                color: Theme.ink;
+                                font-size: 21px;
+                                font-weight: 600;
+                                overflow: elide;
+                            }
+                        }
+
+                        // Structured metadata card
+                        Rectangle {
+                            border-radius: 10px;
+                            background: Theme.card;
+                            border-width: 1px;
+                            border-color: Theme.line;
+
+                            VerticalLayout {
+                                padding-left: 12px;
+                                padding-right: 12px;
+                                padding-top: 10px;
+                                padding-bottom: 10px;
+                                spacing: 6px;
+
+                                MetaRow {
+                                    label: "Session";
+                                    value: root.single.session;
+                                }
+                                MetaRow {
+                                    label: "Key";
+                                    value: root.single.key;
+                                }
+                                MetaRow {
+                                    label: "Scope";
+                                    value: !root.single.known-server
+                                        ? "Once only (unverified)"
+                                        : (root.single.shared
+                                            ? "Shared key"
+                                            : (root.single.has-window
+                                                ? "This session · " + root.single.window-label
+                                                : "Once only"));
+                                    accent-value: !root.single.known-server;
+                                }
+                            }
+                        }
+
+                        if !root.single.known-server: Banner {
+                            text: "Warning: this server is not in your known_hosts file. It can only be allowed once.";
+                            bg: Theme.warn-bg;
+                            border-col: Theme.warn;
+                            fg: Theme.warn;
+                        }
+
+                        // Recessed command box (8px radius, 1px hairline)
+                        Rectangle {
+                            vertical-stretch: 1;
+                            min-height: 74px;
+                            border-radius: 8px;
+                            background: Theme.soft;
+                            border-width: 1px;
+                            border-color: Theme.line;
+
+                            VerticalLayout {
+                                padding-left: 10px;
+                                padding-right: 10px;
+                                padding-top: 8px;
+                                padding-bottom: 8px;
+                                spacing: 4px;
+
+                                Text {
+                                    text: "Command, as the program reports it";
+                                    color: Theme.dim;
+                                    font-size: 11px;
+                                }
+
+                                ScrollView {
+                                    vertical-stretch: 1;
+                                    VerticalLayout {
+                                        Text {
+                                            text: root.single.command;
+                                            color: Theme.ink;
+                                            font-family: "monospace";
+                                            font-size: 12px;
+                                            wrap: word-wrap;
+                                        }
                                     }
                                 }
                             }
                         }
-                    }
 
-                    // Explanation / locked notice
-                    if root.locked: Text {
-                        text: "Keygate is locked. Unlock to approve this request, or deny it.";
-                        color: Theme.dim;
-                        font-size: 12px;
-                        wrap: word-wrap;
-                    }
-
-                    if !root.locked && root.single.known-server && root.single.has-window: Text {
-                        text: root.single.shared
-                            ? "This key is shared. Allowing for a time covers every login to this server with this key."
-                            : "Allowing for a time covers every login by this session to this server with this key.";
-                        color: Theme.dim;
-                        font-size: 12px;
-                        wrap: word-wrap;
-                    }
-
-                    // Locked buttons: separate row so Deny always has full clickable width (never width: 0px).
-                    if root.locked: VerticalLayout {
-                        spacing: 8px;
-                        UiButton {
-                            label: "Unlock Keygate";
-                            primary: true;
-                            disabled: root.deaf;
-                            horizontal-stretch: 1;
-                            clicked => { root.unlock-clicked(); }
+                        // Explanation / locked notice
+                        if root.locked: Text {
+                            text: "Keygate is locked. Unlock to approve this request, or deny it.";
+                            color: Theme.dim;
+                            font-size: 12px;
+                            wrap: word-wrap;
                         }
-                        UiButton {
-                            label: "Deny";
-                            disabled: root.deaf;
-                            horizontal-stretch: 1;
-                            clicked => { root.deny(); }
-                        }
-                    }
 
-                    // Unlocked unknown server: no time window, Deny emphasized in warn style.
-                    if !root.locked && !root.single.known-server: HorizontalLayout {
-                        spacing: 8px;
-                        UiButton {
-                            label: "Allow once";
-                            disabled: root.deaf;
-                            horizontal-stretch: 1;
-                            clicked => { root.allow-once(); }
+                        if !root.locked && root.single.known-server && root.single.has-window: Text {
+                            text: root.single.shared
+                                ? "This key is shared. Allowing for a time covers every login to this server with this key."
+                                : "Allowing for a time covers every login by this session to this server with this key.";
+                            color: Theme.dim;
+                            font-size: 12px;
+                            wrap: word-wrap;
                         }
-                        UiButton {
-                            label: "Deny";
-                            danger: true;
-                            disabled: root.deaf;
-                            horizontal-stretch: 1;
-                            clicked => { root.deny(); }
-                        }
-                    }
 
-                    // Unlocked known server: Row 1 [ Deny ] [ Allow once ], Row 2 [ Allow for <window> ]
-                    if !root.locked && root.single.known-server: VerticalLayout {
-                        spacing: 8px;
-                        HorizontalLayout {
+                        // Locked buttons: separate row so Deny always has full clickable width (never width: 0px).
+                        if root.locked: VerticalLayout {
                             spacing: 8px;
+                            UiButton {
+                                label: "Unlock Keygate";
+                                primary: true;
+                                disabled: root.deaf;
+                                horizontal-stretch: 1;
+                                clicked => { root.unlock-clicked(); }
+                            }
                             UiButton {
                                 label: "Deny";
                                 disabled: root.deaf;
-                                width: 84px;
+                                horizontal-stretch: 1;
                                 clicked => { root.deny(); }
                             }
+                        }
+
+                        // Unlocked unknown server: no time window, Deny emphasized in warn style.
+                        if !root.locked && !root.single.known-server: HorizontalLayout {
+                            spacing: 8px;
                             UiButton {
                                 label: "Allow once";
                                 disabled: root.deaf;
                                 horizontal-stretch: 1;
                                 clicked => { root.allow-once(); }
                             }
+                            UiButton {
+                                label: "Deny";
+                                danger: true;
+                                disabled: root.deaf;
+                                horizontal-stretch: 1;
+                                clicked => { root.deny(); }
+                            }
                         }
-                        if root.single.has-window: UiButton {
-                            label: "Allow for " + root.single.window-label;
-                            primary: true;
-                            disabled: root.deaf;
-                            horizontal-stretch: 1;
-                            clicked => { root.allow-window(); }
-                        }
-                    }
-                }
 
-                // Multi-request list view
-                if root.row-count > 1: VerticalLayout {
-                    vertical-stretch: 1;
-                    spacing: 10px;
-
-                    Text {
-                        text: root.row-count + " requests";
-                        color: Theme.ink;
-                        font-size: 19px;
-                        font-weight: 600;
-                    }
-
-                    ScrollView {
-                        vertical-stretch: 1;
-                        VerticalLayout {
-                            spacing: 0px;
-                            for row[idx] in root.rows: VerticalLayout {
-                                Rectangle {
-                                    height: 1px;
-                                    background: Theme.line;
+                        // Unlocked known server: Row 1 [ Deny ] [ Allow once ], Row 2 [ Allow for <window> ]
+                        if !root.locked && root.single.known-server: VerticalLayout {
+                            spacing: 8px;
+                            HorizontalLayout {
+                                spacing: 8px;
+                                UiButton {
+                                    label: "Deny";
+                                    disabled: root.deaf;
+                                    width: 84px;
+                                    clicked => { root.deny(); }
                                 }
-                                Rectangle {
-                                    background: transparent;
+                                UiButton {
+                                    label: "Allow once";
+                                    disabled: root.deaf;
+                                    horizontal-stretch: 1;
+                                    clicked => { root.allow-once(); }
+                                }
+                            }
+                            if root.single.has-window: UiButton {
+                                label: "Allow for " + root.single.window-label;
+                                primary: true;
+                                disabled: root.deaf;
+                                horizontal-stretch: 1;
+                                clicked => { root.allow-window(); }
+                            }
+                        }
+                    }
 
-                                    HorizontalLayout {
-                                        padding-top: 10px;
-                                        padding-bottom: 10px;
-                                        padding-right: 12px;
-                                        spacing: 10px;
+                    // Multi-request list view
+                    if root.row-count > 1: VerticalLayout {
+                        vertical-stretch: 1;
+                        spacing: 10px;
 
-                                        if !root.locked: VerticalLayout {
-                                            alignment: start;
-                                            padding-top: 2px;
-                                            RowCheckbox {
-                                                checked: row.ticked;
-                                                disabled: root.deaf;
-                                                label: "Select request for " + row.server;
-                                                toggled => { root.toggle-row(idx); }
-                                            }
+                        HorizontalLayout {
+                            alignment: space-between;
+                            Text {
+                                text: root.row-count + " requests";
+                                color: Theme.ink;
+                                font-size: 18px;
+                                font-weight: 600;
+                                vertical-alignment: center;
+                            }
+                            VerticalLayout {
+                                alignment: center;
+                                StatusPill {
+                                    label: root.locked ? "Locked" : (root.ticked-count + " selected");
+                                    tone: root.locked ? "neutral" : "accent";
+                                    show-dot: false;
+                                }
+                            }
+                        }
+
+                        Rectangle {
+                            vertical-stretch: 1;
+                            border-radius: 10px;
+                            background: Theme.card;
+                            border-width: 1px;
+                            border-color: Theme.line;
+                            clip: true;
+
+                            ScrollView {
+                                width: 100%;
+                                height: 100%;
+                                VerticalLayout {
+                                    spacing: 0px;
+                                    for row[idx] in root.rows: VerticalLayout {
+                                        if idx > 0: Rectangle {
+                                            height: 1px;
+                                            background: Theme.line;
                                         }
-
-                                        VerticalLayout {
-                                            horizontal-stretch: 1;
-                                            spacing: 2px;
+                                        Rectangle {
+                                            background: transparent;
 
                                             HorizontalLayout {
-                                                alignment: space-between;
-                                                Text {
-                                                    text: row.server;
-                                                    color: Theme.ink;
-                                                    font-size: 14px;
-                                                    font-weight: 600;
-                                                    overflow: elide;
-                                                }
-                                                Text {
-                                                    text: row.countdown-secs + " s";
-                                                    color: Theme.dim;
-                                                    font-size: 12px;
-                                                }
-                                            }
+                                                padding-left: 12px;
+                                                padding-right: 12px;
+                                                padding-top: 10px;
+                                                padding-bottom: 10px;
+                                                spacing: 10px;
 
-                                            Text {
-                                                text: row.session + " · " + row.key
-                                                    + (row.known-server ? "" : " · unknown server")
-                                                    + (row.shared ? " · shared" : "");
-                                                color: !row.known-server ? Theme.warn : Theme.dim;
-                                                font-size: 12px;
-                                                overflow: elide;
-                                            }
+                                                if !root.locked: VerticalLayout {
+                                                    alignment: start;
+                                                    padding-top: 2px;
+                                                    RowCheckbox {
+                                                        checked: row.ticked;
+                                                        disabled: root.deaf;
+                                                        label: "Select request for " + row.server;
+                                                        toggled => { root.toggle-row(idx); }
+                                                    }
+                                                }
 
-                                            if row.command != "": Text {
-                                                text: row.command;
-                                                color: Theme.dim;
-                                                font-family: "monospace";
-                                                font-size: 11px;
-                                                overflow: elide;
+                                                VerticalLayout {
+                                                    horizontal-stretch: 1;
+                                                    spacing: 2px;
+
+                                                    HorizontalLayout {
+                                                        alignment: space-between;
+                                                        Text {
+                                                            text: row.server;
+                                                            color: Theme.ink;
+                                                            font-size: 14px;
+                                                            font-weight: 600;
+                                                            overflow: elide;
+                                                        }
+                                                        Text {
+                                                            text: row.countdown-secs + " s";
+                                                            color: Theme.dim;
+                                                            font-size: 12px;
+                                                        }
+                                                    }
+
+                                                    Text {
+                                                        text: row.session + " · " + row.key
+                                                            + (row.known-server ? "" : " · unknown server")
+                                                            + (row.shared ? " · shared" : "");
+                                                        color: !row.known-server ? Theme.warn : Theme.dim;
+                                                        font-size: 12px;
+                                                        overflow: elide;
+                                                    }
+
+                                                    if row.command != "": Text {
+                                                        text: row.command;
+                                                        color: Theme.dim;
+                                                        font-family: "monospace";
+                                                        font-size: 11px;
+                                                        overflow: elide;
+                                                    }
+                                                }
                                             }
                                         }
                                     }
                                 }
                             }
                         }
-                    }
 
-                    if root.locked: Text {
-                        text: "Keygate is locked. Unlock to approve these requests, or deny all.";
-                        color: Theme.dim;
-                        font-size: 12px;
-                        wrap: word-wrap;
-                    }
+                        if root.locked: Text {
+                            text: "Keygate is locked. Unlock to approve these requests, or deny all.";
+                            color: Theme.dim;
+                            font-size: 12px;
+                            wrap: word-wrap;
+                        }
 
-                    // Locked list buttons: separate rows so Deny all always has full clickable width.
-                    if root.locked: VerticalLayout {
-                        spacing: 8px;
-                        UiButton {
-                            label: "Unlock Keygate";
-                            primary: true;
-                            disabled: root.deaf;
-                            horizontal-stretch: 1;
-                            clicked => { root.unlock-clicked(); }
+                        // Locked list buttons: separate rows so Deny all always has full clickable width.
+                        if root.locked: VerticalLayout {
+                            spacing: 8px;
+                            UiButton {
+                                label: "Unlock Keygate";
+                                primary: true;
+                                disabled: root.deaf;
+                                horizontal-stretch: 1;
+                                clicked => { root.unlock-clicked(); }
+                            }
+                            UiButton {
+                                label: "Deny all";
+                                disabled: root.deaf;
+                                horizontal-stretch: 1;
+                                clicked => { root.deny-all(); }
+                            }
                         }
-                        UiButton {
-                            label: "Deny all";
-                            disabled: root.deaf;
-                            horizontal-stretch: 1;
-                            clicked => { root.deny-all(); }
-                        }
-                    }
 
-                    // Unlocked list buttons
-                    if !root.locked: HorizontalLayout {
-                        spacing: 8px;
-                        UiButton {
-                            label: "Deny all";
-                            disabled: root.deaf;
-                            width: 96px;
-                            clicked => { root.deny-all(); }
-                        }
-                        UiButton {
-                            label: "Allow selected once (" + root.ticked-count + ")";
-                            primary: true;
-                            disabled: root.deaf || root.ticked-count == 0;
-                            horizontal-stretch: 1;
-                            clicked => { root.approve-ticked(); }
+                        // Unlocked list buttons
+                        if !root.locked: HorizontalLayout {
+                            spacing: 8px;
+                            UiButton {
+                                label: "Deny all";
+                                disabled: root.deaf;
+                                width: 96px;
+                                clicked => { root.deny-all(); }
+                            }
+                            UiButton {
+                                label: "Allow selected once (" + root.ticked-count + ")";
+                                primary: true;
+                                disabled: root.deaf || root.ticked-count == 0;
+                                horizontal-stretch: 1;
+                                clicked => { root.approve-ticked(); }
+                            }
                         }
                     }
                 }

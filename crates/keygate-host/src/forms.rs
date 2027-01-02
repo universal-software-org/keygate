@@ -607,8 +607,15 @@ impl Forms {
                 let line = view.keys.iter().find(|k| k.key == key).map(|k| k.public_line.clone()).unwrap_or_default();
                 let imported_from_clipboard = sheet.sent_pasted;
                 (sheet.pasted, sheet.pasted_fingerprint, sheet.encrypted) = (None, None, false);
-                sheet.outcome =
-                    Some(Outcome { did, key, public_line: line, file, confirm_delete: false, deleted: false, imported_from_clipboard });
+                sheet.outcome = Some(Outcome {
+                    did,
+                    key,
+                    public_line: line,
+                    file,
+                    confirm_delete: false,
+                    deleted: false,
+                    imported_from_clipboard,
+                });
                 (sheet.kind, sheet.note, sheet.appeared) = (Kind::Result, Note::None, now);
             }
             News::Done { .. } | News::Ok => {

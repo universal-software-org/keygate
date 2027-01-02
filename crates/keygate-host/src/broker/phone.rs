@@ -906,7 +906,12 @@ impl<H: Hello, D: Desktop, C: Clock> Broker<H, D, C> {
         let keys: Vec<(Entry, Zeroizing<[u8; 32]>)> = self
             .vault_keys
             .values()
-            .map(|vk| (Entry { public: vk.signer.verifying_key().to_bytes(), file_hash: vk.file_hash }, Zeroizing::new(vk.signer.to_bytes())))
+            .map(|vk| {
+                (
+                    Entry { public: vk.signer.verifying_key().to_bytes(), file_hash: vk.file_hash },
+                    Zeroizing::new(vk.signer.to_bytes()),
+                )
+            })
             .collect();
         if let Ok(vault) = Vault::seal_with_key(self.phone.clone(), self.challenge, &keys, &aes_key)
             && let Err(e) = files::save_vault(&self.dir, &vault)

@@ -62,7 +62,7 @@ const WM_RELAYOUT: u32 = WM_APP + 2;
 const WIDTH: i32 = 364;
 const PAD: i32 = 16;
 const INNER: i32 = WIDTH - 2 * PAD;
-const HEADER: i32 = 36;
+const HEADER: i32 = 44;
 const BUTTON: i32 = 34;
 const GAP: i32 = 8;
 const EDGE: i32 = 12;
@@ -404,7 +404,7 @@ fn layout(corner: bool) {
     // SAFETY: a context of our own window, released below.
     let dc = unsafe { GetDC(Some(view.window)) };
     let mut y = px(HEADER, dpi);
-    place_at(ID_CLOSE, Some(rect(width - px(32, dpi), px(7, dpi), px(24, dpi), px(24, dpi))));
+    place_at(ID_CLOSE, Some(rect(width - px(32, dpi), px(10, dpi), px(24, dpi), px(24, dpi))));
     if matches!(shape.layout, Layout::One { back: true, .. }) {
         // SAFETY: a valid context.
         let label = unsafe { draw::size(dc, &fonts.body, "\u{2039} Back to the list (16)").0 };
@@ -544,7 +544,15 @@ fn layout(corner: bool) {
             y,
             SWP_NOZORDER | SWP_NOACTIVATE,
         );
-        let colour = draw::colour(theme.line);
+        let unknown = request.as_ref().is_some_and(|r| r.warning.is_some());
+        let border = if theme.contrast {
+            theme.ink
+        } else if unknown {
+            theme.warn
+        } else {
+            theme.line
+        };
+        let colour = draw::colour(border);
         let _ = DwmSetWindowAttribute(view.window, DWMWA_BORDER_COLOR, (&raw const colour).cast(), size_of_val(&colour) as u32);
         let _ = SetWindowTheme(view.list, if theme.dark { w!("DarkMode_Explorer") } else { w!("Explorer") }, PCWSTR::null());
     }
@@ -802,12 +810,15 @@ fn paint_window(window: HWND) {
     let dpi = dpi_of(window);
     let fonts = fonts(dpi);
     let now = now();
-    let Some((hello, left)) = waiting(|w| {
-        let left = match w.layout() {
-            Layout::One { id, .. } => w.rows().iter().find(|r| r.view.id == id).map(|r| r.view.until),
-            _ => None,
+    let Some((hello, left, unknown)) = waiting(|w| {
+        let (left, unknown) = match w.layout() {
+            Layout::One { id, .. } => match w.rows().iter().find(|r| r.view.id == id) {
+                Some(r) => (Some(r.view.until), Some(text::request(&r.view).warning.is_some())),
+                None => (None, None),
+            },
+            _ => (None, None),
         };
-        (w.blocked(), left.map(|until| format!("{} left", text::countdown(until, now))))
+        (w.blocked(), left.map(|until| format!("{} left", text::countdown(until, now))), unknown)
     }) else {
         return;
     };
@@ -815,19 +826,41 @@ fn paint_window(window: HWND) {
         // SAFETY: the context of this paint.
         unsafe {
             draw::fill(dc, area, theme.bg);
-            draw::icon(dc, px(14, dpi), px(11, dpi), px(16, dpi), theme.dark);
-            let line = rect(px(38, dpi), px(11, dpi), px(200, dpi), px(18, dpi));
+            let header_h = px(HEADER, dpi);
+            let hair = px(1, dpi).max(1);
+            let icon_side = px(16, dpi);
+            draw::icon(dc, px(14, dpi), (header_h - icon_side) / 2, icon_side, theme.dark);
             let format = DT_SINGLELINE | DT_VCENTER;
-            match hello {
-                true => draw::words(dc, &fonts.small, theme.accent, text::WAITING_HELLO, line, format),
-                false => draw::words(dc, &fonts.small, theme.dim, "Keygate", line, format),
-            };
-            if let Some(left) = &left {
-                let area = RECT { left: px(200, dpi), top: line.top, right: area.right - px(38, dpi), bottom: line.bottom };
-                draw::words(dc, &fonts.small, theme.dim, left, area, format | DT_RIGHT);
+            let mut x = px(36, dpi);
+            if hello {
+                let line = rect(x, 0, px(220, dpi), header_h);
+                draw::words(dc, &fonts.small_bold, theme.accent, text::WAITING_HELLO, line, format);
+            } else {
+                let brand_w = draw::size(dc, &fonts.small_bold, "Keygate").0;
+                let line = rect(x, 0, brand_w + px(4, dpi), header_h);
+                draw::words(dc, &fonts.small_bold, theme.ink, "Keygate", line, format);
+                x += brand_w + px(10, dpi);
+                if let Some(is_unknown) = unknown {
+                    let (label, fg, bg, dot) = if is_unknown {
+                        ("Unknown host", theme.warn, theme.warn_bg, Some(theme.warn))
+                    } else {
+                        ("Known host", theme.good, theme.good_bg, Some(theme.good))
+                    };
+                    let (_, pill_h) = draw::pill_size(dc, &fonts, label, true, dpi);
+                    draw::pill(dc, x, (header_h - pill_h) / 2, label, fg, bg, dot, &theme, &fonts, dpi, theme.bg);
+                }
             }
+            if let Some(left) = &left {
+                let (pill_w, pill_h) = draw::pill_size(dc, &fonts, left, false, dpi);
+                let pill_x = area.right - px(36, dpi) - pill_w;
+                let (fg, bg) = if unknown == Some(true) { (theme.warn, theme.warn_bg) } else { (theme.dim, theme.soft) };
+                draw::pill(dc, pill_x, (header_h - pill_h) / 2, left, fg, bg, None, &theme, &fonts, dpi, theme.bg);
+            }
+            draw::fill(dc, RECT { left: 0, top: header_h - hair, right: area.right, bottom: header_h }, theme.line);
             if theme.contrast {
                 draw::frame(dc, area, theme.ink);
+            } else if unknown == Some(true) {
+                draw::frame(dc, area, theme.warn);
             }
         }
     });
@@ -917,10 +950,10 @@ unsafe fn draw_item(item: &DRAWITEMSTRUCT) {
                 }
                 _ => {
                     let warning = kind == Some(DENY) && row.as_ref().is_some_and(|r| text::request(r).warning.is_some());
-                    let primary =
-                        warning || matches!(id, ID_APPROVE_TICKED | ID_UNLOCK | ID_TIMES) || matches!(kind, Some(WINDOW | MORE));
+                    let primary = matches!(id, ID_APPROVE_TICKED | ID_UNLOCK | ID_TIMES) || matches!(kind, Some(WINDOW | MORE));
                     let look = match () {
                         () if matches!(id, ID_BACK | ID_CLOSE) => Look::Quiet,
+                        () if warning => Look::Danger,
                         () if primary => Look::Primary,
                         () => Look::Plain,
                     };

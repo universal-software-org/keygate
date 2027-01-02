@@ -28,6 +28,7 @@ class ContrastTest {
     private val text = listOf(
         "ink" to "bg", "ink" to "card", "ink" to "soft", "ink" to "acs", "ink" to "warnbg",
         "dim" to "bg", "dim" to "card", "dim" to "soft", "warn" to "warnbg", "on" to "ac",
+        "good" to "goodbg", "caution" to "cautionbg", "ac" to "bg", "ac" to "card", "ac" to "acs",
     )
     private val borders = listOf("edge" to "bg", "edge" to "card", "ac" to "bg", "ac" to "card", "ink" to "bg")
 

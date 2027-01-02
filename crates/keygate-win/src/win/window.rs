@@ -98,7 +98,7 @@ const WIDTH: i32 = 740;
 const HEIGHT: i32 = 540;
 const LEAST_WIDTH: i32 = 600;
 const LEAST_HEIGHT: i32 = 460;
-const NAV: i32 = 168;
+const NAV: i32 = 176;
 const PAD: i32 = 18;
 const BUTTON: i32 = 34;
 const GAP: i32 = 8;
@@ -684,10 +684,10 @@ fn layout() {
     if let Some(tab) = find(view.window, ID_TABS + 5) {
         set_text(tab, if has_update { "About \u{2022}" } else { "About" });
     }
-    let mut y = px(10, dpi);
+    let mut y = px(52, dpi);
     for (n, page) in PAGES.into_iter().enumerate() {
         let shown = pages.contains(&page);
-        at(ID_TABS + n, shown.then(|| rect(px(8, dpi), y, px(NAV - 16, dpi), px(36, dpi))));
+        at(ID_TABS + n, shown.then(|| rect(px(8, dpi), y, px(NAV - 24, dpi), px(36, dpi))));
         if shown {
             y += px(38, dpi);
         }
@@ -953,8 +953,16 @@ fn entries(
                         let bottom = lay(false);
                         if paint {
                             let area = RECT { left: 0, top, right: width, bottom };
-                            let edge = theme.contrast.then_some((theme.ink, px(1, dpi)));
-                            draw::rounded(dc, area, px(6, dpi), theme.accent_soft, edge, theme.bg, ROUND);
+                            let border = if theme.contrast { theme.ink } else { theme.line };
+                            draw::rounded(
+                                dc,
+                                area,
+                                px(10, dpi),
+                                theme.accent_soft,
+                                Some((border, px(1, dpi).max(1))),
+                                theme.bg,
+                                ROUND,
+                            );
                             lay(true);
                         }
                         y += bottom - top;
@@ -1198,11 +1206,14 @@ pub fn update() {
     keys::update(&view, &shape.keys, now);
     let said = listed(&shape, &view);
     set_text(view.list, &said);
-    let painted = said + &view.heading.1;
+    let painted = format!("{said}{}|{}", view.heading.1, card.locked);
     if painted != view.painted {
         with_view(|v| v.painted = painted);
         // SAFETY: our own window.
-        let _ = unsafe { InvalidateRect(Some(view.list), None, false) };
+        unsafe {
+            let _ = InvalidateRect(Some(view.list), None, false);
+            let _ = InvalidateRect(Some(view.window), None, false);
+        }
     }
 }
 
@@ -1355,8 +1366,45 @@ fn paint_window(window: HWND) {
                 return;
             }
             if view.icon.is_none() {
-                let edge = Some((theme.line, px(1, dpi).max(1)));
-                draw::rounded(dc, view.card, px(6, dpi), theme.card, edge, theme.bg, ROUND);
+                let locked = card().locked;
+                let hair = px(1, dpi).max(1);
+                // Sidebar status pill, divider, and footer attribution (title bar already shows the Keygate badge + title).
+                let has_sidebar = page() != Page::About || !locked;
+                if has_sidebar {
+                    let nav_right = px(NAV - 10, dpi);
+                    draw::fill(dc, RECT { left: nav_right, top: 0, right: nav_right + hair, bottom: area.bottom }, theme.line);
+                    let (pill_label, pill_fg, pill_bg, pill_dot) = match locked {
+                        false => ("Unlocked", theme.good, theme.good_bg, Some(theme.good)),
+                        true => ("Locked", theme.dim, theme.soft, Some(theme.dim)),
+                    };
+                    draw::pill(
+                        dc,
+                        px(12, dpi),
+                        px(14, dpi),
+                        pill_label,
+                        pill_fg,
+                        pill_bg,
+                        pill_dot,
+                        &theme,
+                        &fonts,
+                        dpi,
+                        theme.bg,
+                    );
+                    draw::fill(
+                        dc,
+                        RECT { left: px(12, dpi), top: px(44, dpi), right: nav_right - px(10, dpi), bottom: px(44, dpi) + hair },
+                        theme.line,
+                    );
+                    let footer = RECT {
+                        left: px(12, dpi),
+                        top: area.bottom - px(26, dpi),
+                        right: nav_right - px(8, dpi),
+                        bottom: area.bottom - px(8, dpi),
+                    };
+                    draw::words(dc, &fonts.small, theme.dim, "Universal Software", footer, DT_LEFT | DT_VCENTER | DT_SINGLELINE);
+                }
+                let border = if theme.contrast { theme.ink } else { theme.line };
+                draw::rounded(dc, view.card, px(10, dpi), theme.card, Some((border, hair)), theme.bg, ROUND);
             }
             let (at, heading) = &view.heading;
             if !heading.is_empty() {

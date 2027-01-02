@@ -821,7 +821,9 @@ fn editing_a_key_keeps_it_in_the_vault_and_removing_wipes_it() {
     assert!(t.m.vault().unwrap().keys.contains(&key_id(0)));
     let p = t.proof();
     let (id, _) = t.arrive(0, Some(p));
-    assert!(matches!(&t.on(Event::ServeNext)[..], [Action::ShowRow(r), Action::AskPhone(r2)] if r.id == id && r.phone && r2.id == id));
+    assert!(
+        matches!(&t.on(Event::ServeNext)[..], [Action::ShowRow(r), Action::AskPhone(r2)] if r.id == id && r.phone && r2.id == id)
+    );
     assert_eq!(t.on(set(0, None)), [&closed(id)[..], &[Action::WipeKey(key_id(0))]].concat());
     assert!(!t.m.vault().unwrap().keys.contains(&key_id(0)));
 }
